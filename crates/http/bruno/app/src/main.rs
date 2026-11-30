@@ -37,7 +37,11 @@ fn run() -> Result<std::process::ExitCode> {
             ui::cli::run(workspace, command, args.json)
         }
         None => {
-            ui::tui::run(App::new(root, args.runner.into(), bruno)?)?;
+            let mut app = App::new(root, args.runner.into(), bruno)?;
+            if let Some(request) = &args.request {
+                app.open_request(request)?;
+            }
+            ui::tui::run(app)?;
             Ok(std::process::ExitCode::SUCCESS)
         }
     }

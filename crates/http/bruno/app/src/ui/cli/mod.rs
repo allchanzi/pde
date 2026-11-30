@@ -62,6 +62,9 @@ pub struct Args {
     /// Given as a positional argument; defaults to the current directory.
     #[arg(value_name = "ROOT", default_value = ".")]
     pub root: PathBuf,
+    /// Load a specific saved request without sending it.
+    #[arg(long, value_name = "PATH")]
+    pub request: Option<PathBuf>,
 
     /// Request execution backend.
     #[arg(long, value_enum, default_value_t, global = true)]

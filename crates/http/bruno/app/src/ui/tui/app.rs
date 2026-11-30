@@ -1444,6 +1444,30 @@ impl App {
         self.message = "JSON value picker opened".into();
     }
 
+    /// Select a saved request at startup; sending remains an explicit user action.
+    pub fn open_request(&mut self, path: &std::path::Path) -> Result<()> {
+        let wanted = path.canonicalize()?;
+        for index in 0..self.collections.len() {
+            self.collections_state.enter(&self.collections[index]);
+            let row = self.collections_state.rows.iter().position(|row| {
+                row.request.as_ref().is_some_and(|request| {
+                    request.path.canonicalize().is_ok_and(|path| path == wanted)
+                })
+            });
+            if let Some(row) = row {
+                self.collections_state.collections.select(Some(index));
+                self.enter_selected_collection();
+                self.collections_state.requests.select(Some(row));
+                self.load_selected_request();
+                return Ok(());
+            }
+        }
+        anyhow::bail!(
+            "Request {} is not in a discovered collection",
+            wanted.display()
+        )
+    }
+
     fn enter_selected_collection(&mut self) {
         let Some(index) = self.collections_state.selected_collection() else {
             return;
@@ -3076,6 +3100,27 @@ exec "$@"
         app.collections_state.collections.select(Some(0));
         app.enter_selected_collection();
         (app, tools)
+    }
+
+    #[test]
+    fn startup_request_is_loaded_without_sending_and_unknown_paths_fail() {
+        let (mut app, tools) = fixture("startup-request");
+        let request = tools.parent().unwrap().join("api/Get.bru");
+        app.open_request(&request).unwrap();
+        assert_eq!(
+            app.request_state
+                .source
+                .as_ref()
+                .unwrap()
+                .path
+                .canonicalize()
+                .unwrap(),
+            request.canonicalize().unwrap()
+        );
+        assert!(app.response.is_none());
+        assert_eq!(app.focus, Focus::Request);
+        assert!(app.open_request(&tools.join("config.yaml")).is_err());
+        assert!(app.open_request(&tools.join("missing.bru")).is_err());
     }
 
     fn activate(app: &mut App, name: &str) {
