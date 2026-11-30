@@ -557,7 +557,7 @@ pub(crate) fn draw(
         hints,
     );
     if quit {
-        let rect = modal(area, 70, 10);
+        let rect = modal(area, 70, if controls.stop_only { 10 } else { 11 });
         frame.render_widget(Clear, rect);
         let title = if controls.stop_only {
             texts::CONFIRM_END
@@ -607,6 +607,11 @@ pub(crate) fn draw(
             ]),
             Line::raw(""),
             Line::from(texts::CONFIRM_KEYS),
+            Line::from(if controls.stop_only {
+                ""
+            } else {
+                texts::CONFIRM_DETACH_KEY
+            }),
         ]);
         frame.render_widget(
             Paragraph::new(text)

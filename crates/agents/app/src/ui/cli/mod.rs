@@ -141,7 +141,9 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// Serve the HTTP API (JSON and Server-Sent Events) on localhost.
+    /// Serve the HTTP API on localhost: live agent sessions (WebSocket) and the
+    /// project's design workflow (JSON and Server-Sent Events). Needs the token
+    /// in $XDG_STATE_HOME/fleetui/api-token.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7881")]
         addr: String,
@@ -192,6 +194,9 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
         Some(path) => path,
         None => std::env::current_dir()?,
     };
+    if let Command::Serve { addr } = &cli.command {
+        return serve(&project, addr);
+    }
     let mut runner = Runner::open(&project)?;
     let json = cli.json;
     let show = |value: serde_json::Value, text: String| {
@@ -378,13 +383,31 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
             }
             return follow(runner, json);
         }
-        Command::Serve { addr } => {
+        Command::Serve { .. } => unreachable!("served above"),
+    }
+    Ok(())
+}
+
+/// Serve sessions always, and the workflow when no other Fleetui has the project open.
+fn serve(project: &std::path::Path, addr: &str) -> crate::Result<()> {
+    let sessions = agents_core::features::agent_session::state_directory()?;
+    let token = agents_api::token(&sessions)?;
+    let workflow = match Runner::open(project) {
+        Ok(runner) => {
             let state = agents_api::State::new(runner);
             stop_jobs_on_signal(Arc::clone(&state.runner))?;
-            eprintln!("fleetui: serving {} on http://{addr}", project.display());
-            agents_api::serve(&addr, state)?;
+            Some(state)
         }
-    }
+        Err(error) => {
+            eprintln!("fleetui: workflow routes unavailable ({error}); serving sessions only");
+            None
+        }
+    };
+    eprintln!(
+        "fleetui: serving on http://{addr}; token in {}",
+        sessions.join("api-token").display()
+    );
+    agents_api::serve(addr, agents_api::router(workflow, sessions, token))?;
     Ok(())
 }
 

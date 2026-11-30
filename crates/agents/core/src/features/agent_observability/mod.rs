@@ -11,12 +11,9 @@ use std::{
     collections::VecDeque,
     fs,
     io::{Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::{
-            fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-            net::UnixDatagram,
-        },
+    os::unix::{
+        fs::{DirBuilderExt, OpenOptionsExt},
+        net::UnixDatagram,
     },
     path::{Path, PathBuf},
     sync::{
@@ -213,14 +210,15 @@ fn capture(wire: bool) {
     let _ = result;
 }
 
+/// Where the provider's hooks report: a private directory whose socket the
+/// session supervisor binds, and the conversation the datagrams must belong to.
 struct Listener {
     directory: PathBuf,
-    socket: UnixDatagram,
     expected: Option<String>,
 }
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.directory.join("events.sock"));
+        // Fails while a supervisor still listens there; it removes both when it ends.
         let _ = fs::remove_dir(&self.directory);
     }
 }
@@ -232,87 +230,10 @@ impl Listener {
             .unwrap_or_else(|| "/tmp".into());
         let directory = base.join(format!("fleetui-observe-{}", new_id()?));
         fs::DirBuilder::new().mode(0o700).create(&directory)?;
-        let result = (|| -> Result<UnixDatagram> {
-            let socket = UnixDatagram::bind(directory.join("events.sock"))?;
-            fs::set_permissions(
-                directory.join("events.sock"),
-                fs::Permissions::from_mode(0o600),
-            )?;
-            socket.set_nonblocking(true)?;
-            // Authenticate datagrams as originating from this Unix user. macOS has no
-            // per-datagram credentials; there the 0700 directory and 0600 socket gate senders.
-            #[cfg(target_os = "linux")]
-            {
-                let enabled: libc::c_int = 1;
-                if unsafe {
-                    libc::setsockopt(
-                        socket.as_raw_fd(),
-                        libc::SOL_SOCKET,
-                        libc::SO_PASSCRED,
-                        (&enabled as *const libc::c_int).cast(),
-                        std::mem::size_of_val(&enabled) as _,
-                    )
-                } < 0
-                {
-                    return Err(std::io::Error::last_os_error().into());
-                }
-            }
-            Ok(socket)
-        })();
-        match result {
-            Ok(socket) => Ok(Self {
-                directory,
-                socket,
-                expected,
-            }),
-            Err(error) => {
-                let _ = fs::remove_dir_all(&directory);
-                Err(error)
-            }
-        }
-    }
-    fn receive(&self, bytes: &mut [u8]) -> std::io::Result<usize> {
-        // SAFETY: iovec, aligned control storage and msghdr remain valid during recvmsg.
-        let mut iov = libc::iovec {
-            iov_base: bytes.as_mut_ptr().cast(),
-            iov_len: bytes.len(),
-        };
-        let mut ancillary = [0usize; 16];
-        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-        msg.msg_iov = &mut iov;
-        msg.msg_iovlen = 1;
-        msg.msg_control = ancillary.as_mut_ptr().cast();
-        msg.msg_controllen = std::mem::size_of_val(&ancillary) as _;
-        let n = unsafe { libc::recvmsg(self.socket.as_raw_fd(), &mut msg, 0) };
-        if n < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if msg.msg_flags & (libc::MSG_TRUNC | libc::MSG_CTRUNC) != 0 {
-            return Err(std::io::Error::other("truncated observer event"));
-        }
-        #[cfg(target_os = "linux")]
-        Self::check_credentials(&msg)?;
-        Ok(n as usize)
-    }
-    #[cfg(target_os = "linux")]
-    fn check_credentials(msg: &libc::msghdr) -> std::io::Result<()> {
-        let header = unsafe { libc::CMSG_FIRSTHDR(msg) };
-        if header.is_null()
-            || unsafe {
-                (*header).cmsg_level != libc::SOL_SOCKET
-                    || (*header).cmsg_type != libc::SCM_CREDENTIALS
-                    || (*header).cmsg_len
-                        < libc::CMSG_LEN(std::mem::size_of::<libc::ucred>() as _) as usize
-            }
-        {
-            return Err(std::io::Error::other("missing observer credentials"));
-        }
-        let credentials =
-            unsafe { std::ptr::read_unaligned(libc::CMSG_DATA(header).cast::<libc::ucred>()) };
-        if credentials.uid != unsafe { libc::geteuid() } {
-            return Err(std::io::Error::other("foreign observer user"));
-        }
-        Ok(())
+        Ok(Self {
+            directory,
+            expected,
+        })
     }
 }
 
@@ -325,6 +246,8 @@ pub struct Observation {
     log_file: Option<fs::File>,
     log_root: Option<PathBuf>,
     listener: Option<Listener>,
+    /// Hook datagrams relayed by the session supervisor, not yet applied.
+    inbox: VecDeque<Vec<u8>>,
     inventory: Receiver<Inventory>,
     cancel: Arc<AtomicBool>,
     alerts: Vec<Rollup>,
@@ -359,6 +282,24 @@ impl Observation {
                 ));
                 Default::default()
             }
+        }
+    }
+    /// Follow a running session's hooks as its supervisor relays them, without
+    /// a hook directory of this client's own.
+    pub fn follow(&mut self, expected: Option<String>) {
+        // An empty directory: Listener's drop then has nothing to remove.
+        self.listener = Some(Listener {
+            directory: PathBuf::new(),
+            expected,
+        });
+        self.snapshot.hooks_enabled = true;
+    }
+    /// A hook datagram the supervisor relayed; checked and applied on the next tick.
+    pub fn feed(&mut self, datagram: Vec<u8>) {
+        if self.inbox.len() < 4096 {
+            self.inbox.push_back(datagram);
+        } else {
+            self.snapshot.clipped += 1;
         }
     }
     pub fn snapshot(&self) -> &Snapshot {
@@ -400,6 +341,7 @@ impl Observation {
             log_file: None,
             log_root,
             listener: None,
+            inbox: VecDeque::new(),
             inventory,
             cancel,
             alerts: Vec::new(),
@@ -544,16 +486,10 @@ impl Observation {
             let Some(listener) = self.listener.as_ref() else {
                 break;
             };
-            let mut bytes = [0u8; 32768];
-            let n = match listener.receive(&mut bytes) {
-                Ok(n) => n,
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(_) => {
-                    self.snapshot.clipped += 1;
-                    continue;
-                }
+            let Some(bytes) = self.inbox.pop_front() else {
+                break;
             };
-            let Ok(event) = serde_json::from_slice::<HookEvent>(&bytes[..n]) else {
+            let Ok(event) = serde_json::from_slice::<HookEvent>(&bytes) else {
                 self.snapshot.clipped += 1;
                 continue;
             };
@@ -860,6 +796,7 @@ mod tests {
             log_file: None,
             log_root: None,
             listener: None,
+            inbox: VecDeque::new(),
             inventory,
             cancel: Arc::new(AtomicBool::new(false)),
             alerts: Vec::new(),
@@ -1180,24 +1117,28 @@ mod tests {
             fs::metadata(path.parent().unwrap()).unwrap().mode() & 0o777,
             0o700
         );
+        // The supervisor binds the socket and relays what it receives.
+        let hooks = crate::contracts::hook_socket::HookSocket::bind(&path).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
         let socket = UnixDatagram::unbound().unwrap();
+        let relay = |observer: &mut Observation, event: &HookEvent| {
+            socket
+                .send_to(&serde_json::to_vec(event).unwrap(), &path)
+                .unwrap();
+            let mut bytes = [0u8; 32768];
+            let n = hooks.receive(&mut bytes).unwrap();
+            observer.feed(bytes[..n].to_vec());
+            observer.tick();
+        };
         let mut foreign = event("SessionStart", "");
         foreign.session = "different-session".into();
-        socket
-            .send_to(&serde_json::to_vec(&foreign).unwrap(), &path)
-            .unwrap();
-        observer.tick();
+        relay(&mut observer, &foreign);
         assert!(!observer.snapshot.connected);
         assert_eq!(observer.snapshot.clipped, 1);
-        socket
-            .send_to(
-                &serde_json::to_vec(&event("SessionStart", "")).unwrap(),
-                &path,
-            )
-            .unwrap();
-        observer.tick();
+        relay(&mut observer, &event("SessionStart", ""));
         assert!(observer.snapshot.connected);
+        drop(hooks);
+        fs::remove_file(&path).unwrap();
         drop(observer);
         assert!(!path.parent().unwrap().exists());
     }
@@ -1205,7 +1146,6 @@ mod tests {
     fn collector_routes_wire_messages_to_mcp_and_calling_agent_without_fake_tool_calls() {
         let mut observer = observer();
         observer.enable(Some("session-a".into())).unwrap();
-        let path = observer.socket_path().unwrap();
         let mut wire = event("SessionStart", "");
         wire.event = "McpMessage".into();
         wire.input.clear();
@@ -1213,10 +1153,7 @@ mod tests {
         wire.mcp = mcp::Frame::from_capture(
             &json!({"server":"docs","channel":"p1","direction":"client_to_server","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search"}}}),
         );
-        let socket = UnixDatagram::unbound().unwrap();
-        socket
-            .send_to(&serde_json::to_vec(&wire).unwrap(), path)
-            .unwrap();
+        observer.feed(serde_json::to_vec(&wire).unwrap());
         observer.tick();
         assert_eq!(observer.snapshot.mcp_messages.len(), 1);
         assert!(observer.snapshot.communications.is_empty());

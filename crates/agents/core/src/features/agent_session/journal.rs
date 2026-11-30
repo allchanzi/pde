@@ -29,6 +29,8 @@ pub struct Record {
 /// A past or running session as listed on Home.
 #[derive(Clone, Debug)]
 pub struct Recent {
+    /// Fleetui's journal ID; none for conversations found only in provider history.
+    pub id: Option<String>,
     pub config: Config,
     pub updated: u64,
     pub state: State,
@@ -57,6 +59,7 @@ impl Recent {
             crate::contracts::provider::Provider::Codex
         });
         Self {
+            id: Some(id.into()),
             config,
             updated: now().saturating_sub(7200),
             state: if running {
@@ -81,6 +84,7 @@ impl Recent {
             .or_else(|| record.config.resume.clone())
             .or_else(|| (claude && record.state != State::Failed).then(|| record.id.clone()));
         Self {
+            id: Some(record.id),
             config: record.config,
             updated: record.updated,
             state: record.state,
@@ -100,6 +104,7 @@ impl Recent {
         config.prompt = None;
         config.resume = None;
         Self {
+            id: None,
             config,
             updated: conversation.updated,
             state: State::Exited,
@@ -109,6 +114,57 @@ impl Recent {
             external: true,
         }
     }
+}
+
+/// A Fleetui session as an API lists it.
+#[derive(Debug, Serialize)]
+pub struct Listed {
+    pub id: String,
+    pub provider: Option<crate::contracts::provider::Provider>,
+    pub cwd: PathBuf,
+    pub state: State,
+    /// A supervisor runs it: clients can attach.
+    pub running: bool,
+    pub started: u64,
+    pub updated: u64,
+    pub conversation: Option<String>,
+}
+/// Fleetui's own sessions in `directory`, most recently updated first.
+pub fn list(directory: &Path, limit: usize) -> Vec<Listed> {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut listed: Vec<Listed> = entries
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .filter_map(|path| {
+            let record: Record = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+            let running = record.state.active()
+                && lock_file(&path.with_extension("lock"))
+                    .and_then(|lock| try_lock(&lock))
+                    .is_ok_and(|locked| !locked);
+            Some(Listed {
+                id: record.id,
+                provider: record.config.provider,
+                cwd: record.config.cwd,
+                state: record.state,
+                running,
+                started: record.started,
+                updated: record.updated,
+                conversation: record.conversation,
+            })
+        })
+        .collect();
+    listed.sort_by_key(|session| std::cmp::Reverse(session.updated));
+    listed.truncate(limit);
+    listed
+}
+/// The socket of session `id` in `directory`; refuses IDs that could leave it.
+pub fn socket(directory: &Path, id: &str) -> Result<PathBuf> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err("invalid session ID".into());
+    }
+    Ok(directory.join(format!("{id}.sock")))
 }
 
 /// Most recently updated sessions first: running ones and those that can be resumed,
@@ -158,7 +214,8 @@ pub fn recent(directory: &Path, limit: usize) -> Vec<Recent> {
 
 pub struct Journal {
     path: PathBuf,
-    _lock: File,
+    /// Held by the creator until its supervisor inherits it; an attaching client has none.
+    lock: Option<File>,
     pub record: Record,
 }
 
@@ -221,7 +278,7 @@ impl Journal {
         }
         let journal = Self {
             path,
-            _lock: lock,
+            lock: Some(lock),
             record: Record {
                 id,
                 config,
@@ -241,6 +298,23 @@ impl Journal {
     pub fn save(&self) -> Result<()> {
         save(&self.path, &self.record)
     }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    /// The descriptor holding this session's lock; a supervisor that inherits it keeps the lock.
+    pub fn lock_fd(&self) -> Option<std::os::fd::RawFd> {
+        self.lock.as_ref().map(AsRawFd::as_raw_fd)
+    }
+    /// Open a running session's journal to attach to it; its supervisor holds the lock.
+    pub fn open(directory: &Path, id: &str) -> Result<Self> {
+        let path = socket(directory, id)?.with_extension("json");
+        let record = serde_json::from_slice(&fs::read(&path)?)?;
+        Ok(Self {
+            path,
+            lock: None,
+            record,
+        })
+    }
     /// Remember the provider conversation so Home can resume it later.
     pub fn set_conversation(&mut self, id: &str) -> Result<()> {
         if self.record.conversation.as_deref() == Some(id) {
@@ -249,6 +323,32 @@ impl Journal {
         self.record.conversation = Some(id.to_owned());
         self.save()
     }
+}
+/// Take the session's lock unless it is already held (normally the supervisor
+/// inherited it from its creator). Keep the file open to keep the lock.
+pub fn hold(path: &Path) -> Result<Option<File>> {
+    let lock = lock_file(&path.with_extension("lock"))?;
+    Ok(try_lock(&lock)?.then_some(lock))
+}
+/// Record how a session ended unless a client already did. Used by a supervisor
+/// that may have no client attached; it already holds the lock.
+pub fn finish(
+    path: &Path,
+    state: State,
+    code: Option<u32>,
+    signal: Option<String>,
+    error: Option<String>,
+) -> Result<()> {
+    let mut record: Record = serde_json::from_slice(&fs::read(path)?)?;
+    if !record.state.active() {
+        return Ok(());
+    }
+    record.state = state;
+    record.exit_code = code;
+    record.signal = signal;
+    record.diagnostic = error;
+    record.updated = now();
+    save(path, &record)
 }
 fn lock_file(path: &Path) -> Result<File> {
     Ok(OpenOptions::new()

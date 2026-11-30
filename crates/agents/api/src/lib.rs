@@ -1,10 +1,15 @@
-//! HTTP API over the design workflow stored on disk: JSON reads and actions,
-//! and Server-Sent Events for job and task progress. Live PTY agent sessions
-//! belong to the TUI process and are not reachable here.
+//! HTTP API: live agent sessions (list, attach over a WebSocket) and the design
+//! workflow stored on disk (JSON reads and actions, Server-Sent Events for job
+//! and task progress).
 //!
-//! Every action that uses provider allowance or changes files takes
-//! `"confirm": true`, like the TUI asks before it.
+//! Every request needs the API token (see `auth`). Every workflow action that
+//! uses provider allowance or changes files takes `"confirm": true`, like the
+//! TUI asks before it.
+mod auth;
 mod local;
+mod sessions;
+
+pub use auth::token;
 
 use agents_core::{
     contracts::workflow::JobEvent,
@@ -70,7 +75,21 @@ fn lock(runner: &Mutex<Runner>) -> MutexGuard<'_, Runner> {
     runner.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn router(state: State) -> Router {
+/// Sessions from the journals in `sessions`; the workflow routes only with `workflow`,
+/// which is absent while another Fleetui has the project open.
+pub fn router(workflow: Option<State>, sessions: std::path::PathBuf, token: String) -> Router {
+    let mut app = sessions::routes(sessions);
+    if let Some(state) = workflow {
+        app = app.merge(workflow_routes(state));
+    }
+    app.layer(axum::middleware::from_fn_with_state(
+        Arc::<str>::from(token),
+        auth::require,
+    ))
+    .layer(axum::middleware::from_fn(local::only))
+}
+
+fn workflow_routes(state: State) -> Router {
     Router::new()
         .route("/workflow", get(show))
         .route("/workflow/revisions/{number}", get(revision))
@@ -92,14 +111,13 @@ pub fn router(state: State) -> Router {
         .route("/workflow/plan", post(plan))
         .route("/workflow/tasks/{number}/{action}", post(task))
         .with_state(state)
-        .layer(axum::middleware::from_fn(local::only))
 }
 
-/// Serve `router` on `addr` until the process ends.
-pub fn serve(addr: &str, state: State) -> std::io::Result<()> {
+/// Serve `app` on `addr` until the process ends.
+pub fn serve(addr: &str, app: Router) -> std::io::Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
         let listener = tokio::net::TcpListener::bind(addr).await?;
-        axum::serve(listener, router(state)).await
+        axum::serve(listener, app).await
     })
 }
 
@@ -393,15 +411,21 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
     fn app() -> (Router, Temp, Temp) {
         let (state, project) = (Temp::new("api-state"), Temp::new("api-project"));
         std::fs::write(project.0.join("plan.md"), "# Plan\n").unwrap();
         let runner = Runner::open_in(&state.0, &project.0, "fake-codex".into()).unwrap();
-        (router(State::new(runner)), state, project)
+        let app = router(Some(State::new(runner)), state.0.clone(), TOKEN.into());
+        (app, state, project)
     }
 
     async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (u16, String) {
-        let mut request = Request::builder().method(method).uri(uri);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"));
         if body.is_some() {
             request = request.header(header::CONTENT_TYPE, "application/json");
         }

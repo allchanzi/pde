@@ -1,51 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-pub(crate) const SCROLLBACK: usize = 2000;
-#[derive(Default)]
-struct Replies {
-    bytes: Vec<u8>,
-}
-impl vt100::Callbacks for Replies {
-    fn unhandled_csi(
-        &mut self,
-        screen: &mut vt100::Screen,
-        i1: Option<u8>,
-        _: Option<u8>,
-        params: &[&[u16]],
-        c: char,
-    ) {
-        let first = params.first().and_then(|p| p.first()).copied().unwrap_or(0);
-        let reply = match (i1, first, c) {
-            (None, 5, 'n') => "\x1b[0n".to_owned(),
-            (None | Some(b'?'), 6, 'n') => {
-                let (row, col) = screen.cursor_position();
-                format!(
-                    "\x1b[{}{};{}R",
-                    if i1.is_some() { "?" } else { "" },
-                    row + 1,
-                    col + 1
-                )
-            }
-            (None, 0, 'c') => "\x1b[?1;2c".to_owned(),
-            (Some(b'>'), 0, 'c') => "\x1b[>0;0;0c".to_owned(),
-            (None, 18, 't') => {
-                let (rows, cols) = screen.size();
-                format!("\x1b[8;{rows};{cols}t")
-            }
-            // Report no Kitty keyboard enhancements; the child can use legacy xterm input.
-            (Some(b'?'), 0, 'u') => "\x1b[?0u".to_owned(),
-            _ => String::new(),
-        };
-        if self.bytes.len() + reply.len() <= 16 * 1024 {
-            self.bytes.extend(reply.bytes());
-        }
-    }
-    fn unhandled_escape(&mut self, _: &mut vt100::Screen, _: Option<u8>, _: Option<u8>, b: u8) {
-        if b == b'Z' {
-            self.bytes.extend_from_slice(b"\x1b[?1;2c");
-        }
-    }
-}
+pub(crate) use agents_core::contracts::screen::{Replies, SCROLLBACK};
 
 pub(crate) struct Terminal {
     parser: vt100::Parser<Replies>,

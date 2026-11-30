@@ -68,6 +68,34 @@ impl Session {
             diagnostic: String::new(),
         })
     }
+    /// Attach to a session a supervisor still runs, with its own config.
+    pub fn attach(
+        recent: &agent_session::Recent,
+        version: &str,
+        rows: u16,
+        cols: u16,
+    ) -> Result<Self> {
+        let id = recent
+            .id
+            .as_deref()
+            .ok_or("this conversation was not started by Fleetui")?;
+        let mut process = agent_session::Session::attach(id)?;
+        process.resize(rows, cols)?;
+        let launch = Config::from(recent.config.clone()).launch;
+        let mut observation =
+            Observation::new(&launch, version, agent_session::state_directory().ok());
+        observation.follow(recent.resume_id().map(str::to_owned));
+        Ok(Self {
+            process,
+            terminal: WorkspaceTerminal::new(rows, cols),
+            observation,
+            diagnostic: String::new(),
+        })
+    }
+    /// Leave the agent running for the next Fleetui to attach to.
+    pub fn detach(self) {
+        self.process.detach();
+    }
     pub fn state(&self) -> crate::contracts::State {
         self.process.state()
     }
@@ -85,6 +113,14 @@ impl Session {
     pub fn tick(&mut self) -> Result<()> {
         self.observation.tick();
         self.process.tick(|bytes| self.terminal.process(bytes))?;
+        for datagram in self.process.take_observed() {
+            self.observation.feed(datagram);
+        }
+        // Another client may have set the PTY size; draw at that size.
+        let (rows, cols) = self.process.pty_size();
+        if self.terminal.size() != (rows, cols) {
+            self.terminal.resize(rows, cols);
+        }
         self.diagnostic.clone_from(&self.process.diagnostic);
         if let Some(id) = self.resumable_id() {
             self.process.record_conversation(&id)?;
@@ -873,6 +909,17 @@ pub(super) fn run(
                             session.stop()?;
                         }
                     }
+                    KeyCode::Char('d')
+                        if !nav.ux.stop_only
+                            && session.as_ref().is_some_and(|s| s.state().active()) =>
+                    {
+                        quitting = true;
+                        quit_confirmation = false;
+                        if let Some(running) = session.take() {
+                            running.detach();
+                        }
+                        nav.has_session = false;
+                    }
                     KeyCode::Enter | KeyCode::Char('n') | KeyCode::Esc => quit_confirmation = false,
                     _ => {}
                 }
@@ -897,8 +944,30 @@ pub(super) fn run(
                 Action::ResumeRecent(index) if session.is_none() => {
                     match nav.ux.recent.get(index) {
                         Some(recent) if recent.running => {
-                            message = "This session is still running in another Fleetui.".into();
-                            Action::None
+                            let area = terminal.size()?;
+                            let (rows, cols) = ui::dimensions_for(
+                                ratatui::layout::Rect::new(0, 0, area.width, area.height),
+                                nav.inspector.show_history(),
+                                true,
+                            );
+                            let launch = Config::from(recent.config.clone()).launch;
+                            let version = versions[launch.provider.unwrap_or_default().index()]
+                                .as_deref()
+                                .unwrap_or("unavailable")
+                                .to_owned();
+                            match Session::attach(recent, &version, rows, cols) {
+                                Ok(attached) => {
+                                    config.launch = launch;
+                                    session = Some(attached);
+                                    preview = None;
+                                    message.clear();
+                                    Action::Open
+                                }
+                                Err(error) => {
+                                    message = format!("Could not attach: {error}");
+                                    Action::None
+                                }
+                            }
                         }
                         Some(recent) => match recent.resume_id() {
                             Some(id) => {

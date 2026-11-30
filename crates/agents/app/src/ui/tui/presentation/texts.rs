@@ -217,6 +217,8 @@ pub(crate) const CONFIRM_STOP_NOTE: &str =
 pub(crate) const CONFIRM_CONTINUE: &str = "Continue session";
 pub(crate) const CONFIRM_END_SESSION: &str = "End session";
 pub(crate) const CONFIRM_KEYS: &str = "[h/l/Tab] Select · [Enter] Confirm · [Esc] Return";
+pub(crate) const CONFIRM_DETACH_KEY: &str =
+    "[d] Exit and keep the agent running: it is listed on Home, Enter attaches again";
 pub(crate) const CONFIRM_TITLE: &str = " Confirmation ";
 pub(crate) const MENU_NO_MATCH: &str = "No matching action";
 
