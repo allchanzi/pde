@@ -1,0 +1,21 @@
+[package]
+name = "bruno-api"
+version = "0.1.2"
+description = "HTTP API (JSON + SSE) over rtui-core"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bruno-core.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+tower.workspace = true
+http-body-util.workspace = true

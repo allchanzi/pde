@@ -264,7 +264,7 @@ case "${1:-}" in
       export PDE_ROOT="$MAIN_PROJECT_DIR"
       exec "$MAIN_PROJECT_DIR/target/release/pde-tui"
     fi
-    echo "pde-tui is not built. Run ./install.sh or cargo build --release --manifest-path pde_tui/Cargo.toml" >&2
+    echo "pde-tui is not built. Run ./install.sh or cargo build --release -p workspace" >&2
     exit 1
     ;;
   -v|--version)
@@ -277,7 +277,7 @@ case "${1:-}" in
         export PDE_ROOT="$MAIN_PROJECT_DIR"
         exec "$MAIN_PROJECT_DIR/target/release/pde-tui"
       fi
-      echo "pde-tui is not built. Run ./install.sh or cargo build --release --manifest-path pde_tui/Cargo.toml" >&2
+      echo "pde-tui is not built. Run ./install.sh or cargo build --release -p workspace" >&2
       exit 1
     fi
     exec_projects register "$@"

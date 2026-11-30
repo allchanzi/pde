@@ -1,0 +1,767 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::{Event, process::check_arg};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateProjectSpec {
+    pub edit_slug: Option<String>,
+    pub name: String,
+    pub path: String,
+    pub base_branch: String,
+    pub multiplexer: String,
+    pub capabilities: Vec<String>,
+    pub layout: Vec<LayoutTab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayoutTab {
+    pub name: String,
+    pub rows: Vec<LayoutRow>,
+    #[serde(default)]
+    pub preset: Option<LayoutPreset>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutPreset {
+    Ide,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayoutRow {
+    pub ratio: u16,
+    pub panes: Vec<LayoutPane>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayoutPane {
+    pub ratio: u16,
+    pub command: String,
+}
+
+/// The registered settings of an existing project, as `projects inspect` reports them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSettings {
+    pub name: String,
+    pub path: String,
+    pub base_branch: String,
+    pub multiplexer: Option<String>,
+    pub capabilities: Vec<String>,
+}
+
+/// Registers (or, with `edit_slug`, updates) the project and writes its layouts.
+pub fn create_project(
+    root: &Path,
+    spec: &CreateProjectSpec,
+    mut progress: impl FnMut(Event),
+) -> Result<String> {
+    if let Some(slug) = &spec.edit_slug {
+        progress(step(format!("Saving project {slug}")));
+        let mut args = vec![
+            "edit".to_string(),
+            slug.clone(),
+            "--name".into(),
+            spec.name.clone(),
+            "--path".into(),
+            spec.path.clone(),
+            "--base-branch".into(),
+            spec.base_branch.clone(),
+            "--multiplexer".into(),
+            spec.multiplexer.clone(),
+            "--clear-capabilities".into(),
+        ];
+        for capability in &spec.capabilities {
+            args.extend(["--capability".into(), capability.clone()]);
+        }
+        let output = Command::new(root.join("bin/core/pde/projects"))
+            .args(args)
+            .output()?;
+        if !output.status.success() {
+            bail!(
+                "Cannot save project: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        if spec.layout != default_layout() {
+            progress(step("Writing tmux and zellij layouts".into()));
+            write_custom_layouts(slug, &spec.layout)?;
+        }
+        return Ok(slug.clone());
+    }
+    let slug = slugify(&spec.name);
+    let mut args = vec![
+        "register".into(),
+        spec.name.clone(),
+        spec.path.clone(),
+        "--slug".into(),
+        slug.clone(),
+        "--base-branch".into(),
+        spec.base_branch.clone(),
+        "--multiplexer".into(),
+        spec.multiplexer.clone(),
+        "--layout-variant".into(),
+        "custom".into(),
+    ];
+    for capability in &spec.capabilities {
+        args.push("--capability".into());
+        args.push(capability.clone());
+    }
+    progress(step(format!("Registering project {slug}")));
+    let output = Command::new(root.join("bin/core/pde/projects"))
+        .args(args)
+        .output()
+        .context("failed to register project")?;
+    if !output.status.success() {
+        bail!(
+            "project registration failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    progress(step("Writing tmux and zellij layouts".into()));
+    write_custom_layouts(&slug, &spec.layout)?;
+    Ok(slug)
+}
+
+fn step(message: String) -> Event {
+    Event::Step { message }
+}
+
+pub fn default_layout() -> Vec<LayoutTab> {
+    vec![LayoutTab {
+        name: "terminal".into(),
+        rows: vec![LayoutRow {
+            ratio: 1,
+            panes: vec![LayoutPane {
+                ratio: 1,
+                command: String::new(),
+            }],
+        }],
+        preset: None,
+    }]
+}
+
+pub fn default_path(name: &str) -> String {
+    let base = env::var("PDE_PROJECTS_DIR").unwrap_or_else(|_| {
+        format!(
+            "{}/projects",
+            env::var("HOME").unwrap_or_else(|_| ".".into())
+        )
+    });
+    format!("{}/{}", base, slugify(name))
+}
+
+fn slugify(value: &str) -> String {
+    let slug = value
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if slug.is_empty() {
+        "project".into()
+    } else {
+        slug
+    }
+}
+
+fn write_custom_layouts(slug: &str, tabs: &[LayoutTab]) -> Result<()> {
+    write_zellij_layout(slug, tabs)?;
+    write_tmux_layout(slug, tabs)?;
+    Ok(())
+}
+
+fn write_zellij_layout(slug: &str, tabs: &[LayoutTab]) -> Result<()> {
+    let path = home()
+        .join(".config/zellij/layouts")
+        .join(format!("{slug}.kdl"));
+    fs::create_dir_all(path.parent().unwrap())?;
+    let mut lines = vec![
+        "layout {".to_string(),
+        "    default_tab_template {".into(),
+        "        pane size=1 borderless=true {".into(),
+        "            plugin location=\"tab-bar\"".into(),
+        "        }".into(),
+        "        children".into(),
+        "        pane size=2 borderless=true {".into(),
+        "            plugin location=\"status-bar\"".into(),
+        "        }".into(),
+        "    }".into(),
+        "".into(),
+    ];
+    for (idx, tab) in tabs.iter().enumerate() {
+        lines.push(format!(
+            "    tab name=\"{}\"{} {{",
+            escape_kdl(&tab.name),
+            if idx == 0 { " focus=true" } else { "" }
+        ));
+        if tab.preset == Some(LayoutPreset::Ide) {
+            lines.extend(zellij_ide_tab(tab));
+        } else if tab.rows.len() > 1 {
+            lines.push("        pane split_direction=\"horizontal\" {".into());
+            let row_percentages = percentages(tab.rows.iter().map(|row| row.ratio));
+            for (row, row_percentage) in tab.rows.iter().zip(row_percentages) {
+                lines.extend(zellij_row(row, row_percentage, 12));
+            }
+            lines.push("        }".into());
+        } else {
+            lines.extend(zellij_row(&tab.rows[0], 100, 8));
+        }
+        lines.push("    }".into());
+    }
+    lines.push("}".into());
+    fs::write(path, lines.join("\n") + "\n")?;
+    Ok(())
+}
+
+fn zellij_ide_tab(tab: &LayoutTab) -> Vec<String> {
+    let editor = tab
+        .rows
+        .first()
+        .and_then(|row| row.panes.first())
+        .map(|pane| pane.command.as_str())
+        .unwrap_or("${EDITOR:-nvim} .");
+    let ai = tab
+        .rows
+        .first()
+        .and_then(|row| row.panes.get(1))
+        .map(|pane| pane.command.as_str())
+        .unwrap_or(ai_command());
+    let terminal = tab
+        .rows
+        .get(1)
+        .and_then(|row| row.panes.get(1))
+        .map(|pane| pane.command.as_str())
+        .unwrap_or("");
+    let mut lines = vec![
+        "        pane split_direction=\"vertical\" {".into(),
+        "            pane command=\"zsh\" size=\"65%\" {".into(),
+        format!(
+            "                args \"-lc\" \"{}; exec \\\"$SHELL\\\" -l\"",
+            escape_kdl(editor)
+        ),
+        "            }".into(),
+        "            pane split_direction=\"horizontal\" size=\"35%\" {".into(),
+        "                pane command=\"zsh\" size=\"60%\" {".into(),
+        format!(
+            "                    args \"-lc\" \"{}; exec \\\"$SHELL\\\" -l\"",
+            escape_kdl(ai)
+        ),
+        "                }".into(),
+    ];
+    if terminal.trim().is_empty() {
+        lines.push("                pane size=\"40%\"".into());
+    } else {
+        lines.extend([
+            "                pane command=\"zsh\" size=\"40%\" {".into(),
+            format!(
+                "                    args \"-lc\" \"{}; exec \\\"$SHELL\\\" -l\"",
+                escape_kdl(terminal)
+            ),
+            "                }".into(),
+        ]);
+    }
+    lines.extend(["            }".into(), "        }".into()]);
+    lines
+}
+
+fn zellij_row(row: &LayoutRow, row_percentage: u16, indent: usize) -> Vec<String> {
+    let pad = " ".repeat(indent);
+    if row.panes.len() > 1 {
+        let mut lines = vec![format!(
+            "{pad}pane split_direction=\"vertical\" size=\"{row_percentage}%\" {{"
+        )];
+        let pane_percentages = percentages(row.panes.iter().map(|pane| pane.ratio));
+        for (pane, pane_percentage) in row.panes.iter().zip(pane_percentages) {
+            lines.extend(zellij_pane(pane, pane_percentage, indent + 4));
+        }
+        lines.push(format!("{pad}}}"));
+        lines
+    } else {
+        zellij_pane(&row.panes[0], row_percentage, indent)
+    }
+}
+
+fn zellij_pane(pane: &LayoutPane, percentage: u16, indent: usize) -> Vec<String> {
+    let pad = " ".repeat(indent);
+    if pane.command.is_empty() {
+        return vec![format!("{pad}pane size=\"{percentage}%\"")];
+    }
+    vec![
+        format!("{pad}pane command=\"zsh\" size=\"{percentage}%\" {{"),
+        format!(
+            "{pad}    args \"-lc\" \"{}; exec \\\"$SHELL\\\" -l\"",
+            escape_kdl(&pane.command)
+        ),
+        format!("{pad}}}"),
+    ]
+}
+
+fn write_tmux_layout(slug: &str, tabs: &[LayoutTab]) -> Result<()> {
+    let path = home().join(".config/tmux").join(format!("{slug}.sh"));
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(path, tmux_layout(tabs).join("\n") + "\n")?;
+    Ok(())
+}
+
+/// Panes are addressed by the ids tmux prints (`-P -F`), never by number, so the
+/// script works whatever `base-index` / `pane-base-index` the user has set.
+fn tmux_layout(tabs: &[LayoutTab]) -> Vec<String> {
+    const PRINT: &str = "-P -F '#{pane_id}'";
+    let mut lines = vec![
+        "setup_tmux_layout() {".to_string(),
+        "  local session=\"$1\"".into(),
+        "  local project_dir=\"$2\"".into(),
+        "  local pane first".into(),
+    ];
+    for (idx, tab) in tabs.iter().enumerate() {
+        let name = shell_quote(&tab.name);
+        if idx == 0 {
+            lines.push(format!(
+                "  pane=$(tmux new-session -d {PRINT} -s \"$session\" -n {name} -c \"$project_dir\")"
+            ));
+            lines.push("  first=\"$pane\"".into());
+        } else {
+            lines.push(format!(
+                "  pane=$(tmux new-window {PRINT} -t \"$session\": -n {name} -c \"$project_dir\")"
+            ));
+        }
+        if tab.preset == Some(LayoutPreset::Ide) {
+            lines.extend(tmux_ide_tab(tab));
+            continue;
+        }
+        for (row_idx, row) in tab.rows.iter().enumerate() {
+            for (col_idx, pane) in row.panes.iter().enumerate() {
+                let direction = match (row_idx, col_idx) {
+                    (0, 0) => None,
+                    (_, 0) => Some("-v"),
+                    _ => Some("-h"),
+                };
+                if let Some(direction) = direction {
+                    lines.push(format!(
+                        "  pane=$(tmux split-window {direction} {PRINT} -t \"$pane\" -c \"$project_dir\")"
+                    ));
+                }
+                if !pane.command.is_empty() {
+                    lines.push(format!(
+                        "  tmux send-keys -t \"$pane\" {} C-m",
+                        shell_quote(&pane.command)
+                    ));
+                }
+            }
+        }
+        lines.push("  tmux select-layout -t \"$pane\" tiled >/dev/null 2>&1 || true".into());
+    }
+    lines.extend(["  tmux select-window -t \"$first\"".into(), "}".into()]);
+    lines
+}
+
+fn tmux_ide_tab(tab: &LayoutTab) -> Vec<String> {
+    let editor = tab
+        .rows
+        .first()
+        .and_then(|row| row.panes.first())
+        .map(|pane| pane.command.as_str())
+        .unwrap_or("${EDITOR:-nvim} .");
+    let ai = tab
+        .rows
+        .first()
+        .and_then(|row| row.panes.get(1))
+        .map(|pane| pane.command.as_str())
+        .unwrap_or(ai_command());
+    let terminal = tab
+        .rows
+        .get(1)
+        .and_then(|row| row.panes.get(1))
+        .map(|pane| pane.command.as_str())
+        .unwrap_or("");
+    let mut lines = vec![
+        format!("  tmux send-keys -t \"$pane\" {} C-m", shell_quote(editor)),
+        "  pane=$(tmux split-window -h -p 35 -P -F '#{pane_id}' -t \"$pane\" -c \"$project_dir\")"
+            .into(),
+        format!("  tmux send-keys -t \"$pane\" {} C-m", shell_quote(ai)),
+        "  pane=$(tmux split-window -v -p 40 -P -F '#{pane_id}' -t \"$pane\" -c \"$project_dir\")"
+            .into(),
+    ];
+    if !terminal.trim().is_empty() {
+        lines.push(format!(
+            "  tmux send-keys -t \"$pane\" {} C-m",
+            shell_quote(terminal)
+        ));
+    }
+    lines
+}
+
+fn escape_kdl(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+fn home() -> PathBuf {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn editor_tab() -> LayoutTab {
+    command_tab("editor", "${EDITOR:-nvim} .")
+}
+
+pub fn full_development_layout() -> Vec<LayoutTab> {
+    [
+        ("terminal", ""),
+        ("nvim", "nvim ."),
+        ("fleetui", "fleetui"),
+        ("gtui", "gtui"),
+        ("lazygit", "lazygit"),
+        ("rtui", "rtui ."),
+        ("lazydocker", "lazydocker"),
+        ("sentui", "sentui"),
+        ("ntui", "ntui"),
+        ("pantsui", "pantsui"),
+    ]
+    .into_iter()
+    .map(|(name, command)| command_tab(name, command))
+    .collect()
+}
+
+pub fn full_dev_workflow_layout() -> Vec<LayoutTab> {
+    let mut tabs = full_development_layout();
+    for tab in &mut tabs {
+        tab.rows[0].panes[0].command = match tab.name.as_str() {
+            "terminal" => "pde workflow",
+            "nvim" => "pde workflow editor",
+            "fleetui" => "pde workflow agent",
+            "rtui" => "pde workflow api",
+            _ => continue,
+        }
+        .into();
+    }
+    tabs[0].name = "workflow".into();
+    tabs
+}
+
+pub fn ide_tab() -> LayoutTab {
+    LayoutTab {
+        name: "ide".into(),
+        preset: Some(LayoutPreset::Ide),
+        rows: vec![
+            LayoutRow {
+                ratio: 3,
+                panes: vec![
+                    LayoutPane {
+                        ratio: 2,
+                        command: "${EDITOR:-nvim} .".into(),
+                    },
+                    LayoutPane {
+                        ratio: 1,
+                        command: ai_command().into(),
+                    },
+                ],
+            },
+            LayoutRow {
+                ratio: 2,
+                panes: vec![
+                    LayoutPane {
+                        ratio: 2,
+                        command: String::new(),
+                    },
+                    LayoutPane {
+                        ratio: 1,
+                        command: String::new(),
+                    },
+                ],
+            },
+        ],
+    }
+}
+
+pub fn monitor_tab() -> LayoutTab {
+    LayoutTab {
+        name: "monitor".into(),
+        preset: None,
+        rows: vec![
+            LayoutRow {
+                ratio: 1,
+                panes: vec![LayoutPane {
+                    ratio: 1,
+                    command: "if command -v network-ports >/dev/null 2>&1; then network-ports; else lsof -nP -iTCP; fi".into(),
+                }],
+            },
+            LayoutRow {
+                ratio: 1,
+                panes: vec![LayoutPane {
+                    ratio: 1,
+                    command: "if command -v htop >/dev/null 2>&1; then htop; else top; fi".into(),
+                }],
+            },
+        ],
+    }
+}
+
+pub fn command_tab(name: &str, command: &str) -> LayoutTab {
+    LayoutTab {
+        name: name.into(),
+        preset: None,
+        rows: vec![LayoutRow {
+            ratio: 1,
+            panes: vec![LayoutPane {
+                ratio: 1,
+                command: command.into(),
+            }],
+        }],
+    }
+}
+
+pub fn ai_command() -> &'static str {
+    "eval \"${AI_COMMAND_1:-codex}\""
+}
+
+pub fn load_project(root: &Path, slug: &str) -> Result<ProjectSettings> {
+    let output = Command::new(root.join("bin/core/pde/projects"))
+        .args(["inspect", slug])
+        .output()?;
+    if !output.status.success() {
+        bail!(
+            "Cannot load project: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let project = &value["project"];
+    Ok(ProjectSettings {
+        name: project["name"].as_str().unwrap_or_default().into(),
+        path: project["path"].as_str().unwrap_or_default().into(),
+        base_branch: project["base_branch"].as_str().unwrap_or("main").into(),
+        multiplexer: project["multiplexer"].as_str().map(str::to_string),
+        capabilities: project["capabilities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.as_str())
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
+pub fn default_capabilities_enabled() -> bool {
+    if let Ok(value) = env::var("ENABLE_PANTS") {
+        return matches!(value.trim(), "1" | "true" | "TRUE" | "yes" | "YES");
+    }
+
+    let home = env::var("HOME").unwrap_or_else(|_| ".".into());
+    let prefs_paths = [
+        format!("{home}/.config/pde/prefs"),
+        format!("{home}/.config/config/prefs"),
+        format!("{home}/.config/shell/prefs"),
+    ];
+
+    for path in prefs_paths {
+        let Ok(contents) = fs::read_to_string(path) else {
+            continue;
+        };
+        for line in contents.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = trimmed.split_once('=') else {
+                continue;
+            };
+            if key.trim() != "ENABLE_PANTS" {
+                continue;
+            }
+            let value = value.trim().trim_matches('\'').trim_matches('"');
+            return matches!(value, "1" | "true" | "TRUE" | "yes" | "YES");
+        }
+    }
+
+    false
+}
+
+pub fn command_available(command: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    env::var_os("PATH").is_some_and(|paths| {
+        env::split_paths(&paths).any(|dir| {
+            fs::metadata(dir.join(command))
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+    })
+}
+
+/// Installed multiplexers, in the order the create form offers them.
+pub fn available_multiplexers() -> Vec<String> {
+    ["tmux", "zellij"]
+        .into_iter()
+        .filter(|command| command_available(command))
+        .map(str::to_string)
+        .collect()
+}
+
+pub fn full_development_available() -> bool {
+    [
+        "nvim",
+        "fleetui",
+        "gtui",
+        "lazygit",
+        "rtui",
+        "pantsui",
+        "lazydocker",
+        "sentui",
+        "ntui",
+    ]
+    .into_iter()
+    .all(command_available)
+}
+
+pub fn percentages(ratios: impl Iterator<Item = u16>) -> Vec<u16> {
+    let ratios = ratios.collect::<Vec<_>>();
+    if ratios.is_empty() {
+        return vec![];
+    }
+    let total = ratios.iter().copied().map(u32::from).sum::<u32>().max(1);
+    let mut percentages = ratios
+        .iter()
+        .map(|ratio| ((*ratio as u32 * 100) / total).max(1) as u16)
+        .collect::<Vec<_>>();
+    let sum = percentages.iter().copied().map(u32::from).sum::<u32>();
+    match sum.cmp(&100) {
+        std::cmp::Ordering::Less => {
+            if let Some(last) = percentages.last_mut() {
+                *last += (100 - sum) as u16;
+            }
+        }
+        std::cmp::Ordering::Greater => {
+            let mut overflow = sum - 100;
+            for percentage in percentages.iter_mut().rev() {
+                let removable = u32::from(percentage.saturating_sub(1)).min(overflow);
+                *percentage -= removable as u16;
+                overflow -= removable;
+                if overflow == 0 {
+                    break;
+                }
+            }
+        }
+        std::cmp::Ordering::Equal => {}
+    }
+    percentages
+}
+
+/// Whole-layout presets a project can be created from (the create form's layout picker).
+pub const PRESETS: [&str; 3] = ["terminal", "full-development", "full-dev-workflow"];
+
+pub fn preset_layout(preset: &str) -> Option<Vec<LayoutTab>> {
+    match preset {
+        "terminal" => Some(default_layout()),
+        "full-development" => Some(full_development_layout()),
+        "full-dev-workflow" => Some(full_dev_workflow_layout()),
+        _ => None,
+    }
+}
+
+/// A new project described by a layout preset, as the CLI and API take it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewProject {
+    pub name: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    #[serde(default)]
+    pub multiplexer: Option<String>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default = "default_preset")]
+    pub preset: String,
+}
+
+fn default_preset() -> String {
+    PRESETS[0].into()
+}
+
+/// Fills defaults the way the create form does and applies its validation.
+pub fn spec_from_preset(project: NewProject) -> Result<CreateProjectSpec> {
+    let multiplexers = available_multiplexers();
+    let multiplexer = match project.multiplexer {
+        Some(multiplexer) if multiplexers.contains(&multiplexer) => multiplexer,
+        Some(multiplexer) => bail!("Multiplexer {multiplexer} is not installed"),
+        None => multiplexers
+            .into_iter()
+            .next()
+            .context("Install tmux or zellij before creating a project")?,
+    };
+    let layout = preset_layout(&project.preset).with_context(|| {
+        format!(
+            "unknown preset {}; use one of {}",
+            project.preset,
+            PRESETS.join(", ")
+        )
+    })?;
+    if project.preset != PRESETS[0] && !full_development_available() {
+        bail!(
+            "The {} preset needs all full-development tools installed",
+            project.preset
+        );
+    }
+    let name = check_arg("Project name", project.name.trim())?.to_string();
+    let path = project.path.unwrap_or_else(|| default_path(&name));
+    check_arg("Project path", path.trim())?;
+    let base_branch = project.base_branch.unwrap_or_else(|| "main".into());
+    check_arg("Base branch", base_branch.trim())?;
+    for capability in &project.capabilities {
+        check_arg("Capability", capability)?;
+    }
+    Ok(CreateProjectSpec {
+        edit_slug: None,
+        name,
+        path: path.trim().into(),
+        base_branch: base_branch.trim().into(),
+        multiplexer,
+        capabilities: project.capabilities,
+        layout,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tmux_layout_targets_pane_ids_not_numbers() {
+        let mut grid = command_tab("grid", "a");
+        grid.rows[0].panes.push(LayoutPane {
+            ratio: 1,
+            command: "b".into(),
+        });
+        grid.rows.push(grid.rows[0].clone());
+        let script = tmux_layout(&[command_tab("one", "x"), ide_tab(), grid]).join("\n");
+        // Numbers would break when the user's base-index or pane-base-index is 0.
+        assert!(!script.contains("\"$session\":1"), "{script}");
+        assert!(!script.contains("\"$session\":2"), "{script}");
+        assert_eq!(
+            script.matches("tmux send-keys -t \"$pane\"").count(),
+            1 + 2 + 4
+        );
+        assert_eq!(script.matches("split-window").count(), 2 + 3);
+        assert!(script.contains("tmux select-window -t \"$first\""));
+    }
+
+    #[test]
+    fn every_listed_preset_has_a_layout() {
+        for preset in PRESETS {
+            assert!(preset_layout(preset).is_some(), "{preset}");
+        }
+        assert!(preset_layout("missing").is_none());
+    }
+}

@@ -59,7 +59,7 @@ for project in "${PROJECTS[@]}"; do
     printf '%s %s %s\n' "$project" "$revision" "$status" >> "$SOURCES/BUILD-SOURCES.txt"
   else
     # Projects without a Git repository use an explicit list of source locations.
-    for entry in Cargo.toml Cargo.lock src crates tests scripts docs pde_tui bin presets docker .github install.sh README.md LICENSE LICENSE-MIT LICENSE-APACHE ARCHITECTURE.md; do
+    for entry in Cargo.toml Cargo.lock src crates tests scripts docs pde_core pde_api pde_tui bin presets docker .github install.sh README.md LICENSE LICENSE-MIT LICENSE-APACHE ARCHITECTURE.md; do
       [[ ! -e "$project_dir/$entry" ]] || cp -a "$project_dir/$entry" "$destination/"
     done
     printf '%s local-source-snapshot\n' "$project" >> "$SOURCES/BUILD-SOURCES.txt"

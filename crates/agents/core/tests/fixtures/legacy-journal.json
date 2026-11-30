@@ -1,0 +1,27 @@
+{
+  "id": "f7789621-8fd8-409e-af29-8caef3e4be9f",
+  "config": {
+    "cwd": "/tmp",
+    "provider": "codex",
+    "model": null,
+    "prompt": "legacy journal fixture",
+    "codex_sandbox": "read-only",
+    "codex_approval": "on-request",
+    "claude_permission": "manual",
+    "resume": null,
+    "vim": false,
+    "vim_window_prefix": "w",
+    "vim_escape_prefix": "\\",
+    "vim_leader": " ",
+    "menu_key": "a",
+    "help_key": "h",
+    "footer_plain": false
+  },
+  "provider_version": "codex-cli 0.165.0",
+  "started": 1793610000,
+  "updated": 1793610001,
+  "state": "running",
+  "exit_code": null,
+  "signal": null,
+  "diagnostic": null
+}

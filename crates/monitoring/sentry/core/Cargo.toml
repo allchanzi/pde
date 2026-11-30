@@ -1,0 +1,11 @@
+[package]
+name = "sentry-core"
+version = "0.1.0"
+edition.workspace = true
+description = "Sentry client and issue triage logic for sentui"
+
+[dependencies]
+anyhow.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true

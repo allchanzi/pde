@@ -1,0 +1,29 @@
+[package]
+name = "agents"
+version = "0.1.0"
+edition.workspace = true
+
+[[bin]]
+name = "fleetui"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+crossterm.workspace = true
+agents-api.workspace = true
+agents-core.workspace = true
+libc.workspace = true
+panels.workspace = true
+ratatui.workspace = true
+rustline.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+signal-hook.workspace = true
+tui-term.workspace = true
+tuikit.workspace = true
+vt100.workspace = true
+whichkey.workspace = true
+
+[dev-dependencies]
+agents-core = { workspace = true, features = ["test-support"] }
+portable-pty.workspace = true

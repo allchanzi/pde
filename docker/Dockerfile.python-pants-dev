@@ -12,8 +12,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
-COPY pde_tui ./pde_tui
-RUN cargo build --locked --release --manifest-path pde_tui/Cargo.toml
+COPY crates ./crates
+RUN cargo build --locked --release -p workspace
 
 FROM ${NODE_IMAGE} AS basedpyright-builder
 ARG BASEDPYRIGHT_VERSION=1.39.7

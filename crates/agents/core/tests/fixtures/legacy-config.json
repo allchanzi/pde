@@ -1,0 +1,17 @@
+{
+  "cwd": "/tmp",
+  "provider": "codex",
+  "model": null,
+  "prompt": "legacy journal fixture",
+  "codex_sandbox": "read-only",
+  "codex_approval": "on-request",
+  "claude_permission": "manual",
+  "resume": null,
+  "vim": false,
+  "vim_window_prefix": "w",
+  "vim_escape_prefix": "\\",
+  "vim_leader": " ",
+  "menu_key": "a",
+  "help_key": "h",
+  "footer_plain": false
+}
