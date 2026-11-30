@@ -13,7 +13,7 @@ RUN apt-get update \
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --locked --release -p workspace
+RUN cargo build --locked --release -p workspace -p bruno -p pants
 
 FROM ${NODE_IMAGE} AS basedpyright-builder
 ARG BASEDPYRIGHT_VERSION=1.39.7
@@ -26,11 +26,7 @@ FROM ubuntu:${UBUNTU_VERSION}
 
 ARG GROUP_ID=1000
 ARG PANTS_SETUP_URL=https://static.pantsbuild.org/setup/get-pants.sh
-ARG PANTSUI_REPO=allchanzi/pantsui
-ARG PANTSUI_VERSION=v0.1.0
 ARG PDE_VERSION=python-pants-dev
-ARG RTUI_REPO=allchanzi/rtui
-ARG RTUI_VERSION=v0.1.2
 ARG USER_ID=1000
 ARG USER_NAME=allc
 
@@ -51,14 +47,8 @@ COPY --from=basedpyright-builder /usr/local/bin/basedpyright-langserver /usr/loc
 COPY --from=basedpyright-builder /usr/local/lib/node_modules /usr/local/lib/node_modules
 
 COPY docker/pde/install-common-tools.sh /tmp/install-common-tools.sh
-RUN PDE_INSTALL_RTUI=1 \
-    PDE_INSTALL_PANTSUI=1 \
-    RTUI_REPO="${RTUI_REPO}" \
-    RTUI_VERSION="${RTUI_VERSION}" \
-    PANTSUI_REPO="${PANTSUI_REPO}" \
-    PANTSUI_VERSION="${PANTSUI_VERSION}" \
-    bash /tmp/install-common-tools.sh \
-    && rm /tmp/install-common-tools.sh
+RUN bash /tmp/install-common-tools.sh && rm /tmp/install-common-tools.sh
+COPY --from=pde-builder /src/target/release/rtui /src/target/release/pantsui /usr/local/bin/
 
 RUN curl --fail --location --silent --show-error "${PANTS_SETUP_URL}" \
       | bash -s -- -d /usr/local/bin

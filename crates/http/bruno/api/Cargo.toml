@@ -1,6 +1,6 @@
 [package]
 name = "bruno-api"
-version = "0.1.2"
+version.workspace = true
 description = "HTTP API (JSON + SSE) over rtui-core"
 edition.workspace = true
 license.workspace = true

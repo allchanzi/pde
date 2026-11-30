@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agents"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "agents-api",
  "agents-core",
@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "agents-api"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "agents-core",
  "axum",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "agents-core"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "libc",
  "portable-pty",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "bruno"
-version = "0.1.2"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-api"
-version = "0.1.2"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "bruno-core"
-version = "0.1.2"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -713,7 +713,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "forge"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "forge-api"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "forge-core",
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "forge-core"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "libc",
  "serde",
@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "notion"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1388,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "notion-api"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "http-body-util",
@@ -1402,7 +1402,7 @@ dependencies = [
 
 [[package]]
 name = "notion-core"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "panels"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "crossterm",
  "ratatui",
@@ -1518,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "pants"
-version = "0.1.1"
+version = "0.3.1"
 dependencies = [
  "axum",
  "clap",
@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "pants-api"
-version = "0.1.1"
+version = "0.3.1"
 dependencies = [
  "axum",
  "http-body-util",
@@ -1554,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "pants-core"
-version = "0.1.1"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2116,7 +2116,7 @@ dependencies = [
 
 [[package]]
 name = "rustline"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "crossterm",
  "ratatui",
@@ -2192,7 +2192,7 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "sentry"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2212,7 +2212,7 @@ dependencies = [
 
 [[package]]
 name = "sentry-api"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "http-body-util",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "sentry-core"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "tuikit"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "crossterm",
  "ratatui",
@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "whichkey"
-version = "0.1.0"
+version = "0.3.1"
 dependencies = [
  "crossterm",
  "ratatui",

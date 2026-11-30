@@ -1,6 +1,6 @@
 [package]
 name = "bruno"
-version = "0.1.2"
+version.workspace = true
 edition.workspace = true
 description = "Terminal client for Bruno collections"
 license.workspace = true

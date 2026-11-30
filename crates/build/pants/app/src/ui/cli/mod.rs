@@ -11,6 +11,7 @@ use serde::Serialize;
 
 #[derive(Debug, Parser)]
 #[command(
+    name = "pantsui",
     version,
     about = "Explore and run a Pants repository: TUI, CLI and HTTP API"
 )]

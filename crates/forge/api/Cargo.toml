@@ -1,6 +1,6 @@
 [package]
 name = "forge-api"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 description = "gtui HTTP API: JSON and SSE over gtui-core"
 
