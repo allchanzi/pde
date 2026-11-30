@@ -1,0 +1,204 @@
+//! Claude Code adapter for noninteractive `claude --print` jobs.
+//!
+//! Verified live with Claude Code 2.1.332: `--json-schema` answers through a
+//! `StructuredOutput` tool call and the `result` event carries the validated
+//! `structured_output`. With the reviewer arguments the `init` event lists that
+//! tool only, and no MCP servers, skills or slash commands.
+use super::{
+    claude::Claude,
+    jobs::{JobClient, JobStream},
+};
+use crate::contracts::workflow::{JobRequest, JobRole};
+use serde_json::Value;
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+/// Not pre-approved with `--allowedTools`: that would also allow reading
+/// outside the working directory. Verified live: without it such reads, and an
+/// implementer's writes outside its worktree or to `.git`, are denied.
+const AUTHOR_TOOLS: &str = "--tools=Read,Glob,Grep";
+/// No shell: Claude Code does not sandbox it, and Fleetui runs the verification.
+const IMPLEMENTER_TOOLS: &str = "--tools=Read,Glob,Grep,Edit,Write";
+
+impl JobClient for Claude {
+    fn help_args(&self) -> &'static [&'static str] {
+        &["--help"]
+    }
+    fn required_flags(&self) -> &'static [&'static str] {
+        &[
+            "--json-schema",
+            "--no-session-persistence",
+            "--output-format",
+            "--safe-mode",
+            "--strict-mcp-config",
+            "--tools",
+        ]
+    }
+    fn login(&self) -> &'static str {
+        "claude auth login"
+    }
+    fn review_context(&self) -> &'static str {
+        "Fresh `claude --print --no-session-persistence` process per check; no resume. --safe-mode \
+         (documented to skip CLAUDE.md, skills, plugins, hooks and MCP servers), strict empty MCP \
+         configuration, no slash commands, no built-in tools, permissions dontAsk. Your Claude home is \
+         used for the login only; administrator-managed policy still applies. cwd is the frozen snapshot. \
+         Any tool use other than the structured answer voids the check. Input: frozen document, frozen \
+         evidence and rubric only."
+    }
+    fn args(&self, request: &JobRequest) -> Result<Vec<String>, String> {
+        let schema = std::fs::read_to_string(&request.schema)
+            .map_err(|e| format!("Cannot read {}: {e}", request.schema.display()))?;
+        let mut args: Vec<String> = [
+            "--print",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--permission-mode",
+            match request.role {
+                JobRole::Author | JobRole::Reviewer => "dontAsk",
+                JobRole::Implementer => "acceptEdits",
+            },
+        ]
+        .map(String::from)
+        .into();
+        match request.role {
+            JobRole::Author => args.push(AUTHOR_TOOLS.into()),
+            JobRole::Implementer => args.push(IMPLEMENTER_TOOLS.into()),
+            JobRole::Reviewer => args.extend([
+                "--tools=".into(),
+                "--safe-mode".into(),
+                "--disable-slash-commands".into(),
+            ]),
+        }
+        for (flag, value) in [("--model", &request.model), ("--effort", &request.effort)] {
+            if let Some(value) = value {
+                args.extend([flag.into(), value.clone()]);
+            }
+        }
+        args.extend(["--json-schema".into(), schema]);
+        Ok(args)
+    }
+    /// The login may live in the system keychain, so the Claude home stays in
+    /// place and `--safe-mode` keeps its customizations out.
+    fn isolate(
+        &self,
+        _home: &Path,
+        _source: Option<PathBuf>,
+    ) -> Result<Vec<(&'static str, OsString)>, String> {
+        Ok(Vec::new())
+    }
+    fn event(&self, value: &Value, stream: &mut JobStream) {
+        match value["type"].as_str() {
+            Some("assistant") => {
+                for block in value["message"]["content"].as_array().into_iter().flatten() {
+                    let name = block["name"].as_str().unwrap_or("unknown tool");
+                    if block["type"] == "tool_use" && name != "StructuredOutput" {
+                        let input = &block["input"];
+                        let detail = ["command", "file_path", "pattern", "path", "query"]
+                            .iter()
+                            .find_map(|key| input[*key].as_str())
+                            .unwrap_or("");
+                        stream.tool(block["id"].as_str().unwrap_or(""), name, detail);
+                    }
+                }
+            }
+            Some("result") => {
+                stream.thread = value["session_id"].as_str().map(str::to_owned);
+                if value["subtype"] == "success" && value["is_error"] == false {
+                    stream.completed = true;
+                    let answer = &value["structured_output"];
+                    stream.message = answer.is_object().then(|| answer.to_string());
+                } else {
+                    let error = value["result"]
+                        .as_str()
+                        .or(value["errors"][0].as_str())
+                        .or(value["subtype"].as_str());
+                    stream.error = Some(error.unwrap_or("provider error").to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{clients::Provider, contracts::workflow::JobRequest};
+
+    fn args(role: JobRole) -> Vec<String> {
+        let schema = std::env::temp_dir().join(format!(
+            "fleetui-schema-{}",
+            crate::contracts::new_id().unwrap()
+        ));
+        std::fs::write(&schema, "{}").unwrap();
+        let mut request = JobRequest::sample(Provider::Claude, role);
+        request.schema = schema.clone();
+        request.model = Some("haiku".into());
+        request.effort = Some("low".into());
+        let args = Claude.args(&request).unwrap();
+        std::fs::remove_file(schema).unwrap();
+        assert!(Claude.args(&request).is_err(), "missing schema is an error");
+        args
+    }
+
+    #[test]
+    fn reviewers_get_no_tools_or_customizations_and_authors_only_read() {
+        let reviewer = args(JobRole::Reviewer);
+        for flag in ["--safe-mode", "--tools=", "--strict-mcp-config"] {
+            assert!(reviewer.iter().any(|a| a == flag), "{flag}");
+        }
+        assert!(reviewer.windows(2).any(|w| w == ["--model", "haiku"]));
+        assert!(reviewer.windows(2).any(|w| w == ["--effort", "low"]));
+        let author = args(JobRole::Author);
+        assert!(author.iter().any(|a| a == "--tools=Read,Glob,Grep"));
+        let implementer = args(JobRole::Implementer);
+        assert!(
+            implementer
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "acceptEdits"])
+        );
+        assert!(!implementer.iter().any(|a| a.contains("Bash")));
+        for args in [&reviewer, &author] {
+            assert!(
+                args.windows(2)
+                    .any(|w| w == ["--permission-mode", "dontAsk"])
+            );
+        }
+        for args in [reviewer, author, implementer] {
+            assert!(!args.iter().any(|a| {
+                a.contains("dangerously") || a.contains("allowedTools") || a == "--resume"
+            }));
+        }
+    }
+
+    #[test]
+    fn structured_answers_tools_and_errors_are_read_from_the_stream() {
+        let mut stream = JobStream::default();
+        stream.feed(
+            &Claude,
+            br#"{"type":"system","subtype":"init"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"1","name":"Read","input":{"file_path":"a.rs"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"2","name":"StructuredOutput","input":{}}]}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"text","structured_output":{"a":1}}
+"#,
+            4096,
+        );
+        assert_eq!(stream.tools, ["Read: a.rs"]);
+        assert!(stream.completed);
+        assert_eq!(stream.message.as_deref(), Some(r#"{"a":1}"#));
+        assert_eq!(stream.thread.as_deref(), Some("s"));
+        let mut failed = JobStream::default();
+        failed.feed(
+            &Claude,
+            b"{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"quota\"}\n",
+            4096,
+        );
+        assert!(!failed.completed);
+        assert_eq!(failed.error.as_deref(), Some("quota"));
+    }
+}

@@ -8,12 +8,28 @@ export PATH="$BIN_DIR:$PATH"
 BOOTSTRAP="${PDE_BOOTSTRAP:-1}"
 INSTALL_COMPANIONS="${PDE_INSTALL_COMPANIONS:-1}"
 PRESET_ARGS=()
+INTEGRATIONS=()
+# The binaries keep their old names until the single `pde` binary exists.
+binary_of() {
+  case "$1" in
+    forge) echo gtui ;;
+    agents) echo fleetui ;;
+    pants) echo pantsui ;;
+    bruno) echo rtui ;;
+    sentry) echo sentui ;;
+    notion) echo ntui ;;
+    *) return 1 ;;
+  esac
+}
 
 usage() {
   cat <<USAGE
 Usage:
   ./install.sh [--preset default|allc] [--force-theme|--no-theme]
-               [--no-bootstrap] [--no-companions]
+               [--no-bootstrap] [--no-companions] [INTEGRATION... | all]
+
+Integrations: forge (gtui), agents (fleetui), pants (pantsui), bruno (rtui),
+sentry (sentui), notion (ntui). Without any, bruno and pants are installed.
 
 Theme flags are only used by --preset allc.
 
@@ -23,7 +39,7 @@ Default preset ensures tmux is installed when neither tmux nor zellij is present
 
 Environment:
   PDE_BOOTSTRAP=0            Do not install system prerequisites or Rust
-  PDE_INSTALL_COMPANIONS=0   Do not install rtui and pantsui
+  PDE_INSTALL_COMPANIONS=0   Do not install any integration
 USAGE
 }
 
@@ -50,9 +66,18 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 0
       ;;
+    all)
+      INTEGRATIONS=(forge agents pants bruno sentry notion)
+      shift
+      ;;
     *)
-      usage >&2
-      exit 1
+      if ! binary_of "$1" >/dev/null; then
+        echo "❌ Unknown integration: $1" >&2
+        usage >&2
+        exit 1
+      fi
+      INTEGRATIONS+=("$1")
+      shift
       ;;
   esac
 done
@@ -332,41 +357,26 @@ ln -sf "$CONFIG_DIR/bin/pde" "$BIN_DIR/pde"
 ln -sf "$CONFIG_DIR/bin/projects" "$BIN_DIR/projects"
 ln -sf "$CONFIG_DIR/bin/pde-worktree" "$BIN_DIR/pde-worktree"
 
-install_cargo_tool() {
-  # Build and install the latest tool from its git repo into $BIN_DIR.
-  local name="$1" repo="$2" branch="$3"
-  local install_root
-  install_root="$(mktemp -d)"
-  echo "🦀 Installing latest $name from $repo (branch $branch)..."
-  # cargo warns when the install root's bin directory is not on PATH. The
-  # root is temporary and its binary is copied into BIN_DIR below, so expose
-  # it only while cargo runs to avoid a misleading PATH warning.
-  if PATH="$install_root/bin:$PATH" CARGO_NET_GIT_FETCH_WITH_CLI=true cargo install \
-    --git "$repo" \
-    --branch "$branch" \
-    --root "$install_root" \
-    --force; then
-    install -m 0755 "$install_root/bin/$name" "$BIN_DIR/$name"
-    echo "✅ Installed $name to $BIN_DIR/$name"
-  else
-    echo "⚠️  Failed to install $name from $repo — skipping (build it manually if needed)." >&2
-  fi
-  rm -rf "$install_root"
-}
-
 if ensure_rust; then
   persist_rustup_for_zsh
   source "$CONFIG_DIR/scripts/rust-build-env.sh"
-  echo "🦀 Building PDE TUI..."
-  cargo build --release --manifest-path "$CONFIG_DIR/pde_tui/Cargo.toml"
-  ln -sf "$CONFIG_DIR/target/release/pde-tui" "$BIN_DIR/pde-tui"
-
-  if [[ "$INSTALL_COMPANIONS" -eq 1 ]]; then
-    install_cargo_tool "rtui" "https://github.com/allchanzi/rtui.git" "main"
-    install_cargo_tool "pantsui" "https://github.com/allchanzi/pantsui.git" "main"
-  else
-    echo "ℹ️ Skipping rtui and pantsui (--no-companions)"
+  if [[ "$INSTALL_COMPANIONS" -eq 0 ]]; then
+    INTEGRATIONS=()
+  elif [[ "${#INTEGRATIONS[@]}" -eq 0 ]]; then
+    INTEGRATIONS=(bruno pants)
   fi
+  packages=(-p workspace)
+  for integration in ${INTEGRATIONS[@]+"${INTEGRATIONS[@]}"}; do
+    packages+=(-p "$integration")
+  done
+  echo "🦀 Building PDE TUI and integrations: ${INTEGRATIONS[*]:-none}..."
+  cargo build --release --manifest-path "$CONFIG_DIR/Cargo.toml" "${packages[@]}"
+  ln -sf "$CONFIG_DIR/target/release/pde-tui" "$BIN_DIR/pde-tui"
+  for integration in ${INTEGRATIONS[@]+"${INTEGRATIONS[@]}"}; do
+    binary="$(binary_of "$integration")"
+    ln -sf "$CONFIG_DIR/target/release/$binary" "$BIN_DIR/$binary"
+    echo "✅ Installed $integration as $BIN_DIR/$binary"
+  done
 else
   echo "❌ cargo not found and automatic rustup installation was unavailable or disabled." >&2
   echo "Recommended official installer:" >&2

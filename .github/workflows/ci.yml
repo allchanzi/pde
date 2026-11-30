@@ -25,7 +25,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Test Rust workspace
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked -- --test-threads=1
 
       - name: Lint Rust workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -35,7 +35,7 @@ jobs:
         run: |
           source scripts/rust-build-env.sh
           cargo build --workspace --release --locked
-          python3 scripts/check_release_privacy.py target/release/pde-tui
+          python3 scripts/check_release_privacy.py target/release/pde-tui target/release/gtui target/release/fleetui target/release/pantsui target/release/rtui target/release/sentui target/release/ntui
 
       - name: Check shell syntax
         shell: bash

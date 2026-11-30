@@ -11,8 +11,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
-COPY pde_tui ./pde_tui
-RUN cargo build --locked --release --manifest-path pde_tui/Cargo.toml
+COPY crates ./crates
+RUN cargo build --locked --release -p workspace
 
 FROM ${DOCKER_CLI_IMAGE} AS docker-cli-builder
 

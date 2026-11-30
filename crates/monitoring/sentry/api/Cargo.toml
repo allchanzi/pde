@@ -1,0 +1,17 @@
+[package]
+name = "sentry-api"
+version = "0.1.0"
+edition.workspace = true
+description = "HTTP API (JSON + SSE) over sentui-core"
+
+[dependencies]
+sentry-core.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+http-body-util.workspace = true

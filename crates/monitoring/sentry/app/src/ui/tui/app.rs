@@ -1,0 +1,1224 @@
+//! Top-level state: key routing, background requests and the effects that need the terminal.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::Value;
+use tuikit::{NavKeys, NavStep, ScrollPopup, next_match, smart_contains};
+use whichkey::{Outcome as WkOutcome, WhichKey};
+
+use crate::ui::tui::features::context::{Context, Row as CtxRow};
+use crate::ui::tui::features::event::{Detail, Section, Target};
+use crate::ui::tui::features::issues::Issues;
+use sentry_core::config::{self, Auth, Config, Saved};
+use sentry_core::event::Locator;
+use sentry_core::issues::{Filters, SORTS};
+use sentry_core::sentry::{ApiResult, Client, Environment, Issue, Org, Project};
+use sentry_core::{context, event as core_event, issues as core_issues};
+
+use crate::ui::tui::shared::form::{Field, Form, Outcome as FormOutcome};
+use crate::ui::tui::shared::input::LineInput;
+use crate::ui::tui::shared::leader::{Def, act, group, keymap, palette_label};
+use crate::ui::tui::shared::palette::{Outcome as PaletteOutcome, Palette};
+use crate::ui::tui::shared::{clip, time};
+
+pub const ALL_ENVIRONMENTS: &str = "All environments";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Palette,
+    Issues,
+    Section(Section),
+    Resolve,
+    Refresh,
+    Find,
+    Filters,
+    Yank,
+    OpenWeb,
+    Editor,
+    Help,
+    Quit,
+}
+
+pub fn leader() -> Vec<Def<Action>> {
+    vec![
+        act(" ", "Actions", Action::Palette).also("palette command"),
+        group("v", "Views"),
+        act("vi", "Issues", Action::Issues),
+        group("d", "Details sections"),
+        act("ds", "Stack trace", Action::Section(Section::Stack)).also("frames exception"),
+        act("db", "Breadcrumbs", Action::Section(Section::Breadcrumbs)),
+        act("dt", "Tags", Action::Section(Section::Tags)),
+        act("dc", "Context", Action::Section(Section::Context)),
+        act("de", "Events", Action::Section(Section::Events)),
+        group("i", "Issue"),
+        act("is", "Resolve / Unresolve", Action::Resolve).also("fix done unresolve"),
+        act("io", "Open web", Action::OpenWeb).also("browser url"),
+        act("ie", "Open frame in editor", Action::Editor).also("vim code source"),
+        act("r", "Refresh", Action::Refresh),
+        act("f", "Find", Action::Find).also("search /"),
+        act("F", "Filters", Action::Filters).also("query environment period sort"),
+        act("y", "Yank", Action::Yank).also("copy clipboard"),
+        act("?", "Help", Action::Help),
+        act("q", "Close / quit", Action::Quit).also("exit"),
+    ]
+}
+
+pub enum Msg {
+    Orgs(ApiResult<Vec<Org>>),
+    Projects(String, ApiResult<Vec<Project>>),
+    Envs(u64, ApiResult<Vec<Environment>>),
+    Issues {
+        seq: u64,
+        append: bool,
+        res: ApiResult<(Vec<Issue>, Option<String>)>,
+    },
+    EventIds {
+        issue: String,
+        res: ApiResult<Vec<(String, String)>>,
+    },
+    Event {
+        seq: u64,
+        res: ApiResult<Value>,
+    },
+    Status {
+        id: String,
+        res: ApiResult<String>,
+    },
+}
+
+pub enum Effect {
+    Quit,
+    Editor(String, Vec<String>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Ok,
+    Error,
+}
+
+pub struct Scope {
+    pub org: Org,
+    pub project: Project,
+}
+
+pub struct SearchInput {
+    pub panel: usize,
+    pub input: LineInput,
+    previous: (String, usize),
+}
+
+pub struct App {
+    pub text_area: std::cell::Cell<ratatui::layout::Rect>,
+    client: Client,
+    pub host: String,
+    pub token_source: &'static str,
+    config: Config,
+    root: Option<PathBuf>,
+    tx: Sender<Msg>,
+    pub rx: Receiver<Msg>,
+    seq: u64,
+    pub focus: usize,
+    pub context: Context,
+    pub issues: Issues,
+    pub detail: Option<Detail>,
+    pub preview: crate::ui::tui::shared::list::Cursor,
+    pub scope: Option<Scope>,
+    pub filters: Filters,
+    envs: Vec<String>,
+    envs_seq: u64,
+    pending: Option<Saved>,
+    nav: NavKeys,
+    pub wk: WhichKey<Action>,
+    defs: Vec<Def<Action>>,
+    pub palette: Option<Palette<Action>>,
+    pub form: Option<Form>,
+    pub help: Option<ScrollPopup>,
+    pub search: [String; 3],
+    pub search_input: Option<SearchInput>,
+    pub message: Option<(String, Tone)>,
+}
+
+impl App {
+    pub fn new(auth: Auth, config: Config, cwd: &Path) -> anyhow::Result<Self> {
+        let (tx, rx) = channel();
+        let root = config::git_root(cwd);
+        let pending = root
+            .as_ref()
+            .and_then(|r| config.projects.get(&r.display().to_string()).cloned())
+            .or_else(|| {
+                Some(Saved {
+                    org: auth.org.clone()?,
+                    project: auth.project.clone()?,
+                    environment: None,
+                })
+            });
+        let defs = leader();
+        let mut app = Self {
+            text_area: Default::default(),
+            client: Client::new(auth.token)?,
+            host: auth.url,
+            token_source: auth.source,
+            config,
+            root,
+            tx,
+            rx,
+            seq: 0,
+            focus: 0,
+            context: Context::default(),
+            issues: Issues::default(),
+            detail: None,
+            preview: Default::default(),
+            scope: None,
+            filters: Filters {
+                environment: pending.as_ref().and_then(|p| p.environment.clone()),
+                ..Filters::default()
+            },
+            envs: Vec::new(),
+            envs_seq: 0,
+            pending,
+            nav: NavKeys::default(),
+            wk: WhichKey::new(keymap(&defs)),
+            defs,
+            palette: None,
+            form: None,
+            help: None,
+            search: Default::default(),
+            search_input: None,
+            message: None,
+        };
+        app.load_orgs();
+        Ok(app)
+    }
+
+    fn next_seq(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
+    }
+
+    fn spawn(&self, job: impl FnOnce(Client) -> Msg + Send + 'static) {
+        let (tx, client) = (self.tx.clone(), self.client.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(job(client));
+        });
+    }
+
+    fn say(&mut self, text: impl Into<String>, tone: Tone) {
+        self.message = Some((text.into(), tone));
+    }
+
+    fn load_orgs(&mut self) {
+        self.context.loading = true;
+        let host = self.host.clone();
+        self.spawn(move |c| Msg::Orgs(context::orgs(&c, &host)));
+    }
+
+    fn load_projects(&mut self, index: usize) {
+        let node = &mut self.context.orgs[index];
+        node.loading = true;
+        node.error = None;
+        let (org, host) = (node.org.clone(), self.host.clone());
+        self.spawn(move |c| Msg::Projects(org.slug.clone(), context::projects(&c, &host, &org)));
+    }
+
+    fn activate(&mut self, org: Org, project: Project) {
+        self.detail = None;
+        self.issues = Issues::default();
+        let saved = Saved {
+            org: org.slug.clone(),
+            project: project.slug.clone(),
+            environment: self.filters.environment.clone(),
+        };
+        self.scope = Some(Scope { org, project });
+        self.remember(saved);
+        self.envs.clear();
+        self.envs_seq = self.next_seq();
+        let (seq, scope) = (self.envs_seq, self.scope.as_ref().expect("just set"));
+        let (org, project, host) = (
+            scope.org.clone(),
+            scope.project.slug.clone(),
+            self.host.clone(),
+        );
+        self.spawn(move |c| Msg::Envs(seq, context::environments(&c, &host, &org, &project)));
+        self.load_issues(false);
+        self.focus = 1;
+    }
+
+    /// Remember the project for this repository so the next start opens it.
+    fn remember(&mut self, saved: Saved) {
+        let Some(root) = &self.root else { return };
+        self.config
+            .projects
+            .insert(root.display().to_string(), saved);
+        if let Err(e) = config::save(&self.config) {
+            self.say(format!("Could not save config: {e}"), Tone::Error);
+        }
+    }
+
+    fn load_issues(&mut self, append: bool) {
+        let Some(scope) = &self.scope else { return };
+        let cursor = if append {
+            let Some(cursor) = self.issues.next.clone() else {
+                return;
+            };
+            Some(cursor)
+        } else {
+            None
+        };
+        let (org, project, filters, host) = (
+            scope.org.clone(),
+            scope.project.clone(),
+            self.filters.clone(),
+            self.host.clone(),
+        );
+        let seq = self.next_seq();
+        self.issues.seq = seq;
+        self.issues.loading = true;
+        self.spawn(move |c| {
+            let res = core_issues::list(&c, &host, &org, &project, &filters, cursor);
+            Msg::Issues { seq, append, res }
+        });
+    }
+
+    fn open_issue(&mut self, issue: Issue) {
+        let Some(scope) = &self.scope else { return };
+        let (org, host) = (scope.org.clone(), self.host.clone());
+        let seq = self.next_seq();
+        let id = issue.id.clone();
+        self.detail = Some(Detail::new(issue, seq));
+        self.focus = 2;
+        // Two threads, as before: the event list does not wait for the newest event.
+        let (org2, host2, issue) = (org.clone(), host.clone(), id.clone());
+        self.spawn(move |c| Msg::Event {
+            seq,
+            res: core_event::latest(&c, &host, &org, &id),
+        });
+        self.spawn(move |c| {
+            let res = core_event::ids(&c, &host2, &org2, &issue);
+            Msg::EventIds { issue, res }
+        });
+    }
+
+    fn load_event(&mut self, index: usize) {
+        let Some(scope) = &self.scope else { return };
+        let (org, project, host) = (
+            scope.org.clone(),
+            scope.project.slug.clone(),
+            self.host.clone(),
+        );
+        let seq = self.next_seq();
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        let Some((id, _)) = detail.events.get(index).cloned() else {
+            return;
+        };
+        detail.index = index;
+        detail.seq = seq;
+        detail.loading = true;
+        self.spawn(move |c| Msg::Event {
+            seq,
+            res: core_event::get(&c, &host, &org, &project, &id),
+        });
+    }
+
+    pub fn receive(&mut self, msg: Msg) {
+        match msg {
+            Msg::Orgs(res) => {
+                self.context.loading = false;
+                match res {
+                    Ok(orgs) => {
+                        self.context.set_orgs(orgs);
+                        let wanted = self
+                            .pending
+                            .as_ref()
+                            .and_then(|p| self.context.org_index(&p.org));
+                        let expand: Vec<usize> = (0..self.context.orgs.len())
+                            .filter(|&i| self.context.orgs[i].expanded || Some(i) == wanted)
+                            .collect();
+                        for i in expand {
+                            self.context.orgs[i].expanded = true;
+                            self.load_projects(i);
+                        }
+                    }
+                    Err(e) => self.context.error = Some(e.to_string()),
+                }
+            }
+            Msg::Projects(slug, res) => {
+                let Some(i) = self.context.org_index(&slug) else {
+                    return;
+                };
+                let node = &mut self.context.orgs[i];
+                node.loading = false;
+                match res {
+                    Ok(projects) => node.projects = Some(projects),
+                    Err(e) => node.error = Some(e.to_string()),
+                }
+                let pick = self
+                    .pending
+                    .as_ref()
+                    .filter(|p| p.org == slug)
+                    .and_then(|p| {
+                        let node = &self.context.orgs[i];
+                        node.projects
+                            .as_ref()?
+                            .iter()
+                            .find(|x| x.slug == p.project)
+                            .map(|x| (node.org.clone(), x.clone()))
+                    });
+                if let Some((org, project)) = pick {
+                    self.pending = None;
+                    self.activate(org, project);
+                }
+            }
+            Msg::Envs(seq, res) if seq == self.envs_seq => {
+                if let Ok(envs) = res {
+                    self.envs = envs.into_iter().map(|e| e.name).collect();
+                }
+            }
+            Msg::Envs(..) => {}
+            Msg::Issues { seq, append, res } if seq == self.issues.seq => {
+                self.issues.loading = false;
+                match res {
+                    Ok((items, next)) => {
+                        self.issues.error = None;
+                        self.issues.updated = Some(time::clock());
+                        if append {
+                            self.issues.append(items, next);
+                        } else if let Some(gone) = self.issues.replace(items, next) {
+                            self.say(
+                                format!("{gone} no longer matches {}", self.filters.query),
+                                Tone::Info,
+                            );
+                        }
+                    }
+                    // Keep the rows we have; the error is shown above them.
+                    Err(e) => self.issues.error = Some(e.to_string()),
+                }
+            }
+            Msg::Issues { .. } => {}
+            Msg::EventIds { issue, res } => {
+                let Some(detail) = self.detail.as_mut().filter(|d| d.issue.id == issue) else {
+                    return;
+                };
+                match res {
+                    Ok(ids) => detail.events = ids,
+                    Err(e) => self.say(format!("Events: {e}"), Tone::Error),
+                }
+            }
+            Msg::Event { seq, res } => {
+                let locator_root = self.root.clone();
+                let mappings = self.config.path_mappings.clone();
+                let Some(detail) = self.detail.as_mut().filter(|d| d.seq == seq) else {
+                    return;
+                };
+                match res {
+                    Ok(value) => {
+                        let locator = Locator {
+                            mappings: &mappings,
+                            root: locator_root.as_deref(),
+                        };
+                        let view = core_event::parse(&value, &locator, &|p| p.is_file());
+                        if let Some(i) = detail.events.iter().position(|(id, _)| *id == view.id) {
+                            detail.index = i;
+                        }
+                        detail.set_view(view);
+                    }
+                    Err(e) => {
+                        detail.loading = false;
+                        detail.error = Some(e.to_string());
+                    }
+                }
+            }
+            Msg::Status { id, res } => match res {
+                Ok(status) => {
+                    let mut short = id.clone();
+                    for issue in self
+                        .issues
+                        .items
+                        .iter_mut()
+                        .chain(self.detail.as_mut().map(|d| &mut d.issue))
+                        .filter(|i| i.id == id)
+                    {
+                        issue.status = status.clone();
+                        short = issue.short_id.clone();
+                    }
+                    let verb = if status == "resolved" {
+                        "Resolved"
+                    } else {
+                        "Unresolved"
+                    };
+                    self.say(format!("{verb} {short} · s to undo"), Tone::Ok);
+                }
+                Err(e) => self.say(e.to_string(), Tone::Error),
+            },
+        }
+    }
+
+    // ---- targets ---------------------------------------------------------
+
+    /// The issue an issue action applies to: the opened one in [3], the cursor row in [2].
+    fn target_issue(&self) -> Option<&Issue> {
+        match self.focus {
+            2 => self
+                .detail
+                .as_ref()
+                .map(|d| &d.issue)
+                .or_else(|| self.issues.current()),
+            1 => self.issues.current(),
+            _ => None,
+        }
+    }
+
+    pub fn cursor_label(&self) -> String {
+        match self.focus {
+            0 => self
+                .context
+                .current()
+                .map(|r| self.ctx_text(r))
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+            2 => match self.detail.as_ref() {
+                Some(d) => match d.frame() {
+                    Some(f) => format!(
+                        "frame {}:{}",
+                        f.file.rsplit('/').next().unwrap_or(&f.file),
+                        f.line.unwrap_or(0)
+                    ),
+                    None => d.issue.short_id.clone(),
+                },
+                None => self
+                    .issues
+                    .current()
+                    .map(|i| i.short_id.clone())
+                    .unwrap_or_default(),
+            },
+            _ => self
+                .issues
+                .current()
+                .map(|i| i.short_id.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn environment_label(&self) -> String {
+        self.filters
+            .environment
+            .clone()
+            .unwrap_or_else(|| ALL_ENVIRONMENTS.into())
+    }
+
+    pub fn ctx_text(&self, row: CtxRow) -> String {
+        let active = self
+            .scope
+            .as_ref()
+            .map(|s| (s.org.slug.as_str(), s.project.slug.as_str()));
+        self.context
+            .row_text(row, active, &self.environment_label(), &self.filters.period)
+    }
+
+    /// Plain text of every row in a panel, for search.
+    pub fn panel_rows(&self, panel: usize) -> Vec<String> {
+        match panel {
+            0 => self
+                .context
+                .rows()
+                .into_iter()
+                .map(|r| self.ctx_text(r))
+                .collect(),
+            1 => (0..self.issues.len())
+                .map(|i| self.issues.row_text(i, 200))
+                .collect(),
+            _ => match &self.detail {
+                Some(d) => d.rows().into_iter().map(|r| r.text).collect(),
+                None => self.preview_rows(),
+            },
+        }
+    }
+
+    pub fn preview_rows(&self) -> Vec<String> {
+        let Some(issue) = self.issues.current() else {
+            return vec![if self.scope.is_none() {
+                "Choose a project in [1]".into()
+            } else {
+                String::new()
+            }];
+        };
+        vec![
+            issue.title.clone(),
+            issue.culprit.clone(),
+            String::new(),
+            format!(
+                "{} | first seen {} ago | last seen {} ago",
+                crate::ui::tui::features::issues::state_label(issue),
+                time::ago(&issue.first_seen),
+                time::ago(&issue.last_seen)
+            ),
+            format!(
+                "{} events | {} users | {}",
+                crate::ui::tui::features::issues::count(&issue.count),
+                crate::ui::tui::features::issues::count(&issue.user_count),
+                issue.assignee()
+            ),
+            String::new(),
+            "[Enter] Details  re[s]olve  [o]pen web  [y]ank".into(),
+        ]
+    }
+
+    fn set_panel_cursor(&mut self, panel: usize, index: usize) {
+        match panel {
+            0 => self.context.cursor.index = index,
+            1 => self.issues.cursor.index = index,
+            _ => match self.detail.as_mut() {
+                Some(d) => d.cursor.index = index,
+                None => self.preview.index = index,
+            },
+        }
+    }
+
+    fn panel_cursor(&self, panel: usize) -> usize {
+        match panel {
+            0 => self.context.cursor.index,
+            1 => self.issues.cursor.index,
+            _ => self
+                .detail
+                .as_ref()
+                .map_or(self.preview.index, |d| d.cursor.index),
+        }
+    }
+
+    // ---- keys ------------------------------------------------------------
+
+    pub fn key(&mut self, key: KeyEvent, fits: bool) -> Option<Effect> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if !fits {
+            return (key.code == KeyCode::Char('q')).then_some(Effect::Quit);
+        }
+        if let Some(help) = self.help.as_mut() {
+            if help.key(key) {
+                self.help = None;
+            }
+            return None;
+        }
+        if let Some(palette) = self.palette.as_mut() {
+            match palette.key(key) {
+                PaletteOutcome::Keep => {}
+                PaletteOutcome::Close => self.palette = None,
+                PaletteOutcome::Run(action) => {
+                    self.palette = None;
+                    return self.run(action);
+                }
+            }
+            return None;
+        }
+        if self.form.is_some() {
+            self.form_key(key);
+            return None;
+        }
+        if self.search_input.is_some() {
+            self.search_key(key);
+            return None;
+        }
+        if self.wk.is_open() {
+            match key.code {
+                KeyCode::Esc => self.wk.cancel(),
+                KeyCode::Backspace => {
+                    self.wk.back();
+                }
+                KeyCode::Char(c) => match self.wk.press(c) {
+                    WkOutcome::Action(action) => return self.run(action),
+                    WkOutcome::Unknown => self.say("Unknown key", Tone::Info),
+                    _ => {}
+                },
+                _ => self.wk.cancel(),
+            }
+            return None;
+        }
+        if ctrl && key.code == KeyCode::Char('c') {
+            self.say("Ctrl+c does not quit; q closes, Esc goes back", Tone::Info);
+            return None;
+        }
+        if ctrl && key.code == KeyCode::Char('o') {
+            self.back();
+            return None;
+        }
+        let was_pending = self.nav.is_pending();
+        match self.nav.press(key) {
+            NavStep::Move(nav) => {
+                self.move_cursor(nav);
+                return None;
+            }
+            NavStep::Pending => return None,
+            NavStep::Other if was_pending && is_action_key(key) => return None, // a pending g only cancels
+            NavStep::Other => {}
+        }
+        match key.code {
+            KeyCode::Char(' ') => self.wk.open(),
+            KeyCode::Char('?') => return self.run(Action::Help),
+            KeyCode::Char('q') => return self.run(Action::Quit),
+            KeyCode::Esc => self.escape(),
+            KeyCode::Tab => self.focus = (self.focus + 1) % 3,
+            KeyCode::BackTab => self.focus = (self.focus + 2) % 3,
+            KeyCode::Char('l') | KeyCode::Right => self.focus = (self.focus + 1).min(2),
+            KeyCode::Char('h') | KeyCode::Left => self.focus = self.focus.saturating_sub(1),
+            KeyCode::Char(c @ '1'..='3') => {
+                self.focus = panels::index_for_key(c, 3).unwrap_or(self.focus)
+            }
+            KeyCode::Char('/') => return self.run(Action::Find),
+            KeyCode::Char('n') => self.jump_match(false),
+            KeyCode::Char('N') => self.jump_match(true),
+            KeyCode::Char('F') => return self.run(Action::Filters),
+            KeyCode::Char('r') => return self.run(Action::Refresh),
+            KeyCode::Char('s') => return self.run(Action::Resolve),
+            KeyCode::Char('o') => return self.run(Action::OpenWeb),
+            KeyCode::Char('y') => return self.run(Action::Yank),
+            KeyCode::Char('e') => return self.run(Action::Editor),
+            KeyCode::Char('J') => self.step_event(1),
+            KeyCode::Char('K') => self.step_event(-1),
+            KeyCode::Enter => self.enter(),
+            _ => {}
+        }
+        None
+    }
+
+    fn move_cursor(&mut self, nav: tuikit::Nav) {
+        match self.focus {
+            0 => {
+                let len = self.context.rows().len();
+                self.context.cursor.nav(nav, len);
+            }
+            1 => {
+                let len = self.issues.len();
+                self.issues.cursor.nav(nav, len);
+                self.preview.reset();
+            }
+            _ => match self.detail.as_mut() {
+                Some(d) => d.nav(nav),
+                None => {
+                    let len = self.preview_rows().len();
+                    self.preview.nav(nav, len);
+                }
+            },
+        }
+    }
+
+    fn escape(&mut self) {
+        if !self.search[self.focus].is_empty() {
+            self.search[self.focus].clear();
+        } else if self.focus == 2 {
+            self.back();
+        }
+    }
+
+    /// Back in the detail: previous section first, then close it and return to the list.
+    fn back(&mut self) {
+        if let Some(detail) = self.detail.as_mut()
+            && !detail.back()
+        {
+            self.detail = None;
+            self.search[2].clear();
+            self.focus = 1;
+        }
+    }
+
+    fn enter(&mut self) {
+        match self.focus {
+            0 => match self.context.current() {
+                Some(CtxRow::Org(i)) => {
+                    let node = &mut self.context.orgs[i];
+                    node.expanded = !node.expanded;
+                    if node.expanded && node.projects.is_none() && !node.loading {
+                        self.load_projects(i);
+                    }
+                }
+                Some(CtxRow::Project(o, p)) => {
+                    let node = &self.context.orgs[o];
+                    let project = node.projects.as_ref().expect("row exists")[p].clone();
+                    self.activate(node.org.clone(), project);
+                }
+                Some(CtxRow::Environment) => self.open_filters(1),
+                Some(CtxRow::Period) => self.open_filters(2),
+                None => {}
+            },
+            1 => {
+                if self.issues.on_more_row() {
+                    self.load_issues(true);
+                } else if let Some(issue) = self.issues.current().cloned() {
+                    self.open_issue(issue);
+                }
+            }
+            _ => {
+                let Some(detail) = self.detail.as_mut() else {
+                    return;
+                };
+                match detail.current() {
+                    Target::Frame(i) => {
+                        if let Some(open) = detail.expanded.get_mut(i) {
+                            *open = !*open;
+                        }
+                    }
+                    Target::Libs => {
+                        detail.show_libs = !detail.show_libs;
+                        detail.snap();
+                    }
+                    Target::Event(i) => self.load_event(i),
+                    Target::None => {}
+                }
+            }
+        }
+    }
+
+    fn step_event(&mut self, delta: isize) {
+        let Some(detail) = self.detail.as_ref().filter(|_| self.focus == 2) else {
+            return;
+        };
+        let next = detail.index as isize + delta;
+        if next < 0 {
+            self.say("Latest event", Tone::Info);
+        } else if next as usize >= detail.events.len() {
+            self.say(
+                if detail.events.is_empty() {
+                    "Events are still loading"
+                } else {
+                    "Oldest loaded event"
+                },
+                Tone::Info,
+            );
+        } else {
+            self.load_event(next as usize);
+        }
+    }
+
+    pub fn run(&mut self, action: Action) -> Option<Effect> {
+        match action {
+            Action::Palette => {
+                let items = self
+                    .defs
+                    .iter()
+                    .filter(|d| d.action.as_ref().is_some_and(|a| *a != Action::Palette))
+                    .map(|d| {
+                        (
+                            palette_label(&self.defs, d),
+                            d.synonyms,
+                            d.action.clone().expect("filtered"),
+                        )
+                    })
+                    .collect();
+                self.palette = Some(Palette::new(items));
+            }
+            Action::Issues => {
+                self.detail = None;
+                self.focus = 1;
+            }
+            Action::Section(section) => match self.detail.as_mut() {
+                Some(detail) => {
+                    detail.open_section(section);
+                    self.focus = 2;
+                }
+                None => self.say("Open an issue first: Enter in [2]", Tone::Info),
+            },
+            Action::Resolve => self.resolve(),
+            Action::Refresh => match self.focus {
+                0 => self.load_orgs(),
+                1 => self.load_issues(false),
+                _ => match self
+                    .detail
+                    .as_ref()
+                    .map(|d| (d.index, d.events.is_empty(), d.issue.clone()))
+                {
+                    Some((_, true, issue)) => self.open_issue(issue),
+                    Some((index, false, _)) => self.load_event(index),
+                    None => self.load_issues(false),
+                },
+            },
+            Action::Find => {
+                let panel = self.focus;
+                let previous = (self.search[panel].clone(), self.panel_cursor(panel));
+                self.search_input = Some(SearchInput {
+                    panel,
+                    input: LineInput::new(self.search[panel].clone()),
+                    previous,
+                });
+            }
+            Action::Filters => self.open_filters(0),
+            Action::Yank => self.yank(),
+            Action::OpenWeb => self.open_web(),
+            Action::Editor => return self.editor(),
+            Action::Help => self.help = Some(ScrollPopup::default()),
+            Action::Quit => {
+                if self.detail.is_some() && self.focus == 2 {
+                    self.detail = None;
+                    self.focus = 1;
+                } else {
+                    return Some(Effect::Quit);
+                }
+            }
+        }
+        None
+    }
+
+    fn resolve(&mut self) {
+        let Some(scope) = &self.scope else { return };
+        let Some(issue) = self.target_issue() else {
+            self.say("No issue under the cursor", Tone::Info);
+            return;
+        };
+        let status = if issue.status == "resolved" {
+            "unresolved"
+        } else {
+            "resolved"
+        };
+        let id = issue.id.clone();
+        let (org, host) = (scope.org.clone(), self.host.clone());
+        self.say(
+            format!(
+                "{} {}…",
+                if status == "resolved" {
+                    "Resolving"
+                } else {
+                    "Unresolving"
+                },
+                issue.short_id
+            ),
+            Tone::Info,
+        );
+        self.spawn(move |c| {
+            let res = core_issues::set_status(&c, &host, &org, &id, status);
+            Msg::Status { id, res }
+        });
+    }
+
+    fn yank(&mut self) {
+        let text = match (self.focus, self.detail.as_ref()) {
+            (2, Some(d)) => match d.frame() {
+                Some(f) => Some(match (&f.local, f.line) {
+                    (Some(path), Some(line)) => format!("{}:{line}", path.display()),
+                    (_, Some(line)) => format!("{}:{line}", f.file),
+                    _ => f.file.clone(),
+                }),
+                None => d.view.as_ref().map(|v| v.id.clone()),
+            },
+            _ => self.target_issue().map(|i| i.short_id.clone()),
+        };
+        match text {
+            Some(text) if clip::copy(&text) => self.say(format!("Copied {text}"), Tone::Ok),
+            Some(text) => self.say(
+                format!("No clipboard; select manually: {text}"),
+                Tone::Error,
+            ),
+            None => self.say("Nothing to copy here", Tone::Info),
+        }
+    }
+
+    fn open_web(&mut self) {
+        let url = match (self.focus, self.detail.as_ref()) {
+            (2, Some(d)) => d
+                .view
+                .as_ref()
+                .map(|v| format!("{}events/{}/", d.issue.permalink, v.id))
+                .or_else(|| Some(d.issue.permalink.clone())),
+            _ => self.target_issue().map(|i| i.permalink.clone()),
+        };
+        match url.filter(|u| !u.is_empty()) {
+            Some(url) if clip::open_url(&url) => self.say(format!("Opened {url}"), Tone::Ok),
+            Some(url) => self.say(format!("Could not open browser: {url}"), Tone::Error),
+            None => self.say("No issue under the cursor", Tone::Info),
+        }
+    }
+
+    fn editor(&mut self) -> Option<Effect> {
+        let frame = self
+            .detail
+            .as_ref()
+            .filter(|_| self.focus == 2)
+            .and_then(|d| d.frame());
+        match frame.map(|f| (f.local.clone(), f.line)) {
+            Some((Some(path), line)) => {
+                let editor = std::env::var("VISUAL")
+                    .or_else(|_| std::env::var("EDITOR"))
+                    .ok();
+                let (program, args) = crate::ui::tui::features::event::editor_command(
+                    self.config.editor_command.as_deref(),
+                    editor.as_deref(),
+                    &path,
+                    line,
+                );
+                Some(Effect::Editor(program, args))
+            }
+            Some((None, _)) => {
+                self.say("No local file for this frame", Tone::Info);
+                None
+            }
+            None => {
+                self.say("Move to a stack frame in [3] first", Tone::Info);
+                None
+            }
+        }
+    }
+
+    // ---- filters form ----------------------------------------------------
+
+    fn open_filters(&mut self, field: usize) {
+        let Some(scope) = &self.scope else {
+            self.say("Choose a project in [1] first", Tone::Info);
+            return;
+        };
+        let mut envs = vec![ALL_ENVIRONMENTS.to_owned()];
+        envs.extend(self.envs.iter().cloned());
+        if let Some(current) = self
+            .filters
+            .environment
+            .as_ref()
+            .filter(|e| !envs.contains(e))
+        {
+            envs.push(current.clone());
+        }
+        let sort_label = SORTS
+            .iter()
+            .find(|(_, v)| *v == self.filters.sort)
+            .map_or("Last seen", |(l, _)| *l);
+        let fields = vec![
+            Field::text("Query", self.filters.query.clone()),
+            Field::choice("Environment", envs, &self.environment_label()),
+            Field::choice(
+                "Period",
+                core_issues::PERIODS.iter().map(|p| p.to_string()).collect(),
+                &self.filters.period,
+            ),
+            Field::choice(
+                "Sort",
+                SORTS.iter().map(|(l, _)| l.to_string()).collect(),
+                sort_label,
+            ),
+        ];
+        let target = format!("{} / {}", scope.org.slug, scope.project.slug);
+        let mut form = Form::new("Filters", target, fields, vec!["Cancel", "Clear", "Apply"])
+            .focus_field(field);
+        form.note = self.compose_note(&form);
+        self.form = Some(form);
+    }
+
+    fn form_filters(form: &Form) -> Filters {
+        let env = form.value(1);
+        Filters {
+            query: form.value(0).trim().to_owned(),
+            environment: (env != ALL_ENVIRONMENTS).then_some(env),
+            period: form.value(2),
+            sort: SORTS
+                .iter()
+                .find(|(l, _)| *l == form.value(3))
+                .map_or("date", |(_, v)| v)
+                .to_owned(),
+        }
+    }
+
+    fn compose_note(&self, form: &Form) -> String {
+        let f = Self::form_filters(form);
+        let env = f
+            .environment
+            .map(|e| format!(" environment={e}"))
+            .unwrap_or_default();
+        format!(
+            "Sends: query={:?}{env} statsPeriod={} sort={}",
+            f.query, f.period, f.sort
+        )
+    }
+
+    fn form_key(&mut self, key: KeyEvent) {
+        let Some(form) = self.form.as_mut() else {
+            return;
+        };
+        let outcome = form.key(key);
+        match outcome {
+            FormOutcome::Keep => {
+                let form = self.form.as_ref().expect("open");
+                let note = self.compose_note(form);
+                self.form.as_mut().expect("open").note = note;
+            }
+            FormOutcome::Close | FormOutcome::Button("Cancel") => self.form = None,
+            FormOutcome::Button("Clear") => {
+                self.form = None;
+                self.filters = Filters::default();
+                self.apply_filters();
+            }
+            FormOutcome::Button(_) => {
+                let filters = Self::form_filters(self.form.as_ref().expect("open"));
+                self.form = None;
+                self.filters = filters;
+                self.apply_filters();
+            }
+        }
+    }
+
+    fn apply_filters(&mut self) {
+        if let Some(scope) = &self.scope {
+            let saved = Saved {
+                org: scope.org.slug.clone(),
+                project: scope.project.slug.clone(),
+                environment: self.filters.environment.clone(),
+            };
+            self.remember(saved);
+        }
+        self.detail = None;
+        self.issues.cursor.reset();
+        self.load_issues(false);
+        self.focus = 1;
+    }
+
+    // ---- search ----------------------------------------------------------
+
+    pub fn matches(&self, panel: usize) -> Vec<usize> {
+        let query = match &self.search_input {
+            Some(s) if s.panel == panel => s.input.text.as_str(),
+            _ => self.search[panel].as_str(),
+        };
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let rows = self.panel_rows(panel);
+        (0..rows.len())
+            .filter(|&i| smart_contains(&rows[i], query))
+            .collect()
+    }
+
+    fn search_key(&mut self, key: KeyEvent) {
+        let Some(search) = self.search_input.as_mut() else {
+            return;
+        };
+        let panel = search.panel;
+        match key.code {
+            KeyCode::Esc => {
+                let (query, cursor) = search.previous.clone();
+                self.search_input = None;
+                self.search[panel] = query;
+                self.set_panel_cursor(panel, cursor);
+            }
+            KeyCode::Enter => {
+                let query = search.input.text.clone();
+                self.search_input = None;
+                let found = self.matches_for(panel, &query);
+                if found.is_empty() && !query.is_empty() {
+                    let total = self.panel_rows(panel).len();
+                    self.say(format!("0 matches in {total} loaded"), Tone::Info);
+                    self.search[panel].clear();
+                } else {
+                    self.search[panel] = query;
+                }
+            }
+            _ => {
+                search.input.key(key);
+                let (query, from) = (search.input.text.clone(), search.previous.1);
+                let rows = self.panel_rows(panel);
+                if let Some(i) = next_match(
+                    rows.len(),
+                    from.saturating_sub(1).min(rows.len().saturating_sub(1)),
+                    false,
+                    |i| !query.is_empty() && smart_contains(&rows[i], &query),
+                ) {
+                    self.set_panel_cursor(panel, i);
+                }
+            }
+        }
+    }
+
+    fn matches_for(&self, panel: usize, query: &str) -> Vec<usize> {
+        let rows = self.panel_rows(panel);
+        (0..rows.len())
+            .filter(|&i| !query.is_empty() && smart_contains(&rows[i], query))
+            .collect()
+    }
+
+    fn jump_match(&mut self, backwards: bool) {
+        let panel = self.focus;
+        let query = self.search[panel].clone();
+        if query.is_empty() {
+            self.say("No search: press /", Tone::Info);
+            return;
+        }
+        let rows = self.panel_rows(panel);
+        let from = self.panel_cursor(panel);
+        match next_match(rows.len(), from, backwards, |i| {
+            smart_contains(&rows[i], &query)
+        }) {
+            Some(i) => {
+                let wrapped = if backwards { i > from } else { i < from };
+                self.set_panel_cursor(panel, i);
+                if wrapped {
+                    self.say("Wrapped", Tone::Info);
+                }
+            }
+            None => self.say(format!("0 matches in {} loaded", rows.len()), Tone::Info),
+        }
+    }
+
+    pub fn search_status(&self) -> Option<String> {
+        let (panel, query) = match &self.search_input {
+            Some(s) => (s.panel, s.input.text.clone()),
+            None => (self.focus, self.search[self.focus].clone()),
+        };
+        if query.is_empty() && self.search_input.is_none() {
+            return None;
+        }
+        let matches = self.matches(panel);
+        let cursor = self.panel_cursor(panel);
+        let at = matches
+            .iter()
+            .position(|&i| i == cursor)
+            .map_or("-".into(), |p| (p + 1).to_string());
+        Some(format!("/{query} [{at}/{}] loaded only", matches.len()))
+    }
+
+    pub fn help_lines(&self) -> Vec<String> {
+        let mut lines = vec![
+            "Drag in active pane; [y/Ctrl+c] copy selection, [Esc] cancel".into(),
+            "Navigation".to_owned(),
+            "  j/k  Up/Down       move     gg/G Home/End  first/last".into(),
+            "  Ctrl+u/d  Ctrl+b/f  PgUp/PgDn   half page / page".into(),
+            "  Tab Shift+Tab  h/l  1-3        change panel".into(),
+            "  Enter  open / activate     Esc Ctrl+o  back     q  close / quit".into(),
+            "  /  find in loaded rows     n/N  next / previous match".into(),
+            String::new(),
+            "Actions".into(),
+            "  re[s]olve  toggles Resolved / Unresolved (s again undoes)".into(),
+            "  [r]efresh  [F] filters  [o]pen web  [y]ank".into(),
+            "  [e]ditor  open the LOCAL frame under the cursor".into(),
+            "  J/K  older / newer event of the opened issue".into(),
+            String::new(),
+            "Space menu".into(),
+        ];
+        for def in &self.defs {
+            let indent = "  ".repeat(def.keys.chars().count());
+            let label = if def.action.is_some() {
+                def.label.to_owned()
+            } else {
+                format!("+{}", def.label)
+            };
+            let key = def.keys.chars().last().map_or(String::new(), |c| {
+                if c == ' ' {
+                    "Space".into()
+                } else {
+                    c.to_string()
+                }
+            });
+            lines.push(format!("{indent}{key:<6} {label}"));
+        }
+        lines.push(String::new());
+        lines.push(format!(
+            "Host {} · token from {}",
+            self.host, self.token_source
+        ));
+        lines
+    }
+}
+
+/// Keys that act, so a pending `g` swallows them instead of acting by accident.
+fn is_action_key(key: KeyEvent) -> bool {
+    matches!(
+        key.code,
+        KeyCode::Char('s' | 'r' | 'o' | 'e' | 'y' | 'q' | 'F' | 'J' | 'K') | KeyCode::Enter
+    )
+}

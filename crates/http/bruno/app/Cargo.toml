@@ -1,0 +1,31 @@
+[package]
+name = "bruno"
+version = "0.1.2"
+edition.workspace = true
+description = "Terminal client for Bruno collections"
+license.workspace = true
+repository.workspace = true
+readme = "../README.md"
+keywords = ["bruno", "tui", "http", "api"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "rtui"
+path = "src/main.rs"
+
+[dependencies]
+bruno-core.workspace = true
+bruno-api.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+axum.workspace = true
+tokio.workspace = true
+ratatui-textarea.workspace = true
+rustline.workspace = true
+whichkey.workspace = true
+panels.workspace = true
+tuikit.workspace = true

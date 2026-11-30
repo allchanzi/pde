@@ -80,7 +80,17 @@ Machine-local choices live in `~/.config/pde/prefs` and optional local override 
 
 ```
 pde/
-├── pde_tui/            Rust Ratatui app
+├── Cargo.toml          One Cargo workspace for every crate below
+├── crates/             Every integration has core (no UI), api (HTTP: JSON + SSE) and app
+│   │                   (binary: TUI without arguments, CLI subcommands, `serve`)
+│   ├── workspace/      Projects, layouts, sessions, worktrees     → `pde-tui`
+│   ├── agents/         Agent terminal workspace, design workflow  → `fleetui`
+│   ├── forge/          GitHub and GitLab through gh and glab      → `gtui`
+│   ├── build/pants/    Pants build system                         → `pantsui`
+│   ├── http/bruno/     HTTP client for Bruno collections          → `rtui`
+│   ├── monitoring/sentry/  Sentry issue triage                    → `sentui`
+│   ├── notes/notion/   Notion capture and reading                 → `ntui`
+│   └── tui-kit/        Shared Ratatui pieces: panels, rustline, tuikit, whichkey
 ├── bin/                Thin CLI wrappers and remaining shell/Python helpers
 │   ├── pde             Main entrypoint
 │   ├── projects        Project registry CLI wrapper
@@ -94,6 +104,40 @@ pde/
 │       └── Brewfile.macOS
 └── install.sh          App installer + selected preset runner
 ```
+
+### `pde-tui` CLI and HTTP API
+
+`pde-tui` with no command opens the TUI (`--root` / `$PDE_ROOT` still apply). Subcommands
+run the same operations without the UI; add `--json` for JSON (JSON lines while streaming):
+
+```bash
+pde-tui projects                      # registered projects
+pde-tui show <slug>                   # project, workspaces and sessions
+pde-tui sessions                      # active tmux/zellij sessions
+pde-tui branches <slug>               # branches of the project's repository
+pde-tui presets                       # layout presets: terminal, full-development, full-dev-workflow
+pde-tui create --name Demo [--path P] [--base-branch main] [--multiplexer tmux] \
+               [--capability rtui] [--preset full-development]
+pde-tui open <slug> [-b <branch>] [--new <new-branch>]   # takes over the terminal
+pde-tui attach <session>
+pde-tui delete-project <slug>
+pde-tui delete-worktree <slug> <branch>
+pde-tui kill-session <session>
+pde-tui update
+pde-tui serve [--addr 127.0.0.1:7878]
+```
+
+`serve` has no authentication and binds to `127.0.0.1` by default; keep it on localhost.
+
+Requests with a non-localhost `Host` header get 403, and every POST must send `Content-Type: application/json` (otherwise 415), so other websites open in your browser can't call the API.
+Reads are JSON `GET`s: `/projects`, `/projects/{slug}`, `/projects/{slug}/branches`,
+`/presets`, `/sessions`. Actions are `POST`s that answer with Server-Sent Events
+(`step` and `output` events, then a final `done` or `error`): `/projects` (body:
+`{"name", "path"?, "base_branch"?, "multiplexer"?, "capabilities"?, "preset"?}`),
+`/projects/{slug}/delete`, `/projects/{slug}/worktrees` (`{"branch", "new_branch"?}`),
+`/projects/{slug}/worktrees/delete` (`{"branch"}`), `/sessions/kill` (`{"session"}`) and
+`/update`. Opening a worktree over HTTP prepares it, but the multiplexer attach needs a
+terminal, so that stream ends with an `error`.
 
 ---
 
@@ -166,8 +210,9 @@ Or run a preset directly after installing the app:
 
 1. On Linux, installs missing distribution prerequisites and tmux when required
 2. Installs Rust with Rustup when Cargo is missing
-3. Builds `pde_tui` with Cargo
-4. Installs the latest `rtui` (`main`) and `pantsui` (`main`) from their Git repositories
+3. Builds `pde-tui` and the chosen integrations from this workspace with Cargo
+   (`./install.sh forge agents`, `./install.sh all`; without any, `bruno` and `pants`)
+4. Links their binaries into `~/bin`
 5. Symlinks app wrappers into `~/bin`
 6. Runs `presets/<name>/install.sh`
 
