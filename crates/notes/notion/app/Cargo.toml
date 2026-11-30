@@ -1,6 +1,6 @@
 [package]
 name = "notion"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 description = "Terminal client for quick Notion capture, triage and reading"
 

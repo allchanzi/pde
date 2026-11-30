@@ -1,6 +1,6 @@
 [package]
 name = "pants"
-version = "0.1.1"
+version.workspace = true
 edition.workspace = true
 description = "Terminal UI for exploring and interacting with Pants-managed repositories"
 license.workspace = true

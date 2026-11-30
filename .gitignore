@@ -34,7 +34,7 @@ presets/allc/dotfiles/lazygit/state.yml
 
 # Theme cache — downloaded at runtime by: theme update
 .cache/
-target/
+/target/
 
 # Local Docker development environment
 /docker/*

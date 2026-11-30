@@ -1,6 +1,6 @@
 [package]
 name = "notion-core"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 description = "Notion client core of ntui: API client, local state, items, pages and capture"
 

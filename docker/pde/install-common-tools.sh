@@ -137,19 +137,3 @@ install_github_binary \
   "eza_${rust_arch}-unknown-linux-gnu\\.tar\\.gz$"
 
 install_neovim
-
-if [[ "${PDE_INSTALL_RTUI:-0}" == "1" ]]; then
-  install_github_binary \
-    "${RTUI_REPO:-allchanzi/rtui}" \
-    "rtui" \
-    "rtui-${rust_arch}-unknown-linux-gnu\\.tar\\.gz$" \
-    "${RTUI_VERSION:-latest}"
-fi
-
-if [[ "${PDE_INSTALL_PANTSUI:-0}" == "1" ]]; then
-  install_github_binary \
-    "${PANTSUI_REPO:-allchanzi/pantsui}" \
-    "pantsui" \
-    "pantsui-${rust_arch}-unknown-linux-gnu\\.tar\\.gz$" \
-    "${PANTSUI_VERSION:-latest}"
-fi

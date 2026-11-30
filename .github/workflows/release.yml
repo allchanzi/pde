@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           source_root="$RUNNER_TEMP/sources/pde-full-development-$RELEASE_TAG-sources"
-          cargo test --locked --manifest-path "$source_root/pde/Cargo.toml"
+          cargo test --workspace --locked --manifest-path "$source_root/pde/Cargo.toml" -- --test-threads=1
 
       - name: Build all tools and package their runtimes
         shell: bash
@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           source_root="$RUNNER_TEMP/sources/pde-full-development-$RELEASE_TAG-sources"
           bash "$source_root/pde/scripts/build-full-development-release.sh" \
-            "$source_root" "$RUNNER_TEMP/dist"
+            "$source_root/pde" "$RUNNER_TEMP/dist"
 
       - name: Upload bundle and checksum
         shell: bash

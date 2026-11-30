@@ -70,7 +70,7 @@ In both Create project and Edit project, select Layout and press `o`, then `f` t
 
 Full-development releases include PDE, `fleetui`, `gtui`, `lazygit`, `rtui`, `pantsui`, `sentui`, `ntui`, the official Neovim distribution (including its runtime), and `lazydocker` in one Linux archive. Extract it to a permanent location and add its `bin` directory to `PATH`. Bash, Python 3, Git, Zsh, and tmux or Zellij must already be installed; the tools use your existing Docker daemon and service logins.
 
-Each release also includes a source archive containing all eight Rust source trees, including `tui-helpers`. To rebuild it, extract that archive and run `bash pde/scripts/build-full-development-release.sh "$PWD" "$PWD/dist"` from its root. The builder requires Rust, Git, GitHub CLI, tar, and sha256sum; it builds all seven applications with `--release --locked` and packages pinned Neovim, lazygit, and lazydocker releases. Publishing the release triggers Linux x86_64 and ARM64 builds from that same source archive.
+Each release also includes a source archive of this repository; every integration is a crate of its Cargo workspace. To rebuild it, extract that archive and run `bash pde/scripts/build-full-development-release.sh "$PWD/pde" "$PWD/dist"` from its root. The builder requires Rust, Git, GitHub CLI, tar, and sha256sum; it builds the whole workspace with `--release --locked` and packages pinned Neovim, lazygit, and lazydocker releases. All binaries share the PDE version from the workspace `Cargo.toml`. Publishing the release triggers Linux x86_64 and ARM64 builds from that same source archive.
 
 Machine-local choices live in `~/.config/pde/prefs` and optional local override files under `~/.config/tmux/` or `~/.config/zellij/layouts/`.
 

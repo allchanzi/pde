@@ -2,16 +2,17 @@
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" ]]; then
-  echo "Usage: $0 [source-root] [output-directory]"
-  echo "source-root contains pde, fleetui, gtui, rtui, pantsui, sentui, ntui and tui-helpers."
+  echo "Usage: $0 [pde-checkout] [output-directory]"
+  echo "pde-checkout is this repository; every integration is a crate of its workspace."
   echo "Builds a Linux release bundle and a matching source archive."
   exit 0
 fi
 
 PDE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SOURCE_ROOT="$(cd "${1:-$PDE_DIR/..}" && pwd)"
+SOURCE_DIR="$(cd "${1:-$PDE_DIR}" && pwd)"
 OUTPUT_DIR="${2:-$PDE_DIR/target/dist}"
-VERSION="$(awk -F '"' '/^version = / { print $2; exit }' "$SOURCE_ROOT/pde/Cargo.toml")"
+VERSION="$(awk -F '"' '/^version = / { print $2; exit }' "$SOURCE_DIR/Cargo.toml")"
+BINARIES=(fleetui gtui rtui pantsui sentui ntui)
 NVIM_VERSION="${NVIM_VERSION:-v0.12.6}"
 LAZYDOCKER_VERSION="${LAZYDOCKER_VERSION:-v0.25.2}"
 LAZYGIT_VERSION="${LAZYGIT_VERSION:-v0.66.3}"
@@ -23,10 +24,7 @@ case "$(uname -m)" in
   *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
-PROJECTS=(pde fleetui gtui rtui pantsui sentui ntui tui-helpers)
-for project in "${PROJECTS[@]}"; do
-  [[ -f "$SOURCE_ROOT/$project/Cargo.toml" ]] || { echo "Missing source: $project" >&2; exit 1; }
-done
+[[ -f "$SOURCE_DIR/Cargo.toml" && -d "$SOURCE_DIR/crates" ]] || { echo "Not a PDE checkout: $SOURCE_DIR" >&2; exit 1; }
 for tool in cargo gh tar sha256sum python3; do
   command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
 done
@@ -42,29 +40,27 @@ BUNDLE="$STAGING_DIR/$NAME"
 mkdir -p "$SOURCES" "$BUNDLE/bin" "$BUNDLE/lib" "$BUNDLE/licenses" "$STAGING_DIR/downloads"
 
 # Copy source files, including current changes, without caches or local ignored files.
-for project in "${PROJECTS[@]}"; do
-  project_dir="$SOURCE_ROOT/$project"
-  destination="$SOURCES/$project"
-  mkdir -p "$destination"
-  if [[ -e "$project_dir/.git" ]]; then
-    git -C "$project_dir" ls-files --cached --others --exclude-standard -z > "$STAGING_DIR/files"
-    while IFS= read -r -d '' source_file; do
-      [[ -e "$project_dir/$source_file" || -L "$project_dir/$source_file" ]] || continue
-      mkdir -p "$destination/$(dirname "$source_file")"
-      cp -a "$project_dir/$source_file" "$destination/$source_file"
-    done < "$STAGING_DIR/files"
-    revision="$(git -C "$project_dir" rev-parse HEAD)"
-    status=clean
-    [[ -z "$(git -C "$project_dir" status --porcelain)" ]] || status=modified
-    printf '%s %s %s\n' "$project" "$revision" "$status" >> "$SOURCES/BUILD-SOURCES.txt"
-  else
-    # Projects without a Git repository use an explicit list of source locations.
-    for entry in Cargo.toml Cargo.lock src crates tests scripts docs pde_core pde_api pde_tui bin presets docker .github install.sh README.md LICENSE LICENSE-MIT LICENSE-APACHE ARCHITECTURE.md; do
-      [[ ! -e "$project_dir/$entry" ]] || cp -a "$project_dir/$entry" "$destination/"
-    done
-    printf '%s local-source-snapshot\n' "$project" >> "$SOURCES/BUILD-SOURCES.txt"
-  fi
-done
+# The archive keeps a `pde/` folder so the release workflow finds the builder in it.
+destination="$SOURCES/pde"
+mkdir -p "$destination"
+if [[ -e "$SOURCE_DIR/.git" ]]; then
+  git -C "$SOURCE_DIR" ls-files --cached --others --exclude-standard -z > "$STAGING_DIR/files"
+  while IFS= read -r -d '' source_file; do
+    [[ -e "$SOURCE_DIR/$source_file" || -L "$SOURCE_DIR/$source_file" ]] || continue
+    mkdir -p "$destination/$(dirname "$source_file")"
+    cp -a "$SOURCE_DIR/$source_file" "$destination/$source_file"
+  done < "$STAGING_DIR/files"
+  revision="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
+  status=clean
+  [[ -z "$(git -C "$SOURCE_DIR" status --porcelain)" ]] || status=modified
+  printf 'pde %s %s\n' "$revision" "$status" >> "$SOURCES/BUILD-SOURCES.txt"
+else
+  # A source archive without Git: copy the known top-level entries.
+  for entry in Cargo.toml Cargo.lock crates scripts bin presets docker .github install.sh README.md LICENSE; do
+    [[ ! -e "$SOURCE_DIR/$entry" ]] || cp -a "$SOURCE_DIR/$entry" "$destination/"
+  done
+  printf 'pde local-source-snapshot\n' >> "$SOURCES/BUILD-SOURCES.txt"
+fi
 printf 'neovim %s\nlazydocker %s\nlazygit %s\n' "$NVIM_VERSION" "$LAZYDOCKER_VERSION" "$LAZYGIT_VERSION" >> "$SOURCES/BUILD-SOURCES.txt"
 cargo --version >> "$SOURCES/BUILD-SOURCES.txt"
 rustc --version >> "$SOURCES/BUILD-SOURCES.txt"
@@ -74,14 +70,12 @@ BUILD_TARGET="${PDE_RELEASE_TARGET_DIR:-$PDE_DIR/target}"
 mkdir -p "$BUILD_TARGET"
 BUILD_TARGET="$(cd "$BUILD_TARGET" && pwd)"
 source "$SOURCES/pde/scripts/rust-build-env.sh"
-for project in pde fleetui gtui rtui pantsui sentui ntui; do
-  cargo build --release --locked --manifest-path "$SOURCES/$project/Cargo.toml" --target-dir "$BUILD_TARGET"
-done
+cargo build --release --locked --workspace --manifest-path "$SOURCES/pde/Cargo.toml" --target-dir "$BUILD_TARGET"
 
 cp -a "$SOURCES/pde" "$BUNDLE/pde"
 mkdir -p "$BUNDLE/pde/target/release"
 install -m 0755 "$BUILD_TARGET/release/pde-tui" "$BUNDLE/pde/target/release/pde-tui"
-for binary in fleetui gtui rtui pantsui sentui ntui; do
+for binary in "${BINARIES[@]}"; do
   install -m 0755 "$BUILD_TARGET/release/$binary" "$BUNDLE/bin/$binary"
 done
 for binary in "$BUNDLE/pde/bin/"*; do
