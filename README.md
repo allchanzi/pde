@@ -302,18 +302,6 @@ docker build -f docker/Dockerfile.remote -t pde:remote .
 The build context must remain the repository root (`.`), even though the Dockerfiles
 are under `docker/`, because the images copy PDE source and configuration files.
 
-To pin custom release tags or repositories for the extra TUI tools in
-`python-pants-dev`, pass build args such as:
-
-```bash
-docker build -f docker/Dockerfile.python-pants-dev \
-  --build-arg RTUI_REPO=allchanzi/rtui \
-  --build-arg RTUI_VERSION=v0.1.1 \
-  --build-arg PANTSUI_REPO=allchanzi/pantsui \
-  --build-arg PANTSUI_VERSION=v0.1.0 \
-  -t pde:python-pants-dev .
-```
-
 To match ownership of files in the mounted project, override the default `allc`
 user's UID/GID:
 
