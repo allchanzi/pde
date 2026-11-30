@@ -56,8 +56,40 @@ first. Streaming commands print job events as they arrive (JSON lines with `--js
 fleetui serve [--project DIR] [--addr 127.0.0.1:7881]
 ```
 
-There is no auth: it binds to localhost, rejects foreign `Host` headers and
-requires `Content-Type: application/json` on POST.
+It binds to localhost, rejects foreign `Host` headers, requires
+`Content-Type: application/json` on POST, and needs the API token on every
+request: `Authorization: Bearer <token>`, or `?token=<token>` for a browser's
+WebSocket. The token is created on first use in
+`$XDG_STATE_HOME/fleetui/api-token` (default `~/.local/state/fleetui/api-token`, mode 0600).
+The workflow routes need the project to themselves: while a TUI has it open,
+`serve` answers the session routes only.
+
+### Live sessions
+
+Agent sessions run in their own supervisor process and outlive the TUI that
+started them (quit with `d` to keep them running; Home lists them, Enter
+attaches). Any number of clients can attach to one session.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/sessions` | `[{id, provider, cwd, state, running, started, updated, conversation}]`, newest first |
+| GET | `/sessions/{id}/attach` | WebSocket to a running session |
+
+On the WebSocket, the server sends:
+
+- binary frames: terminal output, raw bytes for a terminal emulator such as xterm.js;
+- text frames, JSON: `{"Welcome":{protocol,version,pid}}`, then
+  `{"Snapshot":{rows,cols,screen}}` (bytes that redraw the current screen; write
+  them to the emulator first), the recent `{"Observed":[...]}` hook events, and later
+  `{"Size":[rows,cols]}`, `{"Clients":n}`, `{"Observed":[...]}`, `{"Error":"..."}`
+  and `{"End":{code,signal,stopped,error}}`.
+
+The client sends keys and pastes as binary frames, and `{"Resize":[rows,cols]}`
+or `"Stop"` as text. The client that typed or resized last decides the terminal
+size; the others draw at the size `Size` reports. Closing the WebSocket only
+detaches; `"Stop"` ends the session.
+
+### Design workflow
 
 | Method | Path | |
 |---|---|---|

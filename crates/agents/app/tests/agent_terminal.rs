@@ -306,7 +306,7 @@ fn missing_cli_and_invalid_arguments_are_diagnostic() {
 }
 
 struct UiHarness {
-    _directory: Directory,
+    directory: Option<Directory>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     master: Box<dyn portable_pty::MasterPty + Send>,
     writer: Box<dyn Write + Send>,
@@ -332,6 +332,16 @@ impl UiHarness {
         let program = cwd.join("codex");
         fs::write(&program, "#!/usr/bin/env python3\nimport sys,os,tty,time,signal,json,subprocess,shlex,tomllib\nif sys.argv[1:4]==['mcp','list','--json']:\n print(json.dumps([{'name':'docs','enabled':True,'env':{'SECRET':'do-not-expose'}}])); sys.exit(0)\nif '--version' in sys.argv:\n print('codex-cli 0.165.0'); sys.exit(0)\nwith open('spawns','a') as f: f.write(str(os.getpid())+'\\n')\nhook_cmd=None\nfor idx,arg in enumerate(sys.argv[:-1]):\n if arg=='-c' and sys.argv[idx+1].startswith('hooks.PostToolUse='):\n  hook_cmd=tomllib.loads(sys.argv[idx+1])['hooks']['PostToolUse'][0]['hooks'][0]['command']\ndef emit(event,tool='',skill='',agent='main',session='fake-conversation',target='',parent=''):\n if not hook_cmd: return\n payload={'hook_event_name':event,'session_id':session,'tool_name':tool,'tool_input':{'skill':skill,'command':'echo communication-input','prompt':'Review delegated task','secret':'HIDDEN_SECRET'},'tool_response':{'stdout':'communication-output','secret':'HIDDEN_RESULT','agent_id':target},'tool_use_id':'test-call','agent_id':agent,'agent_type':'reviewer','parent_agent_id':parent}\n subprocess.run(shlex.split(hook_cmd),input=json.dumps(payload).encode(),check=True)\nemit('SessionStart')\ntty.setraw(0)\nsignal.signal(signal.SIGWINCH,lambda *_: print('\\rRESIZED:'+str(os.get_terminal_size(0)),flush=True))\nprint('FAKE_READY',flush=True)\nwhile True:\n b=os.read(0,4096)\n if not b: break\n if b==b'e':\n  emit('PreToolUse','mcp__docs__search'); emit('PostToolUse','mcp__docs__search'); emit('PostToolUse','Skill','rust-review'); emit('SubagentStart',agent='child-1',parent='main'); emit('PostToolUse','spawn_agent',target='child-1'); emit('SubagentStart',agent='child-2',parent='child-1'); emit('PostToolUse','spawn_agent',agent='child-1',target='child-2'); emit('PostToolUse','mcp__bridge__send',agent='child-1'); emit('PostToolUse','mcp__foreign__bad',session='foreign'); print('\\rEVENTS_SENT',flush=True)\n if b==b'~':\n  os.write(1,b'\\x1b[6n'); reply=os.read(0,4096); print('\\rTERMINAL_REPLY:'+reply.hex(),flush=True); continue\n if b==b'z': print('\\rSIZE:'+str(os.get_terminal_size(0)),flush=True)\n if b==b'b': time.sleep(.25); print('\\rBACKGROUND_READY',flush=True)\n print('\\rINPUT:'+b.hex(),flush=True)\n").unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        Self::spawn(directory, profile, fail_observation)
+    }
+    /// Run Fleetui again in the same project and state directory.
+    fn reopen(mut self, profile: &str) -> Self {
+        let directory = self.directory.take().unwrap();
+        drop(self);
+        Self::spawn(directory, profile, false)
+    }
+    fn spawn(directory: Directory, profile: &str, fail_observation: bool) -> Self {
+        let cwd = directory.0.clone();
         let pair = portable_pty::native_pty_system()
             .openpty(portable_pty::PtySize {
                 rows: 32,
@@ -379,7 +389,7 @@ impl UiHarness {
             }
         });
         Self {
-            _directory: directory,
+            directory: Some(directory),
             child,
             master: pair.master,
             writer,
@@ -568,6 +578,13 @@ fn journal_write_failure_restores_host_and_closes_supervisor_control() {
         .trim()
         .parse()
         .unwrap();
+    // Hook events reach the TUI through the supervisor; let it record the conversation first.
+    let start = Instant::now();
+    while ui.journal()["conversation"].is_null() {
+        assert!(start.elapsed() < Duration::from_secs(8));
+        while ui.output.try_recv().is_ok() {}
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let state = ui.cwd.join("state/fleetui");
     let backup = ui.cwd.join("state/journal-backup");
     fs::rename(&state, &backup).unwrap();
@@ -593,7 +610,7 @@ fn journal_write_failure_restores_host_and_closes_supervisor_control() {
     );
 }
 #[test]
-fn killing_actual_host_triggers_supervisor_cleanup() {
+fn killing_the_host_leaves_the_agent_running_until_a_client_stops_it() {
     let mut ui = UiHarness::with_profile("direct");
     ui.until("Workspace / Home");
     ui.keys(b"\r");
@@ -606,6 +623,20 @@ fn killing_actual_host_triggers_supervisor_cleanup() {
     let host = ui.child.process_id().unwrap();
     assert_eq!(unsafe { libc::kill(host as i32, libc::SIGKILL) }, 0);
     ui.child.wait().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        unsafe { libc::kill(pid as libc::pid_t, 0) },
+        0,
+        "the agent died with its host"
+    );
+    let socket = fs::read_dir(ui.cwd.join("state/fleetui"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|e| e == "sock"))
+        .expect("the session socket");
+    let mut client = Client::connect(&socket);
+    client.send(json!("Stop"));
+    assert_eq!(client.end()["stopped"], true);
     assert_gone(pid);
 }
 
@@ -1549,4 +1580,377 @@ fn design_workflow_accepts_mouse_clicks_in_the_real_terminal() {
     ui.until("[EDITING]");
     ui.keys(b"Clicked brief");
     ui.until("Save creates docs/design/clicked-brief.md as a skeleton");
+}
+
+/// The journal fixture's session ID: files are named after it, as Fleetui names them.
+const DETACHED: &str = "f7789621-8fd8-409e-af29-8caef3e4be9f";
+/// A supervisor that outlives its clients, on a socket next to its journal.
+struct Detached {
+    directory: Directory,
+    child: Child,
+}
+impl Detached {
+    fn start() -> Self {
+        let directory = Directory::new();
+        fs::write(
+            directory.0.join(format!("{DETACHED}.json")),
+            include_str!("../../core/tests/fixtures/legacy-journal.json"),
+        )
+        .unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+            .arg("--internal-supervisor")
+            .arg("--socket")
+            .arg(directory.0.join(format!("{DETACHED}.sock")))
+            .arg("--journal")
+            .arg(directory.0.join(format!("{DETACHED}.json")))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready.trim(), "ready");
+        Self { directory, child }
+    }
+    fn attach(&self) -> Client {
+        Client::connect(&self.directory.0.join(format!("{DETACHED}.sock")))
+    }
+    fn journal(&self) -> Value {
+        serde_json::from_slice(
+            &fs::read(self.directory.0.join(format!("{DETACHED}.json"))).unwrap(),
+        )
+        .unwrap()
+    }
+    fn wait(&mut self) {
+        let start = Instant::now();
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "supervisor kept running"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+impl Drop for Detached {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+struct Client {
+    stream: std::os::unix::net::UnixStream,
+    events: Receiver<Value>,
+}
+impl Drop for Client {
+    /// The reader thread holds a clone; close the connection itself.
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+impl Client {
+    fn connect(path: &std::path::Path) -> Self {
+        let stream = std::os::unix::net::UnixStream::connect(path).unwrap();
+        let reader = stream.try_clone().unwrap();
+        let (sender, events) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(reader).lines() {
+                let Ok(line) = line else { break };
+                if sender.send(serde_json::from_str(&line).unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut client = Self { stream, events };
+        client.send(json!({"Hello":{"protocol":1}}));
+        let welcome = client.next();
+        assert_eq!(welcome["Welcome"]["protocol"], 1, "{welcome}");
+        client
+    }
+    fn send(&mut self, message: Value) {
+        writeln!(self.stream, "{message}").unwrap();
+    }
+    fn next(&self) -> Value {
+        self.events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("supervisor timed out")
+    }
+    fn until_text(&self, needle: &str) {
+        let mut text = String::new();
+        while !text.contains(needle) {
+            let event = self.next();
+            assert!(event.get("End").is_none(), "ended before {needle}: {text}");
+            let bytes = event
+                .get("Output")
+                .or_else(|| event.get("Snapshot").map(|s| &s["screen"]));
+            if let Some(bytes) = bytes {
+                text.push_str(&String::from_utf8_lossy(
+                    &serde_json::from_value::<Vec<u8>>(bytes.clone()).unwrap(),
+                ));
+            }
+        }
+    }
+    fn end(&self) -> Value {
+        loop {
+            if let Some(end) = self.next().get("End") {
+                return end.clone();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_detached_session_survives_its_client_and_another_client_can_drive_it() {
+    let mut supervisor = Detached::start();
+    let mut first = supervisor.attach();
+    let echo = "import sys\nprint('READY')\nfor line in sys.stdin: print('got', line.strip())";
+    first.send(json!({"Start":{"program":"python3","args":["-u","-c",echo],"cwd":"/tmp","rows":24,"cols":80}}));
+    first.until_text("READY");
+    drop(first);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        supervisor.child.try_wait().unwrap().is_none(),
+        "the client leaving stopped the session"
+    );
+
+    let mut second = supervisor.attach();
+    let snapshot = second.next();
+    let screen: Vec<u8> = serde_json::from_value(snapshot["Snapshot"]["screen"].clone()).unwrap();
+    assert!(
+        String::from_utf8_lossy(&screen).contains("READY"),
+        "{snapshot}"
+    );
+    second.send(json!({"Input":b"ping\r".to_vec()}));
+    second.until_text("got ping");
+    second.send(json!("Stop"));
+    assert_eq!(second.end()["stopped"], true);
+    supervisor.wait();
+    assert!(
+        !supervisor
+            .directory
+            .0
+            .join(format!("{DETACHED}.sock"))
+            .exists()
+    );
+    assert_eq!(supervisor.journal()["state"], "cancelled");
+}
+
+#[test]
+fn a_session_that_ends_with_nobody_attached_is_recorded_in_its_journal() {
+    let mut supervisor = Detached::start();
+    let mut client = supervisor.attach();
+    client.send(json!({"Start":{"program":"python3","args":["-u","-c","import time; print('READY'); time.sleep(0.5)"],"cwd":"/tmp","rows":24,"cols":80}}));
+    client.until_text("READY");
+    drop(client);
+    supervisor.wait();
+    assert_eq!(supervisor.journal()["state"], "exited");
+    assert!(
+        !supervisor
+            .directory
+            .0
+            .join(format!("{DETACHED}.sock"))
+            .exists()
+    );
+}
+
+#[test]
+fn terminal_queries_are_answered_while_nobody_is_attached() {
+    let mut supervisor = Detached::start();
+    let answer = supervisor.directory.0.join("answer");
+    let script = format!(
+        "import os,sys,time,tty\ntty.setraw(0)\nprint('READY',flush=True)\ntime.sleep(0.5)\nos.write(1,b'\\x1b[6n')\nreply=b''\nwhile not reply.endswith(b'R'): reply+=os.read(0,1)\nopen({:?},'wb').write(reply)",
+        answer.display().to_string()
+    );
+    let mut client = supervisor.attach();
+    client.send(json!({"Start":{"program":"python3","args":["-u","-c",script],"cwd":"/tmp","rows":24,"cols":80}}));
+    client.until_text("READY");
+    drop(client);
+    supervisor.wait();
+    // Raw mode: the newline after READY does not return the cursor to column 1.
+    assert_eq!(fs::read(&answer).unwrap(), b"\x1b[2;6R");
+    assert_eq!(supervisor.journal()["state"], "exited");
+}
+
+#[test]
+fn two_clients_share_a_session_and_the_last_active_one_sets_the_size() {
+    let supervisor = Detached::start();
+    let mut first = supervisor.attach();
+    let echo = "import sys,shutil\nprint('READY')\nfor line in sys.stdin: print('got', line.strip(), shutil.get_terminal_size())";
+    first.send(json!({"Start":{"program":"python3","args":["-u","-c",echo],"cwd":"/tmp","rows":24,"cols":80}}));
+    first.until_text("READY");
+    let mut second = supervisor.attach();
+    let events = |client: &Client, want: &str| loop {
+        let event = client.next();
+        if event.get(want).is_some() {
+            return event[want].clone();
+        }
+    };
+    assert_eq!(events(&first, "Clients"), 2);
+    second.send(json!({"Resize":[30,100]}));
+    assert_eq!(events(&first, "Size"), json!([30, 100]));
+    second.send(json!({"Input":b"from-second\r".to_vec()}));
+    first.until_text("got from-second os.terminal_size(columns=100, lines=30)");
+    // Typing takes the size back to the first client's.
+    first.send(json!({"Input":b"from-first\r".to_vec()}));
+    second.until_text("got from-first os.terminal_size(columns=80, lines=24)");
+    drop(second);
+    assert_eq!(events(&first, "Clients"), 1);
+    first.send(json!("Stop"));
+    assert_eq!(first.end()["stopped"], true);
+}
+
+#[test]
+fn hook_events_reach_every_client_and_late_clients_get_them_replayed() {
+    let mut supervisor = Detached::start();
+    let hooks = supervisor.directory.0.join("observe");
+    fs::create_dir(&hooks).unwrap();
+    fs::set_permissions(&hooks, fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = hooks.join("events.sock");
+    let mut first = supervisor.attach();
+    first.send(json!({"Start":{"program":"python3","args":["-u","-c","import time; print('READY'); time.sleep(30)"],"cwd":"/tmp","rows":24,"cols":80,"observation_socket":socket}}));
+    first.until_text("READY");
+    std::os::unix::net::UnixDatagram::unbound()
+        .unwrap()
+        .send_to(b"{\"hook\":1}", &socket)
+        .unwrap();
+    let observed = |client: &Client| loop {
+        if let Some(bytes) = client.next().get("Observed") {
+            return serde_json::from_value::<Vec<u8>>(bytes.clone()).unwrap();
+        }
+    };
+    assert_eq!(observed(&first), b"{\"hook\":1}");
+    let mut late = supervisor.attach();
+    assert_eq!(observed(&late), b"{\"hook\":1}");
+    late.send(json!("Stop"));
+    assert_eq!(late.end()["stopped"], true);
+    supervisor.wait();
+    assert!(
+        !socket.exists() && !hooks.exists(),
+        "the supervisor removes the hook socket"
+    );
+}
+
+#[test]
+fn leaving_with_d_keeps_the_agent_and_home_attaches_to_it_again() {
+    let mut ui = UiHarness::with_profile("direct");
+    ui.until("Workspace / Home");
+    ui.keys(b"\r");
+    ui.until("FAKE_READY");
+    let pid: u32 = fs::read_to_string(ui.cwd.join("spawns"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    ui.keys(b"\x1be");
+    ui.until("Fleetui menu");
+    ui.keys(b"\x1b[F\r");
+    ui.until("keep the agent running");
+    ui.keys(b"d");
+    let start = Instant::now();
+    while ui.child.try_wait().unwrap().is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "Fleetui did not exit"
+        );
+        while ui.output.try_recv().is_ok() {}
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        unsafe { libc::kill(pid as libc::pid_t, 0) },
+        0,
+        "leaving stopped the agent"
+    );
+
+    let mut ui = ui.reopen("direct");
+    ui.until("Workspace / Home");
+    ui.until("Running");
+    ui.keys(b"3\r");
+    // The snapshot redraws the agent's screen in the new Fleetui.
+    ui.until("FAKE_READY");
+    ui.keys(b"z");
+    ui.until("SIZE:");
+    ui.keys(b"\x1be");
+    ui.until("Fleetui menu");
+    ui.keys(b"\x1b[F\r");
+    ui.until("Confirmation");
+    ui.keys(b"\t\r");
+    assert_gone(pid);
+}
+
+type WebSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+async fn next_text(ws: &mut WebSocket) -> Value {
+    use futures_util::StreamExt;
+    loop {
+        if let tokio_tungstenite::tungstenite::Message::Text(text) =
+            ws.next().await.unwrap().unwrap()
+        {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_web_client_lists_sessions_and_drives_one_over_a_websocket() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let mut supervisor = Detached::start();
+    let mut first = supervisor.attach();
+    let echo = "import sys\nprint('READY')\nfor line in sys.stdin: print('got', line.strip())";
+    first.send(json!({"Start":{"program":"python3","args":["-u","-c",echo],"cwd":"/tmp","rows":24,"cols":80}}));
+    first.until_text("READY");
+    drop(first);
+    let token = "f".repeat(64);
+    let app = agents_api::router(None, supervisor.directory.0.clone(), token.clone());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        // Without the token nothing answers, not even the list.
+        let mut plain = tokio::net::TcpStream::connect(addr).await.unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        plain
+            .write_all(format!("GET /sessions HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        plain.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+        let mut listed = tokio::net::TcpStream::connect(addr).await.unwrap();
+        listed
+            .write_all(format!("GET /sessions HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        listed.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains(&format!("\"id\":\"{DETACHED}\"")) && answer.contains("\"running\":true"), "{answer}");
+
+        let url = format!("ws://{addr}/sessions/{DETACHED}/attach?token={token}");
+        let (mut ws, _) = tokio_tungstenite::connect_async(url.into_client_request().unwrap()).await.unwrap();
+        assert_eq!(next_text(&mut ws).await["Welcome"]["protocol"], 1);
+        let snapshot = next_text(&mut ws).await;
+        let screen: Vec<u8> = serde_json::from_value(snapshot["Snapshot"]["screen"].clone()).unwrap();
+        assert!(String::from_utf8_lossy(&screen).contains("READY"));
+        ws.send(Message::Binary(b"from-web\r".to_vec().into())).await.unwrap();
+        let mut output = Vec::new();
+        while !String::from_utf8_lossy(&output).contains("got from-web") {
+            if let Message::Binary(bytes) = ws.next().await.unwrap().unwrap() {
+                output.extend_from_slice(&bytes);
+            }
+        }
+        ws.send(Message::Text("\"Stop\"".into())).await.unwrap();
+        loop {
+            let event = next_text(&mut ws).await;
+            if let Some(end) = event.get("End") {
+                assert_eq!(end["stopped"], true);
+                break;
+            }
+        }
+    });
+    supervisor.wait();
 }

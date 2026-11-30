@@ -25,5 +25,9 @@ vt100.workspace = true
 whichkey.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
+futures-util.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tokio-tungstenite.workspace = true
 agents-core = { workspace = true, features = ["test-support"] }
 portable-pty.workspace = true

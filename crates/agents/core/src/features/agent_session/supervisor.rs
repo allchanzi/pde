@@ -3,15 +3,27 @@ use crate::Result;
 use portable_pty::{Child, CommandBuilder, ExitStatus, PtySize};
 use std::{
     collections::VecDeque,
-    io,
-    os::fd::RawFd,
+    io::{self, Write},
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
+    },
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 const LIMIT: usize = 128 * 1024;
+/// Hook datagrams kept for clients that attach later.
+const REPLAY: usize = 4 * 1024 * 1024;
 /// How often exited orphans adopted by this subreaper are collected.
 const REAP_INTERVAL: Duration = Duration::from_millis(500);
-use crate::contracts::transport::{Control, Event};
+use crate::contracts::{
+    State,
+    transport::{Control, Event, Launch, PROTOCOL},
+};
 pub fn size(rows: u16, cols: u16) -> PtySize {
     PtySize {
         rows: rows.max(1),
@@ -58,8 +70,8 @@ fn flush(fd: RawFd, bytes: &mut VecDeque<u8>) -> io::Result<()> {
         Err(error)
     }
 }
-fn enqueue(output: &mut VecDeque<u8>, event: Event) -> Result<()> {
-    output.extend(serde_json::to_vec(&event)?);
+fn enqueue(output: &mut VecDeque<u8>, event: &Event) -> Result<()> {
+    output.extend(serde_json::to_vec(event)?);
     output.push_back(b'\n');
     Ok(())
 }
@@ -167,34 +179,213 @@ fn cleanup(child: &mut dyn Child, pid: i32, status: &mut Option<ExitStatus>) -> 
     }
 }
 
-pub fn run() -> Result<()> {
-    // SAFETY: Linux prctl changes this process only, before any provider is spawned.
-    // macOS has no subreaper: orphans go to launchd; cleanup still kills the process group.
-    #[cfg(target_os = "linux")]
-    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
-        return Err(io::Error::last_os_error().into());
+/// One attached client: its descriptors, unparsed controls and unsent events.
+struct Client {
+    input: RawFd,
+    output: RawFd,
+    /// Keeps a socket client's descriptor open; stdio has none.
+    _stream: Option<UnixStream>,
+    controls: Vec<u8>,
+    pending: VecDeque<u8>,
+    /// The size this client last asked for.
+    size: Option<(u16, u16)>,
+}
+impl Client {
+    fn socket(stream: UnixStream) -> Self {
+        Self {
+            input: stream.as_raw_fd(),
+            output: stream.as_raw_fd(),
+            _stream: Some(stream),
+            controls: Vec::new(),
+            pending: VecDeque::new(),
+            size: None,
+        }
     }
-    // Read exactly the launch line; do not buffer and lose subsequent control messages.
+    fn send(&mut self, event: &Event) -> Result<()> {
+        enqueue(&mut self.pending, event)
+    }
+}
+/// Where control messages come from and events go to.
+enum Link {
+    /// The host's pipes on fds 0 and 1; the host closing them ends the session,
+    /// and a host that stops reading holds back the agent's output.
+    Stdio,
+    /// A listening socket: clients attach and detach, only `Stop` or the agent's
+    /// exit ends the session. A client that falls too far behind is dropped.
+    /// The supervisor records the end in the journal.
+    Socket {
+        listener: UnixListener,
+        path: PathBuf,
+        journal: PathBuf,
+    },
+}
+fn welcome(pid: Option<u32>) -> Event {
+    Event::Welcome {
+        protocol: PROTOCOL,
+        version: env!("CARGO_PKG_VERSION").into(),
+        pid,
+    }
+}
+/// Only the user who runs the supervisor may attach (the socket is also 0600 in a 0700 directory).
+fn same_user(stream: &UnixStream) -> bool {
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    #[cfg(target_os = "linux")]
+    {
+        let mut cred = libc::ucred {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: cred and len describe a valid ucred buffer for SO_PEERCRED.
+        let ok = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut cred as *mut libc::ucred).cast(),
+                &mut len,
+            )
+        } == 0;
+        ok && cred.uid == me
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (mut uid, mut gid) = (0, 0);
+        // SAFETY: uid and gid are valid out-pointers.
+        unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == me }
+    }
+}
+/// Read one newline-terminated message from a blocking descriptor, without buffering past it.
+fn read_line(fd: RawFd) -> Result<Vec<u8>> {
     let mut line = Vec::new();
     loop {
         let mut byte = [0];
-        if read(0, &mut byte)? == 0 {
+        if read(fd, &mut byte)? == 0 {
             return Err("host disconnected before launch".into());
         }
         if byte[0] == b'\n' {
-            break;
+            return Ok(line);
         }
         line.push(byte[0]);
         if line.len() > LIMIT {
             return Err("launch configuration too large".into());
         }
     }
+}
+
+/// Supervise one session for the host on stdin and stdout.
+pub fn run() -> Result<()> {
+    let line = read_line(0)?;
     let Control::Start(launch) = serde_json::from_slice(&line)? else {
         return Err("first message must be Start".into());
     };
+    let client = Client {
+        input: 0,
+        output: 1,
+        _stream: None,
+        controls: Vec::new(),
+        pending: VecDeque::new(),
+        size: None,
+    };
+    supervise(Link::Stdio, vec![client], launch)
+}
+
+/// Supervise one session that outlives its clients. Prints `ready` on stdout once
+/// `socket` accepts connections; the first client must send `Hello` and `Start`.
+pub fn run_detached(socket: &Path, journal: &Path) -> Result<()> {
+    let _lock = super::journal::hold(journal)?;
+    let listener = UnixListener::bind(socket)?;
+    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
+    let result = (|| {
+        println!("ready");
+        io::stdout().flush()?;
+        let first = accept_first(&listener)?;
+        let Control::Hello { protocol } = serde_json::from_slice(&read_line(first.as_raw_fd())?)?
+        else {
+            return Err("first message must be Hello".into());
+        };
+        let mut reply = serde_json::to_vec(&welcome(None))?;
+        reply.push(b'\n');
+        (&first).write_all(&reply)?;
+        if protocol != PROTOCOL {
+            return Err(
+                format!("client speaks protocol {protocol}, this supervisor {PROTOCOL}").into(),
+            );
+        }
+        let Control::Start(launch) = serde_json::from_slice(&read_line(first.as_raw_fd())?)? else {
+            return Err("second message must be Start".into());
+        };
+        first.set_nonblocking(true)?;
+        listener.set_nonblocking(true)?;
+        supervise(
+            Link::Socket {
+                listener,
+                path: socket.to_path_buf(),
+                journal: journal.to_path_buf(),
+            },
+            vec![Client::socket(first)],
+            launch,
+        )
+    })();
+    let _ = std::fs::remove_file(socket);
+    if let Err(error) = &result {
+        // Nobody may be attached to hear it; the journal is where Home looks.
+        let _ = super::journal::finish(journal, State::Failed, None, None, Some(error.to_string()));
+    }
+    result
+}
+fn accept_first(listener: &UnixListener) -> Result<UnixStream> {
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) if same_user(&stream) => {
+                stream.set_nonblocking(false)?;
+                return Ok(stream);
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e.into()),
+        }
+        if Instant::now() > deadline {
+            return Err("no client connected to start the session".into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn broadcast(clients: &mut [Client], event: &Event) -> Result<()> {
+    let mut line = serde_json::to_vec(event)?;
+    line.push(b'\n');
+    for client in clients {
+        client.pending.extend(&line);
+    }
+    Ok(())
+}
+fn is_retry(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+
+fn supervise(link: Link, mut clients: Vec<Client>, launch: Launch) -> Result<()> {
+    let stdio = matches!(link, Link::Stdio);
+    // SAFETY: Linux prctl changes this process only, before any provider is spawned.
+    // macOS has no subreaper: orphans go to launchd; cleanup still kills the process group.
+    #[cfg(target_os = "linux")]
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
     // Configure every fallible I/O prerequisite before spawning.
-    nonblocking(0)?;
-    nonblocking(1)?;
+    for client in &mut clients {
+        // The launching client asked for the launch size.
+        client.size = Some((launch.rows.max(1), launch.cols.max(1)));
+        nonblocking(client.input)?;
+        nonblocking(client.output)?;
+    }
     let pair = portable_pty::native_pty_system().openpty(size(launch.rows, launch.cols))?;
     let fd = pair
         .master
@@ -211,18 +402,24 @@ pub fn run() -> Result<()> {
     } else {
         command.env_remove("FLEETUI_OBSERVE_SOCKET");
     }
+    // Bound before the agent starts, so its first hook finds the socket.
+    let hooks = match &launch.observation_socket {
+        Some(path) => Some(crate::contracts::hook_socket::HookSocket::bind(path)?),
+        None => None,
+    };
+    let mut replay: VecDeque<Vec<u8>> = VecDeque::new();
+    let mut replay_bytes = 0;
     let mut child = pair.slave.spawn_command(command)?;
     drop(pair.slave);
+    let mut screen = crate::contracts::screen::Screen::new(launch.rows, launch.cols);
     let pid = child.process_id().ok_or("child PID unavailable")? as i32;
-    let mut output = VecDeque::new();
     let mut input = VecDeque::new();
-    let mut controls = Vec::new();
     let mut status = None;
     let mut stopped = false;
     let mut host_gone = false;
     let mut pty_eof = false;
     let mut failure = None;
-    enqueue(&mut output, Event::Started(pid as u32))?;
+    broadcast(&mut clients, &Event::Started(pid as u32))?;
     let mut reaped = Instant::now();
     let result = (|| -> Result<()> {
         loop {
@@ -231,59 +428,151 @@ pub fn run() -> Result<()> {
                 // A failed reap must not end the session; cleanup retries it.
                 let _ = reap_adopted(pid);
             }
+            if let Link::Socket { listener, .. } = &link {
+                match listener.accept() {
+                    Ok((stream, _)) if same_user(&stream) => {
+                        stream.set_nonblocking(true)?;
+                        let mut client = Client::socket(stream);
+                        client.send(&welcome(Some(pid as u32)))?;
+                        let (rows, cols) = screen.size();
+                        client.send(&Event::Snapshot {
+                            rows,
+                            cols,
+                            screen: screen.snapshot(),
+                        })?;
+                        for datagram in &replay {
+                            client.send(&Event::Observed(datagram.clone()))?;
+                        }
+                        clients.push(client);
+                        let count = clients.len();
+                        broadcast(&mut clients, &Event::Clients(count))?;
+                    }
+                    Ok(_) => {}
+                    Err(e) if is_retry(&e) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
             // Nonblocking syscalls and fixed budgets keep control/Stop responsive under load.
             let mut buffer = [0u8; 4096];
-            match read(0, &mut buffer) {
-                Ok(0) => {
-                    host_gone = true;
-                    break;
+            let mut gone = Vec::new();
+            let mut sized = None;
+            for (index, client) in clients.iter_mut().enumerate() {
+                match read(client.input, &mut buffer) {
+                    Ok(0) => gone.push(index),
+                    Ok(n) => client.controls.extend_from_slice(&buffer[..n]),
+                    Err(e) if is_retry(&e) => {}
+                    // A socket client that vanished (reset) only detaches.
+                    Err(_) if !stdio => gone.push(index),
+                    Err(e) => return Err(e.into()),
                 }
-                Ok(n) => controls.extend_from_slice(&buffer[..n]),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) => {}
-                Err(e) => return Err(e.into()),
-            }
-            if controls.len() > LIMIT {
-                return Err("control frame exceeds limit".into());
-            }
-            while let Some(end) = controls.iter().position(|b| *b == b'\n') {
-                let control: Control = serde_json::from_slice(&controls[..end])?;
-                controls.drain(..=end);
-                match control {
-                    Control::Stop => {
-                        stopped = true;
-                        break;
-                    }
-                    Control::Input(bytes) => {
-                        if input.len() + bytes.len() > LIMIT {
-                            return Err(
-                                "PTY input backlog exceeded; stopping to preserve byte integrity"
-                                    .into(),
-                            );
+                if client.controls.len() > LIMIT {
+                    return Err("control frame exceeds limit".into());
+                }
+                while let Some(end) = client.controls.iter().position(|b| *b == b'\n') {
+                    let control: Control = serde_json::from_slice(&client.controls[..end])?;
+                    client.controls.drain(..=end);
+                    match control {
+                        Control::Stop => {
+                            stopped = true;
+                            break;
                         }
-                        input.extend(bytes);
+                        Control::Input(bytes) => {
+                            if input.len() + bytes.len() > LIMIT {
+                                return Err(
+                                    "PTY input backlog exceeded; stopping to preserve byte integrity"
+                                        .into(),
+                                );
+                            }
+                            // Each message whole: a paste never interleaves with another client's keys.
+                            input.extend(bytes);
+                            sized = client.size.or(sized);
+                        }
+                        Control::Resize(rows, cols) => {
+                            client.size = Some((rows.max(1), cols.max(1)));
+                            sized = client.size;
+                        }
+                        Control::Hello { protocol } if protocol != PROTOCOL => {
+                            client.send(&Event::Error(format!(
+                                "client speaks protocol {protocol}, this supervisor {PROTOCOL}"
+                            )))?
+                        }
+                        Control::Hello { .. } => {}
+                        Control::Start(_) => return Err("session already started".into()),
                     }
-                    Control::Resize(rows, cols) => pair.master.resize(size(rows, cols))?,
-                    Control::Start(_) => return Err("session already started".into()),
+                }
+                if stopped {
+                    break;
                 }
             }
             if stopped {
                 break;
             }
-            flush(1, &mut output)?;
-            if !pty_eof && output.len() < LIMIT {
+            // The client that acted last decides the size.
+            if let Some((rows, cols)) = sized
+                && screen.size() != (rows, cols)
+            {
+                pair.master.resize(size(rows, cols))?;
+                screen.resize(rows, cols);
+                broadcast(&mut clients, &Event::Size(rows, cols))?;
+            }
+            for (index, client) in clients.iter_mut().enumerate() {
+                if let Err(error) = flush(client.output, &mut client.pending) {
+                    if stdio {
+                        return Err(error.into());
+                    }
+                    gone.push(index);
+                } else if !stdio && client.pending.len() > LIMIT {
+                    // Too far behind: it can attach again for a fresh snapshot.
+                    gone.push(index);
+                }
+            }
+            if !gone.is_empty() {
+                if stdio {
+                    host_gone = true;
+                    break;
+                }
+                gone.sort_unstable();
+                gone.dedup();
+                for index in gone.into_iter().rev() {
+                    clients.remove(index);
+                }
+                let count = clients.len();
+                broadcast(&mut clients, &Event::Clients(count))?;
+            }
+            if let Some(hooks) = &hooks {
+                for _ in 0..16 {
+                    let mut datagram = vec![0u8; 32768];
+                    match hooks.receive(&mut datagram) {
+                        Ok(n) => {
+                            datagram.truncate(n);
+                            broadcast(&mut clients, &Event::Observed(datagram.clone()))?;
+                            replay_bytes += datagram.len();
+                            replay.push_back(datagram);
+                            while replay_bytes > REPLAY {
+                                replay_bytes -= replay.pop_front().map_or(0, |d| d.len());
+                            }
+                        }
+                        Err(e) if is_retry(&e) => break,
+                        // Foreign or truncated datagrams are dropped, as the client used to.
+                        Err(_) => {}
+                    }
+                }
+            }
+            // Stdio keeps the old backpressure; sockets drop slow clients instead.
+            let behind = stdio && clients.iter().any(|c| c.pending.len() >= LIMIT);
+            if !pty_eof && !behind {
                 match read(fd, &mut buffer) {
                     Ok(0) => pty_eof = true,
-                    Ok(n) => enqueue(&mut output, Event::Output(buffer[..n].to_vec()))?,
+                    Ok(n) => {
+                        // Queries are answered here, once, whoever is attached.
+                        let replies = screen.process(&buffer[..n]);
+                        if input.len() + replies.len() <= LIMIT {
+                            input.extend(replies);
+                        }
+                        broadcast(&mut clients, &Event::Output(buffer[..n].to_vec()))?
+                    }
                     Err(e) if e.raw_os_error() == Some(libc::EIO) => pty_eof = true,
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                        ) => {}
+                    Err(e) if is_retry(&e) => {}
                     Err(e) => return Err(e.into()),
                 }
             }
@@ -294,27 +583,42 @@ pub fn run() -> Result<()> {
             if status.is_some() {
                 break;
             }
-            let mut pollfds = [
-                libc::pollfd {
-                    fd: 0,
+            let mut pollfds = vec![libc::pollfd {
+                fd: if pty_eof { -1 } else { fd },
+                events: if behind || pty_eof { 0 } else { libc::POLLIN }
+                    | if input.is_empty() { 0 } else { libc::POLLOUT },
+                revents: 0,
+            }];
+            if let Some(hooks) = &hooks {
+                pollfds.push(libc::pollfd {
+                    fd: hooks.fd(),
                     events: libc::POLLIN,
                     revents: 0,
-                },
-                libc::pollfd {
-                    fd: 1,
-                    events: if output.is_empty() { 0 } else { libc::POLLOUT },
+                });
+            }
+            if let Link::Socket { listener, .. } = &link {
+                pollfds.push(libc::pollfd {
+                    fd: listener.as_raw_fd(),
+                    events: libc::POLLIN,
                     revents: 0,
-                },
-                libc::pollfd {
-                    fd: if pty_eof { -1 } else { fd },
-                    events: if output.len() < LIMIT && !pty_eof {
-                        libc::POLLIN
-                    } else {
+                });
+            }
+            for client in &clients {
+                pollfds.push(libc::pollfd {
+                    fd: client.input,
+                    events: libc::POLLIN,
+                    revents: 0,
+                });
+                pollfds.push(libc::pollfd {
+                    fd: client.output,
+                    events: if client.pending.is_empty() {
                         0
-                    } | if input.is_empty() { 0 } else { libc::POLLOUT },
+                    } else {
+                        libc::POLLOUT
+                    },
                     revents: 0,
-                },
-            ];
+                });
+            }
             // SAFETY: pollfds is a valid array for the supplied count and timeout.
             unsafe {
                 libc::poll(pollfds.as_mut_ptr(), pollfds.len() as _, 10);
@@ -328,18 +632,25 @@ pub fn run() -> Result<()> {
     if let Err(error) = cleanup(&mut *child, pid, &mut status) {
         failure = Some(format!("{}; cleanup: {error}", failure.unwrap_or_default()));
     }
+    if let Some(path) = &launch.observation_socket {
+        drop(hooks);
+        let _ = std::fs::remove_file(path);
+        if let Some(directory) = path.parent() {
+            let _ = std::fs::remove_dir(directory);
+        }
+    }
     if host_gone {
         return Ok(());
     }
     // Drain remaining PTY bytes after descendants close the slave, bounded by pipe backpressure.
     let deadline = Instant::now() + Duration::from_secs(5);
     while !pty_eof && Instant::now() < deadline {
-        flush(1, &mut output)?;
-        if output.len() < LIMIT {
+        clients.retain_mut(|client| flush(client.output, &mut client.pending).is_ok());
+        if !clients.iter().any(|c| c.pending.len() >= LIMIT) {
             let mut buffer = [0; 4096];
             match read(fd, &mut buffer) {
                 Ok(0) => pty_eof = true,
-                Ok(n) => enqueue(&mut output, Event::Output(buffer[..n].to_vec()))?,
+                Ok(n) => broadcast(&mut clients, &Event::Output(buffer[..n].to_vec()))?,
                 Err(e) if e.raw_os_error() == Some(libc::EIO) => pty_eof = true,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(2))
@@ -354,18 +665,30 @@ pub fn run() -> Result<()> {
     if !pty_eof {
         failure = Some("PTY output drain timed out".into());
     }
-    enqueue(
-        &mut output,
-        Event::End {
-            code: status.as_ref().map(ExitStatus::exit_code),
-            signal: status.as_ref().and_then(|s| s.signal().map(str::to_owned)),
+    let code = status.as_ref().map(ExitStatus::exit_code);
+    let signal = status.as_ref().and_then(|s| s.signal().map(str::to_owned));
+    if let Link::Socket { journal, path, .. } = &link {
+        let state = State::finish(
+            stopped,
+            failure.is_some(),
+            code == Some(0) && signal.is_none(),
+        );
+        let _ = super::journal::finish(journal, state, code, signal.clone(), failure.clone());
+        // No new client can attach to a session that ended.
+        let _ = std::fs::remove_file(path);
+    }
+    broadcast(
+        &mut clients,
+        &Event::End {
+            code,
+            signal,
             stopped,
             error: failure,
         },
     )?;
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !output.is_empty() {
-        flush(1, &mut output)?;
+    while clients.iter().any(|c| !c.pending.is_empty()) {
+        clients.retain_mut(|client| flush(client.output, &mut client.pending).is_ok());
         if Instant::now() >= deadline {
             return Err("host stopped reading supervisor output".into());
         }

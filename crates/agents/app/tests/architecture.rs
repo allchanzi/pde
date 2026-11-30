@@ -4,7 +4,8 @@ use std::{
 };
 
 /// Crates that only a front end may use: terminal UI, argument parsing, HTTP.
-const UI_CRATES: [&str; 10] = [
+/// (vt100 is only a parser: the supervisor keeps the session's screen with it.)
+const UI_CRATES: [&str; 9] = [
     "ratatui",
     "crossterm",
     "tuikit",
@@ -12,7 +13,6 @@ const UI_CRATES: [&str; 10] = [
     "whichkey",
     "rustline",
     "tui_term",
-    "vt100",
     "clap",
     "axum",
 ];

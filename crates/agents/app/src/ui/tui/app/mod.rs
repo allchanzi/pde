@@ -60,6 +60,16 @@ pub(crate) fn run() -> Result<()> {
     if args.len() == 1 && args[0] == "--internal-supervisor" {
         return agent_session::run_supervisor();
     }
+    if let [flag, socket_flag, socket, journal_flag, journal] = args.as_slice()
+        && flag == "--internal-supervisor"
+        && socket_flag == "--socket"
+        && journal_flag == "--journal"
+    {
+        return agent_session::run_detached_supervisor(
+            std::path::Path::new(socket),
+            std::path::Path::new(journal),
+        );
+    }
     if args.len() == 1 && matches!(args[0].to_str(), Some("--help" | "-h")) {
         print!("{}", crate::features::session_setup::help());
         return Ok(());
