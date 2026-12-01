@@ -22,6 +22,9 @@ anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
 server-kit.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util"] }
+tower.workspace = true
 utoipa.workspace = true
 workspace-api.workspace = true
 workspace-core.workspace = true
@@ -36,6 +39,3 @@ sentry-core = { workspace = true, optional = true }
 notion-api = { workspace = true, optional = true }
 notion-core = { workspace = true, optional = true }
 
-[dev-dependencies]
-tokio.workspace = true
-tower.workspace = true

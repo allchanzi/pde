@@ -3,6 +3,9 @@
 //! `GET /` lists the prefixes that are up; an integration that cannot start
 //! (no credentials, not a Pants repo) is left out with a warning.
 //! `GET /openapi.json` describes them all and `GET /docs?token=…` shows it in Swagger UI.
+//! The same operations are MCP tools: `POST /mcp`, or `--mcp` on stdin/stdout.
+mod mcp;
+
 use axum::{Json, Router, response::Html, routing::get};
 use clap::Parser;
 use std::{any::Any, path::Path, path::PathBuf};
@@ -19,6 +22,9 @@ struct Args {
     dir: PathBuf,
     #[arg(long, default_value = "127.0.0.1:7870")]
     addr: String,
+    /// Speak MCP on stdin/stdout instead of serving HTTP (`pde mcp`).
+    #[arg(long)]
+    mcp: bool,
 }
 
 /// A name, its router (or why it could not start) and its OpenAPI description.
@@ -29,7 +35,17 @@ fn main() -> anyhow::Result<()> {
     let dir = args.dir.canonicalize()?;
     // Blocking HTTP clients must not be dropped last inside the async runtime.
     let mut keep: Vec<Box<dyn Any>> = Vec::new();
-    let (app, names) = app(mounts(&dir, &mut keep));
+    let (app, names, spec) = app(mounts(&dir, &mut keep));
+    let spec = serde_json::to_value(&spec)?;
+    if args.mcp {
+        eprintln!("pde mcp: {} ({})", dir.display(), names.join(", "));
+        let result =
+            tokio::runtime::Runtime::new()?.block_on(mcp::stdio(mcp::Mcp::new(app, &spec)));
+        drop(keep);
+        return Ok(result?);
+    }
+    let tools = std::sync::Arc::new(mcp::Mcp::new(app.clone(), &spec));
+    let app = app.route("/mcp", axum::routing::post(mcp::http).with_state(tools));
     let (token, path) = server_kit::token()?;
     eprintln!(
         "pde serve: http://{} for {} ({}); token in {}",
@@ -46,7 +62,7 @@ fn main() -> anyhow::Result<()> {
 // shortcut: response bodies are described as plain JSON objects; derive ToSchema on the core types when a typed client needs them.
 /// Nest every router that started under `/<name>`, list the names at `/` and
 /// describe them at `/openapi.json` and `/docs`.
-fn app(mounts: Vec<Mount>) -> (Router, Vec<&'static str>) {
+fn app(mounts: Vec<Mount>) -> (Router, Vec<&'static str>, OpenApi) {
     let mut app = Router::new();
     let mut names = Vec::new();
     let mut spec = OpenApiBuilder::new()
@@ -80,15 +96,15 @@ fn app(mounts: Vec<Mount>) -> (Router, Vec<&'static str>) {
     let listed = names.clone();
     let app = app
         .route("/", get(move || std::future::ready(Json(listed.clone()))))
-        .route(
-            "/openapi.json",
-            get(move || std::future::ready(Json(spec.clone()))),
-        )
+        .route("/openapi.json", {
+            let spec = spec.clone();
+            get(move || std::future::ready(Json(spec.clone())))
+        })
         .route(
             "/docs",
             get(|| std::future::ready(Html(include_str!("docs.html")))),
         );
-    (app, names)
+    (app, names, spec)
 }
 
 /// Group every operation of `api` under `name` in Swagger UI and make its
@@ -246,7 +262,7 @@ mod tests {
 
     #[tokio::test]
     async fn mounts_that_started_are_nested_listed_and_need_the_token() {
-        let (app, names) = super::app(vec![
+        let (app, names, _) = super::app(vec![
             (
                 "up",
                 Ok(Router::new().route("/ping", get(|| async { "pong" }))),

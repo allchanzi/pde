@@ -160,6 +160,21 @@ sends the token as a header on every call. Swagger UI loads from a pinned CDN UR
 needs internet. Responses are described as plain JSON objects for now; SSE and WebSocket routes
 are documented but cannot be tried from Swagger UI.
 
+### `pde mcp`: the same operations as MCP tools
+
+Every operation above is also an MCP tool named by its operation id (`forge_list`,
+`workspace_open_worktree`, …); a call goes through the same routes as HTTP. Reads are marked
+read-only and writes destructive, so clients ask before them; actions that need `"confirm": true`
+over HTTP need it here too. The WebSocket attach and the `GET` event streams are not tools; an
+action's event stream comes back whole when it ends.
+
+```bash
+claude mcp add pde -- pde mcp ~/my-project     # stdio, for a client on this machine
+```
+
+A running `pde serve` also answers MCP at `POST /mcp` (Streamable HTTP, JSON replies) with the same
+token, for clients on another machine through an SSH tunnel.
+
 ---
 
 ## Requirements

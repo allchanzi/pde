@@ -1652,6 +1652,7 @@ dependencies = [
  "pants-core",
  "sentry-api",
  "sentry-core",
+ "serde_json",
  "server-kit",
  "tokio",
  "tower",
