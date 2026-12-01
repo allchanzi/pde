@@ -120,12 +120,8 @@ impl Mcp {
                 Body::from(body.to_string())
             })
             .map_err(|e| (-32603, e.to_string()))?;
-        let response = self
-            .router
-            .clone()
-            .oneshot(request)
-            .await
-            .map_err(|e| (-32603, e.to_string()))?;
+        // A router never fails; its errors are responses.
+        let Ok(response) = self.router.clone().oneshot(request).await;
         let failed = !response.status().is_success();
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
