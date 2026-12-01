@@ -20,7 +20,8 @@
       requestInterceptor: (request) => {
         if (token) request.headers.Authorization = "Bearer " + token;
         // The server refuses writes that are not JSON, even without a body.
-        if (request.method !== "GET" && !request.headers["Content-Type"]) {
+        const write = ["POST", "PUT", "PATCH", "DELETE"].includes((request.method || "GET").toUpperCase());
+        if (write && !request.headers["Content-Type"]) {
           request.headers["Content-Type"] = "application/json";
           request.body = request.body || "{}";
         }
