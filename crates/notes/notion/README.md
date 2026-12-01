@@ -46,8 +46,8 @@ ntui set-inbox <data-source-id>
 
 ## HTTP API
 
-`ntui serve` binds to `127.0.0.1:7341` (`--addr` to change). There is no
-auth, so keep it on localhost. Responses never contain the Notion token.
+`ntui serve` binds to `127.0.0.1:7341` (`--addr` to change). every request needs the PDE API token from `~/.local/state/pde/api-token` (`Authorization: Bearer …` or `?token=…`);
+keep it on localhost. Responses never contain the Notion token.
 
 | Method | Path | Body / query | Returns |
 | --- | --- | --- | --- |

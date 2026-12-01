@@ -17,7 +17,7 @@ use std::{
 };
 
 /// Read the token in `directory`, creating a random one (mode 0600) the first time.
-pub fn token(directory: &Path) -> io::Result<String> {
+pub fn token_in(directory: &Path) -> io::Result<String> {
     let path = directory.join("api-token");
     match fs::read_to_string(&path) {
         Ok(token) if token.trim().len() >= 32 => return Ok(token.trim().to_owned()),
@@ -69,11 +69,11 @@ mod tests {
     #[test]
     fn the_token_is_created_once_private_and_long() {
         use std::os::unix::fs::MetadataExt;
-        let directory = std::env::temp_dir().join(format!("agents-token-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("pde-token-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
-        let first = super::token(&directory).unwrap();
+        let first = super::token_in(&directory).unwrap();
         assert_eq!(first.len(), 64);
-        assert_eq!(super::token(&directory).unwrap(), first);
+        assert_eq!(super::token_in(&directory).unwrap(), first);
         let mode = std::fs::metadata(directory.join("api-token"))
             .unwrap()
             .mode();

@@ -126,7 +126,8 @@ rtui serve                      # http://127.0.0.1:7879
 rtui serve --addr 127.0.0.1:9000
 ```
 
-There is no authentication, so it binds to `127.0.0.1` by default; keep it there.
+Every request needs the PDE API token from `~/.local/state/pde/api-token` (`Authorization: Bearer …` or `?token=…`).
+It binds to `127.0.0.1` by default; keep it there.
 It rejects foreign `Host` headers, and every `POST` must send
 `Content-Type: application/json`.
 

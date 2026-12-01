@@ -4,7 +4,6 @@
 //! Query parameters shared by the `/work/{view}` routes: `repo` (URL; default:
 //! the checkout the server started in), `page` (1-based), `filters` (JSON object
 //! of key → value) and `path` (JSON array of row keys / section names, as Enter).
-mod local;
 
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -44,7 +43,6 @@ pub fn router(state: ApiState) -> Router {
         .route("/work/{view}/actions", get(actions))
         .route("/work/{view}/actions/{name}", get(prepare).post(execute))
         .with_state(state)
-        .layer(axum::middleware::from_fn(local::only))
 }
 
 /// An error as JSON: `{"error": {"kind": "not_found", "detail": "…"}}`.

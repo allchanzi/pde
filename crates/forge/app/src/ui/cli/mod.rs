@@ -123,7 +123,7 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// HTTP API with JSON and SSE (no auth: keep it on localhost)
+    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7880")]
         addr: SocketAddr,

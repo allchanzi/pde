@@ -127,7 +127,9 @@ pde-tui update
 pde-tui serve [--addr 127.0.0.1:7878]
 ```
 
-`serve` has no authentication and binds to `127.0.0.1` by default; keep it on localhost.
+`serve` binds to `127.0.0.1` by default; keep it on localhost. Every request needs the PDE API token
+(`Authorization: Bearer <token>`, or `?token=<token>` for a browser WebSocket), created on first use in
+`~/.local/state/pde/api-token` (mode 0600) and shared by every integration's `serve`.
 
 Requests with a non-localhost `Host` header get 403, and every POST must send `Content-Type: application/json` (otherwise 415), so other websites open in your browser can't call the API.
 Reads are JSON `GET`s: `/projects`, `/projects/{slug}`, `/projects/{slug}/branches`,
@@ -138,6 +140,19 @@ Reads are JSON `GET`s: `/projects`, `/projects/{slug}`, `/projects/{slug}/branch
 `/projects/{slug}/worktrees/delete` (`{"branch"}`), `/sessions/kill` (`{"session"}`) and
 `/update`. Opening a worktree over HTTP prepares it, but the multiplexer attach needs a
 terminal, so that stream ends with an `error`.
+
+### `pde serve`: every API on one port
+
+```bash
+pde serve [DIR] [--addr 127.0.0.1:7870]
+```
+
+One server for a web front end: each installed integration's API under its own prefix, for the
+project in `DIR` (default: the current directory), behind the same token. `GET /` lists the
+prefixes that started, for example `["workspace","forge","agents","bruno","sentry"]`; the routes
+below a prefix are the ones that integration's own `serve` documents (`/forge/hosts`,
+`/agents/sessions/{id}/attach`, …). An integration that cannot start (no credentials, no
+`pants.toml`) is left out with a warning on stderr.
 
 ---
 

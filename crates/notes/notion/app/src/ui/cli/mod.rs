@@ -70,7 +70,7 @@ pub enum Command {
     },
     /// Use a data source as the Inbox
     SetInbox { data_source_id: String },
-    /// Serve the HTTP API (JSON + SSE); no auth, so keep it on localhost
+    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7341")]
         addr: std::net::SocketAddr,
@@ -271,10 +271,11 @@ pub fn run(command: Command, json: bool) -> anyhow::Result<()> {
         Command::Serve { addr } => {
             // Built and finally dropped outside the runtime, as reqwest's blocking client requires.
             let client = client()?;
-            let app = notion_api::router(client.clone());
+            let (token, path) = server_kit::token()?;
+            let app = server_kit::protect(notion_api::router(client.clone()), &token);
             tokio::runtime::Runtime::new()?.block_on(async move {
                 let listener = tokio::net::TcpListener::bind(addr).await?;
-                eprintln!("ntui API on http://{addr}");
+                eprintln!("ntui API on http://{addr}; token in {}", path.display());
                 axum::serve(listener, app).await
             })?;
         }

@@ -10,6 +10,7 @@ name = "gtui"
 path = "src/main.rs"
 
 [dependencies]
+server-kit.workspace = true
 forge-core.workspace = true
 forge-api.workspace = true
 anyhow.workspace = true

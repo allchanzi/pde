@@ -1,8 +1,6 @@
 //! HTTP API over `workspace_core`: JSON for reads, SSE for operations that stream progress.
 //! Every endpoint maps to one core operation; nothing runs an arbitrary command.
 
-mod local;
-
 use std::{
     convert::Infallible,
     path::{Path, PathBuf},
@@ -45,7 +43,6 @@ pub fn router(root: PathBuf) -> Router {
         .route("/sessions/kill", post(kill_session))
         .route("/update", post(update))
         .with_state(Arc::new(root))
-        .layer(axum::middleware::from_fn(local::only))
 }
 
 /// Errors surface as `400 {"error": ...}`; core messages hold no secrets.

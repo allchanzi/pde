@@ -10,6 +10,7 @@ name = "pde-tui"
 path = "src/main.rs"
 
 [dependencies]
+server-kit.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true

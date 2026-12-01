@@ -59,7 +59,7 @@ Token, host and config are read as for the TUI. The token is never printed.
 sentui serve                      # http://127.0.0.1:8787; --addr to change
 ```
 
-There is no auth yet, so it binds to localhost by default. Responses never contain the token.
+Every request needs the PDE API token from `~/.local/state/pde/api-token` (`Authorization: Bearer …` or `?token=…`); it binds to localhost by default. Responses never contain the token.
 Errors are `{"error": "..."}` with the matching status (401, 403, 404, 429, 502).
 
 | Method | Path | Returns |

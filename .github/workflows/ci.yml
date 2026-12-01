@@ -35,7 +35,7 @@ jobs:
         run: |
           source scripts/rust-build-env.sh
           cargo build --workspace --release --locked
-          python3 scripts/check_release_privacy.py target/release/pde-tui target/release/gtui target/release/fleetui target/release/pantsui target/release/rtui target/release/sentui target/release/ntui
+          python3 scripts/check_release_privacy.py target/release/pde-tui target/release/pde-server target/release/gtui target/release/fleetui target/release/pantsui target/release/rtui target/release/sentui target/release/ntui
 
       - name: Check shell syntax
         shell: bash

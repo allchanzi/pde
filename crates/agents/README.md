@@ -60,7 +60,7 @@ It binds to localhost, rejects foreign `Host` headers, requires
 `Content-Type: application/json` on POST, and needs the API token on every
 request: `Authorization: Bearer <token>`, or `?token=<token>` for a browser's
 WebSocket. The token is created on first use in
-`$XDG_STATE_HOME/fleetui/api-token` (default `~/.local/state/fleetui/api-token`, mode 0600).
+`$XDG_STATE_HOME/pde/api-token` (default `~/.local/state/pde/api-token`, mode 0600), shared by every PDE API and `pde serve`.
 The workflow routes need the project to themselves: while a TUI has it open,
 `serve` answers the session routes only.
 

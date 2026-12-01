@@ -143,7 +143,7 @@ enum Command {
     },
     /// Serve the HTTP API on localhost: live agent sessions (WebSocket) and the
     /// project's design workflow (JSON and Server-Sent Events). Needs the token
-    /// in $XDG_STATE_HOME/fleetui/api-token.
+    /// in $XDG_STATE_HOME/pde/api-token.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7881")]
         addr: String,
@@ -390,39 +390,13 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
 
 /// Serve sessions always, and the workflow when no other Fleetui has the project open.
 fn serve(project: &std::path::Path, addr: &str) -> crate::Result<()> {
-    let sessions = agents_core::features::agent_session::state_directory()?;
-    let token = agents_api::token(&sessions)?;
-    let workflow = match Runner::open(project) {
-        Ok(runner) => {
-            let state = agents_api::State::new(runner);
-            stop_jobs_on_signal(Arc::clone(&state.runner))?;
-            Some(state)
-        }
-        Err(error) => {
-            eprintln!("fleetui: workflow routes unavailable ({error}); serving sessions only");
-            None
-        }
-    };
+    let (token, path) = server_kit::token()?;
+    let app = server_kit::protect(agents_api::for_project(project)?, &token);
     eprintln!(
         "fleetui: serving on http://{addr}; token in {}",
-        sessions.join("api-token").display()
+        path.display()
     );
-    agents_api::serve(addr, agents_api::router(workflow, sessions, token))?;
-    Ok(())
-}
-
-/// Ctrl+C or SIGTERM stops this process's jobs and records how they ended.
-fn stop_jobs_on_signal(runner: Arc<std::sync::Mutex<Runner>>) -> crate::Result<()> {
-    let mut signals = signal_hook::iterator::Signals::new([
-        signal_hook::consts::SIGINT,
-        signal_hook::consts::SIGTERM,
-    ])?;
-    std::thread::spawn(move || {
-        if signals.forever().next().is_some() {
-            runner.lock().unwrap_or_else(|e| e.into_inner()).shutdown();
-            std::process::exit(130);
-        }
-    });
+    server_kit::serve(addr, app)?;
     Ok(())
 }
 

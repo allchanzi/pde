@@ -8,6 +8,7 @@ name = "fleetui"
 path = "src/main.rs"
 
 [dependencies]
+server-kit.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 agents-api.workspace = true

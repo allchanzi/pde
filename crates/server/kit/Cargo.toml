@@ -1,0 +1,12 @@
+[package]
+name = "server-kit"
+version.workspace = true
+edition.workspace = true
+description = "What every PDE HTTP API shares: the token, the local guard and serving"
+
+[dependencies]
+axum.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tower.workspace = true

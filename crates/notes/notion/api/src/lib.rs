@@ -1,7 +1,5 @@
 //! HTTP API over ntui-core: JSON for reads and actions, SSE for streamed listings.
-//! There is no auth: bind it to localhost only. Responses never carry the Notion token.
-
-mod local;
+//! Serve it through `server_kit::protect` on localhost. Responses never carry the Notion token.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -47,7 +45,6 @@ pub fn router(client: Client) -> Router {
             client,
             state: Arc::default(),
         })
-        .layer(axum::middleware::from_fn(local::only))
 }
 
 struct Error(StatusCode, String);
