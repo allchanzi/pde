@@ -72,7 +72,7 @@ pub enum Command {
     Unresolve { org: String, issue: String },
     /// Serve the HTTP API (JSON + SSE)
     Serve {
-        /// No auth yet: keep it on localhost unless you know who can reach it
+        /// Keep it on localhost; every request needs the token in ~/.local/state/pde/api-token
         #[arg(long, default_value = "127.0.0.1:8787")]
         addr: SocketAddr,
     },
@@ -238,8 +238,13 @@ fn serve(s: Ctx, addr: SocketAddr) -> anyhow::Result<()> {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("cannot bind {addr}"))?;
-        eprintln!("sentui API on http://{addr}");
-        axum::serve(listener, sentry_api::router(state)).await?;
+        let (token, path) = server_kit::token()?;
+        eprintln!("sentui API on http://{addr}; token in {}", path.display());
+        axum::serve(
+            listener,
+            server_kit::protect(sentry_api::router(state), &token),
+        )
+        .await?;
         anyhow::Ok(())
     });
     drop(runtime);

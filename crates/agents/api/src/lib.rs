@@ -2,14 +2,10 @@
 //! workflow stored on disk (JSON reads and actions, Server-Sent Events for job
 //! and task progress).
 //!
-//! Every request needs the API token (see `auth`). Every workflow action that
+//! Serve it wrapped in `server_kit::protect`, which requires the PDE API token. Every workflow action that
 //! uses provider allowance or changes files takes `"confirm": true`, like the
 //! TUI asks before it.
-mod auth;
-mod local;
 mod sessions;
-
-pub use auth::token;
 
 use agents_core::{
     contracts::workflow::JobEvent,
@@ -77,16 +73,40 @@ fn lock(runner: &Mutex<Runner>) -> MutexGuard<'_, Runner> {
 
 /// Sessions from the journals in `sessions`; the workflow routes only with `workflow`,
 /// which is absent while another Fleetui has the project open.
-pub fn router(workflow: Option<State>, sessions: std::path::PathBuf, token: String) -> Router {
+pub fn router(workflow: Option<State>, sessions: std::path::PathBuf) -> Router {
     let mut app = sessions::routes(sessions);
     if let Some(state) = workflow {
         app = app.merge(workflow_routes(state));
     }
-    app.layer(axum::middleware::from_fn_with_state(
-        Arc::<str>::from(token),
-        auth::require,
-    ))
-    .layer(axum::middleware::from_fn(local::only))
+    app
+}
+
+/// Sessions always, and the workflow of `project` unless another Fleetui has it
+/// open. Ctrl+C or SIGTERM then stops this process's jobs and records how they ended.
+pub fn for_project(project: &std::path::Path) -> agents_core::Result<Router> {
+    let sessions = agents_core::features::agent_session::state_directory()?;
+    let workflow = match Runner::open(project) {
+        Ok(runner) => {
+            let state = State::new(runner);
+            let runner = Arc::clone(&state.runner);
+            let mut signals = signal_hook::iterator::Signals::new([
+                signal_hook::consts::SIGINT,
+                signal_hook::consts::SIGTERM,
+            ])?;
+            std::thread::spawn(move || {
+                if signals.forever().next().is_some() {
+                    lock(&runner).shutdown();
+                    std::process::exit(130);
+                }
+            });
+            Some(state)
+        }
+        Err(error) => {
+            eprintln!("fleetui: workflow routes unavailable ({error}); serving sessions only");
+            None
+        }
+    };
+    Ok(router(workflow, sessions))
 }
 
 fn workflow_routes(state: State) -> Router {
@@ -111,14 +131,6 @@ fn workflow_routes(state: State) -> Router {
         .route("/workflow/plan", post(plan))
         .route("/workflow/tasks/{number}/{action}", post(task))
         .with_state(state)
-}
-
-/// Serve `app` on `addr` until the process ends.
-pub fn serve(addr: &str, app: Router) -> std::io::Result<()> {
-    tokio::runtime::Runtime::new()?.block_on(async {
-        let listener = tokio::net::TcpListener::bind(addr).await?;
-        axum::serve(listener, app).await
-    })
 }
 
 type Reply = Result<Response, (StatusCode, Json<Value>)>;
@@ -417,7 +429,7 @@ mod tests {
         let (state, project) = (Temp::new("api-state"), Temp::new("api-project"));
         std::fs::write(project.0.join("plan.md"), "# Plan\n").unwrap();
         let runner = Runner::open_in(&state.0, &project.0, "fake-codex".into()).unwrap();
-        let app = router(Some(State::new(runner)), state.0.clone(), TOKEN.into());
+        let app = server_kit::protect(router(Some(State::new(runner)), state.0.clone()), TOKEN);
         (app, state, project)
     }
 

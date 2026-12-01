@@ -19,6 +19,7 @@ dependencies = [
  "rustline",
  "serde",
  "serde_json",
+ "server-kit",
  "signal-hook",
  "tokio",
  "tokio-tungstenite",
@@ -37,6 +38,8 @@ dependencies = [
  "http-body-util",
  "serde",
  "serde_json",
+ "server-kit",
+ "signal-hook",
  "tokio",
  "tokio-stream",
  "tower",
@@ -288,6 +291,7 @@ dependencies = [
  "rustline",
  "serde",
  "serde_json",
+ "server-kit",
  "tokio",
  "tuikit",
  "whichkey",
@@ -739,6 +743,7 @@ dependencies = [
  "rustline",
  "serde",
  "serde_json",
+ "server-kit",
  "tokio",
  "tuikit",
  "unicode-width",
@@ -1407,6 +1412,7 @@ dependencies = [
  "ratatui",
  "rustline",
  "serde_json",
+ "server-kit",
  "tokio",
  "tuikit",
  "whichkey",
@@ -1557,6 +1563,7 @@ dependencies = [
  "rustline",
  "serde",
  "serde_json",
+ "server-kit",
  "strum",
  "thiserror 2.0.21",
  "tokio",
@@ -1608,6 +1615,30 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link",
+]
+
+[[package]]
+name = "pde-server"
+version = "0.3.1"
+dependencies = [
+ "agents-api",
+ "anyhow",
+ "axum",
+ "bruno-api",
+ "bruno-core",
+ "clap",
+ "forge-api",
+ "notion-api",
+ "notion-core",
+ "pants-api",
+ "pants-core",
+ "sentry-api",
+ "sentry-core",
+ "server-kit",
+ "tokio",
+ "tower",
+ "workspace-api",
+ "workspace-core",
 ]
 
 [[package]]
@@ -2269,6 +2300,7 @@ dependencies = [
  "sentry-core",
  "serde",
  "serde_json",
+ "server-kit",
  "tokio",
  "tuikit",
  "whichkey",
@@ -2386,6 +2418,15 @@ dependencies = [
  "cfg-if",
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "server-kit"
+version = "0.3.1"
+dependencies = [
+ "axum",
+ "tokio",
+ "tower",
 ]
 
 [[package]]
@@ -3400,6 +3441,7 @@ dependencies = [
  "rustline",
  "serde",
  "serde_json",
+ "server-kit",
  "tokio",
  "tuikit",
  "whichkey",

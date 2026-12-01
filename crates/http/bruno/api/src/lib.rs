@@ -1,6 +1,6 @@
 //! HTTP API over rtui-core: JSON for reads, SSE for sending a request.
 //!
-//! No auth: bind it to localhost. Secret values never leave: environments, variables
+//! Serve it through `server_kit::protect` on localhost. Secret values never leave: environments, variables
 //! and responses are masked, and secrets are listed by reference and status only.
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -18,10 +18,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_stream::wrappers::ReceiverStream;
 
-// Kept byte-for-byte as shared with the other apps.
-#[rustfmt::skip]
-mod local;
-
 type Shared = Arc<Workspace>;
 
 pub fn router(workspace: Workspace) -> Router {
@@ -38,7 +34,6 @@ pub fn router(workspace: Workspace) -> Router {
         .route("/collections/{collection}/curl", get(curl))
         .route("/collections/{collection}/send", post(send))
         .with_state(Arc::new(workspace))
-        .layer(axum::middleware::from_fn(local::only))
 }
 
 #[derive(Debug, Deserialize)]

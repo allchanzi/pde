@@ -74,8 +74,9 @@ fn serve(addr: std::net::SocketAddr, dir: PathBuf) -> Result<()> {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("cannot listen on {addr}"))?;
-        eprintln!("gtui: API on http://{addr} (no auth: keep it on localhost)");
-        let router = forge_api::router(forge_api::ApiState { dir });
+        let (token, path) = server_kit::token()?;
+        eprintln!("gtui: API on http://{addr}; token in {}", path.display());
+        let router = server_kit::protect(forge_api::router(forge_api::ApiState { dir }), &token);
         axum::serve(listener, router).await.context("server failed")
     })
 }

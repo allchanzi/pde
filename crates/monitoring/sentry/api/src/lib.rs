@@ -1,8 +1,6 @@
 //! HTTP API over sentui-core: JSON for reads and actions, SSE for opening an issue.
 //! The Sentry token stays inside the core client; no response carries it.
 
-mod local;
-
 use std::convert::Infallible;
 use std::path::PathBuf;
 
@@ -46,7 +44,6 @@ pub fn router(state: AppState) -> Router {
         .route("/orgs/{org}/issues/{id}/open", get(open))
         .route("/orgs/{org}/issues/{id}/status", post(status))
         .with_state(state)
-        .layer(axum::middleware::from_fn(local::only))
 }
 
 struct Fail(ApiError);

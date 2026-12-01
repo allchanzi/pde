@@ -130,7 +130,7 @@ pub enum Command {
         #[arg(long, short)]
         yes: bool,
     },
-    /// Serve the HTTP API (JSON + SSE). There is no auth: keep it on localhost.
+    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7879")]
         addr: SocketAddr,
@@ -340,10 +340,18 @@ fn serve(workspace: Workspace, addr: SocketAddr) -> Result<()> {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("binding {addr}"))?;
-        eprintln!("rtui API on http://{addr} · {}", workspace.status);
-        axum::serve(listener, bruno_api::router(workspace))
-            .await
-            .context("serving the API")
+        let (token, path) = server_kit::token()?;
+        eprintln!(
+            "rtui API on http://{addr} · {} · token in {}",
+            workspace.status,
+            path.display()
+        );
+        axum::serve(
+            listener,
+            server_kit::protect(bruno_api::router(workspace), &token),
+        )
+        .await
+        .context("serving the API")
     })
 }
 

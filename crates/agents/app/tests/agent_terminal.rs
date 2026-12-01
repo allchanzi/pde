@@ -1904,7 +1904,10 @@ fn a_web_client_lists_sessions_and_drives_one_over_a_websocket() {
     first.until_text("READY");
     drop(first);
     let token = "f".repeat(64);
-    let app = agents_api::router(None, supervisor.directory.0.clone(), token.clone());
+    let app = server_kit::protect(
+        agents_api::router(None, supervisor.directory.0.clone()),
+        &token,
+    );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

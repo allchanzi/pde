@@ -73,7 +73,7 @@ pub enum Command {
     KillSession { session: String },
     /// Update PDE, rtui and pantsui
     Update,
-    /// Serve the HTTP API (JSON and SSE). There is no auth: keep it on localhost.
+    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
     Serve {
         #[arg(long, default_value = "127.0.0.1:7878")]
         addr: SocketAddr,
@@ -193,8 +193,13 @@ pub fn run(root: &Path, command: Command, json: bool) -> Result<()> {
         Command::Update => streamed(root, &workspace::update_command(), json),
         Command::Serve { addr } => tokio::runtime::Runtime::new()?.block_on(async {
             let listener = tokio::net::TcpListener::bind(addr).await?;
-            eprintln!("Serving the PDE API on http://{addr}");
-            axum::serve(listener, workspace_api::router(root.to_path_buf())).await?;
+            let (token, path) = server_kit::token()?;
+            eprintln!(
+                "Serving the PDE API on http://{addr}; token in {}",
+                path.display()
+            );
+            let app = workspace_api::router(root.to_path_buf());
+            axum::serve(listener, server_kit::protect(app, &token)).await?;
             Ok(())
         }),
     }

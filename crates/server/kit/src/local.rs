@@ -1,7 +1,6 @@
-//! The API has no auth yet, so it must only answer local clients: reject foreign
+//! Only answer local clients: reject foreign
 //! `Host` headers (DNS rebinding) and require JSON on writes, which forces a CORS
 //! preflight that this server never approves (cross-site CSRF from a browser).
-// shortcut: localhost-only trust, replace with real auth before binding to a non-loopback address.
 
 use axum::extract::Request;
 use axum::http::{Method, StatusCode, header};
@@ -49,17 +48,41 @@ mod tests {
         if let Some(ct) = content_type {
             req = req.header(header::CONTENT_TYPE, ct);
         }
-        app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status()
+        app.oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status()
     }
 
     #[tokio::test]
     async fn blocks_foreign_hosts_and_simple_posts() {
-        assert_eq!(status("127.0.0.1:7878", Some("application/json")).await, StatusCode::OK);
-        assert_eq!(status("localhost", Some("application/json")).await, StatusCode::OK);
-        assert_eq!(status("[::1]:80", Some("application/json")).await, StatusCode::OK);
-        assert_eq!(status("evil.example:7878", Some("application/json")).await, StatusCode::FORBIDDEN);
-        assert_eq!(status("127.0.0.1.evil.example", Some("application/json")).await, StatusCode::FORBIDDEN);
-        assert_eq!(status("127.0.0.1:7878", None).await, StatusCode::UNSUPPORTED_MEDIA_TYPE);
-        assert_eq!(status("127.0.0.1:7878", Some("text/plain")).await, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(
+            status("127.0.0.1:7878", Some("application/json")).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            status("localhost", Some("application/json")).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            status("[::1]:80", Some("application/json")).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            status("evil.example:7878", Some("application/json")).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status("127.0.0.1.evil.example", Some("application/json")).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status("127.0.0.1:7878", None).await,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+        assert_eq!(
+            status("127.0.0.1:7878", Some("text/plain")).await,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
     }
 }

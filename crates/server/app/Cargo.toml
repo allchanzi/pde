@@ -1,0 +1,40 @@
+[package]
+name = "pde-server"
+version.workspace = true
+edition.workspace = true
+description = "`pde serve`: every installed PDE API on one port under one token"
+
+[[bin]]
+name = "pde-server"
+path = "src/main.rs"
+
+[features]
+default = ["forge", "agents", "pants", "bruno", "sentry", "notion"]
+forge = ["dep:forge-api"]
+agents = ["dep:agents-api"]
+pants = ["dep:pants-api", "dep:pants-core"]
+bruno = ["dep:bruno-api", "dep:bruno-core"]
+sentry = ["dep:sentry-api", "dep:sentry-core"]
+notion = ["dep:notion-api", "dep:notion-core"]
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+server-kit.workspace = true
+workspace-api.workspace = true
+workspace-core.workspace = true
+forge-api = { workspace = true, optional = true }
+agents-api = { workspace = true, optional = true }
+pants-api = { workspace = true, optional = true }
+pants-core = { workspace = true, optional = true }
+bruno-api = { workspace = true, optional = true }
+bruno-core = { workspace = true, optional = true }
+sentry-api = { workspace = true, optional = true }
+sentry-core = { workspace = true, optional = true }
+notion-api = { workspace = true, optional = true }
+notion-core = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio.workspace = true
+tower.workspace = true

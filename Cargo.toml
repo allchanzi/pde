@@ -26,6 +26,8 @@ members = [
     "crates/notes/notion/core",
     "crates/notes/notion/api",
     "crates/notes/notion/app",
+    "crates/server/kit",
+    "crates/server/app",
 ]
 
 [workspace.package]
@@ -52,6 +54,7 @@ sentry-core = { path = "crates/monitoring/sentry/core" }
 sentry-api = { path = "crates/monitoring/sentry/api" }
 notion-core = { path = "crates/notes/notion/core" }
 notion-api = { path = "crates/notes/notion/api" }
+server-kit = { path = "crates/server/kit" }
 # TUI kit
 panels = { path = "crates/tui-kit/panels" }
 rustline = { path = "crates/tui-kit/rustline" }

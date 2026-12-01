@@ -3,8 +3,6 @@
 //! Only Pants goals reported by `pants help-all` and target addresses are accepted;
 //! nothing here runs any other command.
 
-mod local;
-
 use std::{convert::Infallible, sync::Arc};
 
 use axum::{
@@ -43,7 +41,6 @@ pub fn router(client: PantsClient) -> Router {
         .route("/targets/test", post(test_target))
         .route("/sub-projects", get(sub_projects))
         .with_state(Arc::new(client))
-        .layer(axum::middleware::from_fn(local::only))
 }
 
 #[derive(Deserialize)]

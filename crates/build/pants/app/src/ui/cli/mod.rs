@@ -53,7 +53,7 @@ pub enum Command {
         #[arg(long, short)]
         yes: bool,
     },
-    /// Serve the HTTP API (JSON + SSE). There is no auth, so keep it on localhost.
+    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
     Serve {
         #[arg(long, default_value = "127.0.0.1:8484")]
         addr: SocketAddr,
@@ -154,8 +154,17 @@ fn serve(client: PantsClient, addr: SocketAddr) -> ExitCode {
             Ok(listener) => listener,
             Err(error) => return fail(error),
         };
-        eprintln!("pantsui API on http://{addr}");
-        match axum::serve(listener, pants_api::router(client)).await {
+        let (token, path) = match server_kit::token() {
+            Ok(token) => token,
+            Err(error) => return fail(error),
+        };
+        eprintln!("pantsui API on http://{addr}; token in {}", path.display());
+        match axum::serve(
+            listener,
+            server_kit::protect(pants_api::router(client), &token),
+        )
+        .await
+        {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => fail(error),
         }

@@ -54,7 +54,7 @@ pantsui goal lint src::          # mutating goals (fmt, tailor, …) need --yes
 pantsui serve                    # http://127.0.0.1:8484, --addr to change
 ```
 
-There is no auth, so it binds to localhost by default. It only runs goals Pants reports
+Every request needs the PDE API token from `~/.local/state/pde/api-token` (`Authorization: Bearer …` or `?token=…`); it binds to localhost by default. It only runs goals Pants reports
 and target addresses (never anything starting with `-`), nothing else.
 
 | Method | Path | Returns |

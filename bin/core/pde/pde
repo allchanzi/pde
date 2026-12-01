@@ -32,6 +32,7 @@ usage() {
   echo "  pde"
   echo "  pde --version"
   echo "  pde workflow"
+  echo "  pde serve [dir] [--addr 127.0.0.1:7870]"
   echo "  pde create"
   echo "  pde create <name> [path]"
   echo "  pde open [project]"
@@ -265,6 +266,15 @@ case "${1:-}" in
       exec "$MAIN_PROJECT_DIR/target/release/pde-tui"
     fi
     echo "pde-tui is not built. Run ./install.sh or cargo build --release -p workspace" >&2
+    exit 1
+    ;;
+  serve)
+    shift
+    if [[ -x "$MAIN_PROJECT_DIR/target/release/pde-server" ]]; then
+      export PDE_ROOT="$MAIN_PROJECT_DIR"
+      exec "$MAIN_PROJECT_DIR/target/release/pde-server" "$@"
+    fi
+    echo "pde-server is not built. Run ./install.sh or cargo build --release -p pde-server" >&2
     exit 1
     ;;
   -v|--version)

@@ -9,6 +9,7 @@ name = "sentui"
 path = "src/main.rs"
 
 [dependencies]
+server-kit.workspace = true
 sentry-core.workspace = true
 sentry-api.workspace = true
 anyhow.workspace = true
