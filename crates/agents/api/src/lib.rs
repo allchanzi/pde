@@ -19,7 +19,6 @@ use axum::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
-    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +28,7 @@ use std::{
 };
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 const TICK: Duration = Duration::from_millis(100);
 
@@ -109,28 +109,38 @@ pub fn for_project(project: &std::path::Path) -> agents_core::Result<Router> {
     Ok(router(workflow, sessions))
 }
 
+fn workflow_api() -> OpenApiRouter<State> {
+    OpenApiRouter::new()
+        .routes(routes!(show))
+        .routes(routes!(revision))
+        .routes(routes!(observe))
+        .routes(routes!(list_roles))
+        .routes(routes!(brief))
+        .routes(routes!(import))
+        .routes(routes!(draft))
+        .routes(routes!(answers))
+        .routes(routes!(review))
+        .routes(routes!(retry))
+        .routes(routes!(stop))
+        .routes(routes!(finding))
+        .routes(routes!(revise))
+        .routes(routes!(export_feedback))
+        .routes(routes!(write))
+        .routes(routes!(accept_risks))
+        .routes(routes!(approve))
+        .routes(routes!(plan))
+        .routes(routes!(task))
+}
+
 fn workflow_routes(state: State) -> Router {
-    Router::new()
-        .route("/workflow", get(show))
-        .route("/workflow/revisions/{number}", get(revision))
-        .route("/workflow/events", get(observe))
-        .route("/roles", get(list_roles))
-        .route("/workflow/brief", post(brief))
-        .route("/workflow/import", post(import))
-        .route("/workflow/draft", post(draft))
-        .route("/workflow/answers", post(answers))
-        .route("/workflow/review", post(review))
-        .route("/workflow/retry", post(retry))
-        .route("/workflow/stop", post(stop))
-        .route("/workflow/findings/{id}", post(finding))
-        .route("/workflow/revise", post(revise))
-        .route("/workflow/feedback/export", post(export_feedback))
-        .route("/workflow/write", post(write))
-        .route("/workflow/accept-risks", post(accept_risks))
-        .route("/workflow/approve", post(approve))
-        .route("/workflow/plan", post(plan))
-        .route("/workflow/tasks/{number}/{action}", post(task))
-        .with_state(state)
+    workflow_api().with_state(state).split_for_parts().0
+}
+
+/// The OpenAPI description of [`router`] with the workflow routes.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    let mut api = sessions::openapi();
+    api.merge(workflow_api().split_for_parts().1);
+    api
 }
 
 type Reply = Result<Response, (StatusCode, Json<Value>)>;
@@ -156,7 +166,7 @@ fn confirmed(confirm: bool, what: &str) -> Result<(), (StatusCode, Json<Value>)>
 
 const ALLOWANCE: &str = "this starts provider jobs that use your allowance";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Confirm {
     #[serde(default)]
     confirm: bool,
@@ -219,6 +229,7 @@ fn stream(
         .into_response()
 }
 
+#[utoipa::path(get, path = "/workflow", responses((status = 200, description = "JSON", body = Object)))]
 async fn show(Extract(state): Extract<State>) -> Reply {
     let runner = state.lock();
     let engine = &runner.engine;
@@ -229,21 +240,24 @@ async fn show(Extract(state): Extract<State>) -> Reply {
     }))
 }
 
+#[utoipa::path(get, path = "/workflow/revisions/{number}", params(("number" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn revision(Extract(state): Extract<State>, Path(number): Path<u32>) -> Reply {
     let text = state.lock().engine.revision_text(number).map_err(fail)?;
     ok(json!({ "number": number, "text": text }))
 }
 
+#[utoipa::path(get, path = "/roles", responses((status = 200, description = "JSON", body = Object)))]
 async fn list_roles(Extract(state): Extract<State>) -> Reply {
     let project = state.lock().engine.store.project().to_path_buf();
     ok(roles::load(&project).map_err(fail)?)
 }
 
+#[utoipa::path(get, path = "/workflow/events", responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn observe(Extract(state): Extract<State>) -> impl IntoResponse {
     stream(state, |_| Ok(()))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Brief {
     brief: String,
     #[serde(default)]
@@ -255,6 +269,7 @@ struct Brief {
 }
 
 /// Save a brief; it creates the document skeleton in the project.
+#[utoipa::path(post, path = "/workflow/brief", request_body = Brief, responses((status = 200, description = "JSON", body = Object)))]
 async fn brief(Extract(state): Extract<State>, Json(body): Json<Brief>) -> Reply {
     confirmed(body.confirm, "this creates the document in the project")?;
     let mut runner = state.lock();
@@ -265,7 +280,7 @@ async fn brief(Extract(state): Extract<State>, Json(body): Json<Brief>) -> Reply
     ok(json!({ "workflow": engine.workflow }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Import {
     document: String,
     #[serde(default)]
@@ -273,6 +288,7 @@ struct Import {
 }
 
 /// Import an existing document as v1; the original file is not changed.
+#[utoipa::path(post, path = "/workflow/import", request_body = Import, responses((status = 200, description = "JSON", body = Object)))]
 async fn import(Extract(state): Extract<State>, Json(body): Json<Import>) -> Reply {
     let mut runner = state.lock();
     let engine = &mut runner.engine;
@@ -282,41 +298,46 @@ async fn import(Extract(state): Extract<State>, Json(body): Json<Import>) -> Rep
     ok(json!({ "workflow": engine.workflow }))
 }
 
+#[utoipa::path(post, path = "/workflow/draft", request_body = Confirm, responses((status = 200, description = "JSON", body = Object)))]
 async fn draft(Extract(state): Extract<State>, Json(body): Json<Confirm>) -> Reply {
     confirmed(body.confirm, ALLOWANCE)?;
     Ok(stream(state, |r| r.engine.start_author(None)).into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Answers {
     answers: Vec<String>,
     #[serde(default)]
     confirm: bool,
 }
 
+#[utoipa::path(post, path = "/workflow/answers", request_body = Answers, responses((status = 200, description = "JSON", body = Object)))]
 async fn answers(Extract(state): Extract<State>, Json(body): Json<Answers>) -> Reply {
     confirmed(body.confirm, ALLOWANCE)?;
     Ok(stream(state, move |r| r.answer(&body.answers)).into_response())
 }
 
+#[utoipa::path(post, path = "/workflow/review", request_body = Confirm, responses((status = 200, description = "JSON", body = Object)))]
 async fn review(Extract(state): Extract<State>, Json(body): Json<Confirm>) -> Reply {
     confirmed(body.confirm, ALLOWANCE)?;
     Ok(stream(state, |r| r.engine.start_review()).into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Retry {
     attempt: String,
     #[serde(default)]
     confirm: bool,
 }
 
+#[utoipa::path(post, path = "/workflow/retry", request_body = Retry, responses((status = 200, description = "JSON", body = Object)))]
 async fn retry(Extract(state): Extract<State>, Json(body): Json<Retry>) -> Reply {
     confirmed(body.confirm, ALLOWANCE)?;
     Ok(stream(state, move |r| r.engine.retry(&body.attempt)).into_response())
 }
 
 /// Stop the running author job, else the running review.
+#[utoipa::path(post, path = "/workflow/stop", responses((status = 200, description = "JSON", body = Object)))]
 async fn stop(Extract(state): Extract<State>) -> Reply {
     let mut runner = state.lock();
     runner.stop().map_err(fail)?;
@@ -324,6 +345,7 @@ async fn stop(Extract(state): Extract<State>) -> Reply {
     ok(json!({ "stopping": true }))
 }
 
+#[utoipa::path(post, path = "/workflow/findings/{id}", params(("id" = String, Path)), request_body = Object, responses((status = 200, description = "JSON", body = Object)))]
 async fn finding(
     Extract(state): Extract<State>,
     Path(id): Path<String>,
@@ -335,7 +357,7 @@ async fn finding(
     ok(workflow.findings.iter().find(|f| f.id == id))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Request {
     request: String,
     #[serde(default)]
@@ -343,12 +365,14 @@ struct Request {
 }
 
 /// Send the decided findings and `request` to the author for a revision.
+#[utoipa::path(post, path = "/workflow/revise", request_body = Request, responses((status = 200, description = "JSON", body = Object)))]
 async fn revise(Extract(state): Extract<State>, Json(body): Json<Request>) -> Reply {
     confirmed(body.confirm, ALLOWANCE)?;
     Ok(stream(state, move |r| r.engine.submit_feedback(&body.request)).into_response())
 }
 
 /// Save the feedback without sending it; the reply names the file.
+#[utoipa::path(post, path = "/workflow/feedback/export", request_body = Request, responses((status = 200, description = "JSON", body = Object)))]
 async fn export_feedback(Extract(state): Extract<State>, Json(body): Json<Request>) -> Reply {
     let path = state
         .lock()
@@ -358,30 +382,35 @@ async fn export_feedback(Extract(state): Extract<State>, Json(body): Json<Reques
     ok(json!({ "path": path }))
 }
 
+#[utoipa::path(post, path = "/workflow/write", request_body = Confirm, responses((status = 200, description = "JSON", body = Object)))]
 async fn write(Extract(state): Extract<State>, Json(body): Json<Confirm>) -> Reply {
     confirmed(body.confirm, "this writes the working document")?;
     state.lock().engine.write_latest().map_err(fail)?;
     ok(json!({ "written": true }))
 }
 
+#[utoipa::path(post, path = "/workflow/accept-risks", request_body = Confirm, responses((status = 200, description = "JSON", body = Object)))]
 async fn accept_risks(Extract(state): Extract<State>, Json(body): Json<Confirm>) -> Reply {
     confirmed(body.confirm, "this accepts the blocking findings as risks")?;
     state.lock().engine.accept_risks().map_err(fail)?;
     ok(json!({ "accepted": true }))
 }
 
+#[utoipa::path(post, path = "/workflow/approve", request_body = Confirm, responses((status = 200, description = "JSON", body = Object)))]
 async fn approve(Extract(state): Extract<State>, Json(body): Json<Confirm>) -> Reply {
     confirmed(body.confirm, "this approves the latest revision")?;
     let revision = state.lock().engine.approve().map_err(fail)?;
     ok(json!({ "revision": revision }))
 }
 
+#[utoipa::path(post, path = "/workflow/plan", request_body = Confirm, responses((status = 200, description = "JSON", body = Object)))]
 async fn plan(Extract(state): Extract<State>, Json(body): Json<Confirm>) -> Reply {
     confirmed(body.confirm, ALLOWANCE)?;
     Ok(stream(state, |r| r.engine.plan_tasks()).into_response())
 }
 
 /// `run`, `merge` and `discard` stream the task's progress; `stop` replies at once.
+#[utoipa::path(post, path = "/workflow/tasks/{number}/{action}", params(("number" = String, Path), ("action" = String, Path)), request_body = Confirm, responses((status = 200, description = "JSON", body = Object)))]
 async fn task(
     Extract(state): Extract<State>,
     Path((number, action)): Path<(u32, String)>,

@@ -15,11 +15,11 @@ use axum::{
         IntoResponse, Response,
         sse::{Event as SseEvent, Sse},
     },
-    routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_stream::wrappers::ReceiverStream;
+use utoipa_axum::{router::OpenApiRouter, routes};
 use workspace_core::{
     Event,
     create_project::{self, NewProject, PRESETS},
@@ -30,19 +30,27 @@ use workspace_core::{
 type Root = Arc<PathBuf>;
 type EventStream = Sse<ReceiverStream<Result<SseEvent, Infallible>>>;
 
+fn routes() -> OpenApiRouter<Root> {
+    OpenApiRouter::new()
+        .routes(routes!(projects, create))
+        .routes(routes!(show))
+        .routes(routes!(branches))
+        .routes(routes!(delete_project))
+        .routes(routes!(open_worktree))
+        .routes(routes!(delete_worktree))
+        .routes(routes!(presets))
+        .routes(routes!(sessions))
+        .routes(routes!(kill_session))
+        .routes(routes!(update))
+}
+
 pub fn router(root: PathBuf) -> Router {
-    Router::new()
-        .route("/projects", get(projects).post(create))
-        .route("/projects/{slug}", get(show))
-        .route("/projects/{slug}/branches", get(branches))
-        .route("/projects/{slug}/delete", post(delete_project))
-        .route("/projects/{slug}/worktrees", post(open_worktree))
-        .route("/projects/{slug}/worktrees/delete", post(delete_worktree))
-        .route("/presets", get(presets))
-        .route("/sessions", get(sessions))
-        .route("/sessions/kill", post(kill_session))
-        .route("/update", post(update))
-        .with_state(Arc::new(root))
+    routes().with_state(Arc::new(root)).split_for_parts().0
+}
+
+/// The OpenAPI description of [`router`].
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    routes().split_for_parts().1
 }
 
 /// Errors surface as `400 {"error": ...}`; core messages hold no secrets.
@@ -69,10 +77,12 @@ async fn blocking<T: Send + 'static>(
     Ok(tokio::task::spawn_blocking(work).await??)
 }
 
+#[utoipa::path(get, path = "/projects", responses((status = 200, description = "JSON", body = Object)))]
 async fn projects() -> ApiResult<Json<Vec<workspace::Project>>> {
     Ok(Json(blocking(workspace::load_projects).await?))
 }
 
+#[utoipa::path(get, path = "/projects/{slug}", params(("slug" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn show(
     State(root): State<Root>,
     UrlPath(slug): UrlPath<String>,
@@ -83,6 +93,7 @@ async fn show(
     ))
 }
 
+#[utoipa::path(get, path = "/projects/{slug}/branches", params(("slug" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn branches(UrlPath(slug): UrlPath<String>) -> ApiResult<Json<Vec<String>>> {
     let project = blocking(move || workspace::find_project(&slug)).await?;
     Ok(Json(
@@ -90,16 +101,19 @@ async fn branches(UrlPath(slug): UrlPath<String>) -> ApiResult<Json<Vec<String>>
     ))
 }
 
+#[utoipa::path(get, path = "/presets", responses((status = 200, description = "JSON", body = Object)))]
 async fn presets() -> Json<[&'static str; 3]> {
     Json(PRESETS)
 }
 
+#[utoipa::path(get, path = "/sessions", responses((status = 200, description = "JSON", body = Object)))]
 async fn sessions() -> ApiResult<Json<Vec<workspace::SessionRow>>> {
     Ok(Json(
         blocking(|| Ok(workspace::load_global_sessions())).await?,
     ))
 }
 
+#[utoipa::path(post, path = "/projects", request_body = Object, responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn create(
     State(root): State<Root>,
     Json(project): Json<NewProject>,
@@ -111,6 +125,7 @@ async fn create(
     }))
 }
 
+#[utoipa::path(post, path = "/projects/{slug}/delete", params(("slug" = String, Path)), responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn delete_project(
     State(root): State<Root>,
     UrlPath(slug): UrlPath<String>,
@@ -119,7 +134,7 @@ async fn delete_project(
     Ok(run(root, workspace::delete_project_command(&slug)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct OpenWorktree {
     branch: String,
     /// Creates this new branch's worktree from `branch` when set.
@@ -129,6 +144,7 @@ struct OpenWorktree {
 
 /// The multiplexer attach at the end needs a terminal, so over HTTP the
 /// worktree is prepared and the stream reports the attach failure.
+#[utoipa::path(post, path = "/projects/{slug}/worktrees", params(("slug" = String, Path)), request_body = OpenWorktree, responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn open_worktree(
     State(root): State<Root>,
     UrlPath(slug): UrlPath<String>,
@@ -145,11 +161,12 @@ async fn open_worktree(
     Ok(run(root, command))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct DeleteWorktree {
     branch: String,
 }
 
+#[utoipa::path(post, path = "/projects/{slug}/worktrees/delete", params(("slug" = String, Path)), request_body = DeleteWorktree, responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn delete_worktree(
     State(root): State<Root>,
     UrlPath(slug): UrlPath<String>,
@@ -163,11 +180,12 @@ async fn delete_worktree(
     ))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct KillSession {
     session: String,
 }
 
+#[utoipa::path(post, path = "/sessions/kill", request_body = KillSession, responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn kill_session(
     State(root): State<Root>,
     Json(request): Json<KillSession>,
@@ -181,6 +199,7 @@ async fn kill_session(
     Ok(run(root, workspace::kill_session_command(&session)))
 }
 
+#[utoipa::path(post, path = "/update", responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn update(State(root): State<Root>) -> EventStream {
     run(root, workspace::update_command())
 }

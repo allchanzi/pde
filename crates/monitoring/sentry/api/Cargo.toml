@@ -5,6 +5,8 @@ edition.workspace = true
 description = "HTTP API (JSON + SSE) over sentui-core"
 
 [dependencies]
+utoipa.workspace = true
+utoipa-axum.workspace = true
 sentry-core.workspace = true
 axum.workspace = true
 tokio.workspace = true

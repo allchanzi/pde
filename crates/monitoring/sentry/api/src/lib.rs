@@ -8,7 +8,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +18,7 @@ use sentry_core::context::{self, find_org, find_project};
 use sentry_core::event::{self, Locator};
 use sentry_core::issues::{self, Filters};
 use sentry_core::sentry::{ApiError, ApiResult, Client};
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -30,20 +30,25 @@ pub struct AppState {
     pub root: Option<PathBuf>,
 }
 
+fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(orgs))
+        .routes(routes!(projects))
+        .routes(routes!(environments))
+        .routes(routes!(issue_list))
+        .routes(routes!(event_get))
+        .routes(routes!(event_ids))
+        .routes(routes!(open))
+        .routes(routes!(status))
+}
+
 pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/orgs", get(orgs))
-        .route("/orgs/{org}/projects", get(projects))
-        .route(
-            "/orgs/{org}/projects/{project}/environments",
-            get(environments),
-        )
-        .route("/orgs/{org}/projects/{project}/issues", get(issue_list))
-        .route("/orgs/{org}/projects/{project}/events/{id}", get(event_get))
-        .route("/orgs/{org}/issues/{id}/events", get(event_ids))
-        .route("/orgs/{org}/issues/{id}/open", get(open))
-        .route("/orgs/{org}/issues/{id}/status", post(status))
-        .with_state(state)
+    routes().with_state(state).split_for_parts().0
+}
+
+/// The OpenAPI description of [`router`].
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    routes().split_for_parts().1
 }
 
 struct Fail(ApiError);
@@ -82,10 +87,12 @@ fn locator(s: &AppState) -> Locator<'_> {
     }
 }
 
+#[utoipa::path(get, path = "/orgs", responses((status = 200, description = "JSON", body = Object)))]
 async fn orgs(State(s): State<AppState>) -> impl IntoResponse {
     blocking(s, |s| context::orgs(&s.client, &s.host)).await
 }
 
+#[utoipa::path(get, path = "/orgs/{org}/projects", params(("org" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn projects(State(s): State<AppState>, Path(org): Path<String>) -> impl IntoResponse {
     blocking(s, move |s| {
         let org = find_org(&s.client, &s.host, &org)?;
@@ -94,6 +101,7 @@ async fn projects(State(s): State<AppState>, Path(org): Path<String>) -> impl In
     .await
 }
 
+#[utoipa::path(get, path = "/orgs/{org}/projects/{project}/environments", params(("org" = String, Path), ("project" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn environments(
     State(s): State<AppState>,
     Path((org, project)): Path<(String, String)>,
@@ -118,6 +126,7 @@ struct Page {
     next: Option<String>,
 }
 
+#[utoipa::path(get, path = "/orgs/{org}/projects/{project}/issues", params(("org" = String, Path), ("project" = String, Path), ("query" = Option<String>, Query, description = "Sentry search, default `is:unresolved`"), ("environment" = Option<String>, Query), ("period" = Option<String>, Query, description = "e.g. 24h, 7d"), ("sort" = Option<String>, Query), ("cursor" = Option<String>, Query, description = "`next` of the previous page")), responses((status = 200, description = "JSON", body = Object)))]
 async fn issue_list(
     State(s): State<AppState>,
     Path((org, project)): Path<(String, String)>,
@@ -133,6 +142,7 @@ async fn issue_list(
     .await
 }
 
+#[utoipa::path(get, path = "/orgs/{org}/projects/{project}/events/{id}", params(("org" = String, Path), ("project" = String, Path), ("id" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn event_get(
     State(s): State<AppState>,
     Path((org, project, id)): Path<(String, String, String)>,
@@ -145,6 +155,7 @@ async fn event_get(
     .await
 }
 
+#[utoipa::path(get, path = "/orgs/{org}/issues/{id}/events", params(("org" = String, Path), ("id" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn event_ids(
     State(s): State<AppState>,
     Path((org, id)): Path<(String, String)>,
@@ -156,11 +167,12 @@ async fn event_ids(
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct StatusBody {
     status: String,
 }
 
+#[utoipa::path(post, path = "/orgs/{org}/issues/{id}/status", params(("org" = String, Path), ("id" = String, Path)), request_body = StatusBody, responses((status = 200, description = "JSON", body = Object)))]
 async fn status(
     State(s): State<AppState>,
     Path((org, id)): Path<(String, String)>,
@@ -188,6 +200,7 @@ fn sse(value: impl Serialize) -> Event {
 }
 
 /// SSE: `event` (parsed newest event), `event_ids`, then `done` or `error`.
+#[utoipa::path(get, path = "/orgs/{org}/issues/{id}/open", params(("org" = String, Path), ("id" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn open(
     State(s): State<AppState>,
     Path((org, id)): Path<(String, String)>,

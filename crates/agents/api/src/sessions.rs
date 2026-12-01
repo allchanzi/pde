@@ -14,7 +14,6 @@ use axum::{
     },
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
 };
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
@@ -22,18 +21,33 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
 };
+use utoipa_axum::{router::OpenApiRouter, routes};
 
-pub fn routes(directory: PathBuf) -> Router {
-    Router::new()
-        .route("/sessions", get(list))
-        .route("/sessions/{id}/attach", get(attach))
-        .with_state(Arc::new(directory))
+fn api() -> OpenApiRouter<Arc<PathBuf>> {
+    OpenApiRouter::new()
+        .routes(routes!(list))
+        .routes(routes!(attach))
 }
 
+pub fn routes(directory: PathBuf) -> Router {
+    api().with_state(Arc::new(directory)).split_for_parts().0
+}
+
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    api().split_for_parts().1
+}
+
+/// Recorded sessions, newest first, and whether each one still runs.
+#[utoipa::path(get, path = "/sessions", responses((status = 200, description = "JSON", body = Object)))]
 async fn list(State(directory): State<Arc<PathBuf>>) -> Response {
     Json(agent_session::list(&directory, 100)).into_response()
 }
 
+/// WebSocket to a running session. Server → client: terminal output as binary
+/// frames, everything else as JSON text frames (`Welcome`, `Snapshot`, `Size`,
+/// `Clients`, `Observed`, `End`). Client → server: keys as binary frames,
+/// `{"Resize":[rows,cols]}` or `"Stop"` as text. Closing only detaches.
+#[utoipa::path(get, path = "/sessions/{id}/attach", params(("id" = String, Path)), responses((status = 101, description = "Switching to the WebSocket protocol"), (status = 404, description = "The session is not running")))]
 async fn attach(
     State(directory): State<Arc<PathBuf>>,
     Path(id): Path<String>,

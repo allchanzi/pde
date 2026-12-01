@@ -10,39 +10,45 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use axum::{Json, Router};
 use bruno_core::workspace::{Selection, Workspace};
 use bruno_core::{collections, curl, environments};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_stream::wrappers::ReceiverStream;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 type Shared = Arc<Workspace>;
 
-pub fn router(workspace: Workspace) -> Router {
-    Router::new()
-        .route("/collections", get(list_collections))
-        .route("/collections/{collection}/requests", get(list_requests))
-        .route("/collections/{collection}/request", get(show_request))
-        .route(
-            "/collections/{collection}/environments",
-            get(list_environments),
-        )
-        .route("/collections/{collection}/secrets", get(list_secrets))
-        .route("/collections/{collection}/variables", get(variables))
-        .route("/collections/{collection}/curl", get(curl))
-        .route("/collections/{collection}/send", post(send))
-        .with_state(Arc::new(workspace))
+fn routes() -> OpenApiRouter<Shared> {
+    OpenApiRouter::new()
+        .routes(routes!(list_collections))
+        .routes(routes!(list_requests))
+        .routes(routes!(show_request))
+        .routes(routes!(list_environments))
+        .routes(routes!(list_secrets))
+        .routes(routes!(variables))
+        .routes(routes!(curl))
+        .routes(routes!(send))
 }
 
-#[derive(Debug, Deserialize)]
+pub fn router(workspace: Workspace) -> Router {
+    routes().with_state(Arc::new(workspace)).split_for_parts().0
+}
+
+/// The OpenAPI description of [`router`].
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    routes().split_for_parts().1
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct Target {
     request: Option<String>,
     env: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 struct SendBody {
     request: String,
     env: Option<String>,
@@ -85,6 +91,7 @@ fn request_id(target: &Target) -> anyhow::Result<&str> {
         .ok_or_else(|| anyhow::anyhow!("the `request` query parameter is required"))
 }
 
+#[utoipa::path(get, path = "/collections", responses((status = 200, description = "JSON", body = Object)))]
 async fn list_collections(
     State(workspace): State<Shared>,
 ) -> Result<Json<Vec<collections::CollectionInfo>>, ApiError> {
@@ -98,6 +105,7 @@ async fn list_collections(
     .await
 }
 
+#[utoipa::path(get, path = "/collections/{collection}/requests", params(("collection" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn list_requests(
     State(workspace): State<Shared>,
     Path(collection): Path<String>,
@@ -105,6 +113,7 @@ async fn list_requests(
     blocking(move || Ok(collections::requests(&workspace.collection(&collection)?))).await
 }
 
+#[utoipa::path(get, path = "/collections/{collection}/request", params(("collection" = String, Path), Target), responses((status = 200, description = "JSON", body = Object)))]
 async fn show_request(
     State(workspace): State<Shared>,
     Path(collection): Path<String>,
@@ -119,6 +128,7 @@ async fn show_request(
     .await
 }
 
+#[utoipa::path(get, path = "/collections/{collection}/environments", params(("collection" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn list_environments(
     State(workspace): State<Shared>,
     Path(collection): Path<String>,
@@ -126,6 +136,7 @@ async fn list_environments(
     blocking(move || Ok(environments::list(&workspace.collection(&collection)?))).await
 }
 
+#[utoipa::path(get, path = "/collections/{collection}/secrets", params(("collection" = String, Path), Target), responses((status = 200, description = "JSON", body = Object)))]
 async fn list_secrets(
     State(workspace): State<Shared>,
     Path(collection): Path<String>,
@@ -142,6 +153,7 @@ async fn list_secrets(
     .await
 }
 
+#[utoipa::path(get, path = "/collections/{collection}/variables", params(("collection" = String, Path), Target), responses((status = 200, description = "JSON", body = Object)))]
 async fn variables(
     State(workspace): State<Shared>,
     Path(collection): Path<String>,
@@ -154,6 +166,7 @@ async fn variables(
     .await
 }
 
+#[utoipa::path(get, path = "/collections/{collection}/curl", params(("collection" = String, Path), Target), responses((status = 200, description = "JSON", body = Object)))]
 async fn curl(
     State(workspace): State<Shared>,
     Path(collection): Path<String>,
@@ -171,6 +184,7 @@ async fn curl(
 
 /// `started`, then `response` + `done`, or `error`. Plan errors (unknown request,
 /// missing variables, unconfirmed danger environment) are a plain `400` instead.
+#[utoipa::path(post, path = "/collections/{collection}/send", params(("collection" = String, Path)), request_body = SendBody, responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn send(
     State(workspace): State<Shared>,
     Path(collection): Path<String>,
