@@ -13,7 +13,6 @@ use axum::{
         IntoResponse, Response,
         sse::{Event, Sse},
     },
-    routing::{get, post},
 };
 use pants_core::{
     features::{goal::model::GoalKind, run::model::RunEvent, version::data},
@@ -25,35 +24,45 @@ use pants_core::{
 };
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::ReceiverStream;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 type AppState = Arc<PantsClient>;
 type EventStream = Sse<ReceiverStream<Result<Event, Infallible>>>;
 
-pub fn router(client: PantsClient) -> Router {
-    Router::new()
-        .route("/goals", get(goals))
-        .route("/goals/run", post(run_goal))
-        .route("/version", get(version))
-        .route("/targets", get(targets))
-        .route("/targets/refresh", post(refresh_targets))
-        .route("/targets/affected", get(affected))
-        .route("/targets/dependencies", get(dependencies))
-        .route("/targets/test", post(test_target))
-        .route("/sub-projects", get(sub_projects))
-        .with_state(Arc::new(client))
+fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(goals))
+        .routes(routes!(run_goal))
+        .routes(routes!(version))
+        .routes(routes!(targets))
+        .routes(routes!(refresh_targets))
+        .routes(routes!(affected))
+        .routes(routes!(dependencies))
+        .routes(routes!(test_target))
+        .routes(routes!(sub_projects))
 }
 
-#[derive(Deserialize)]
+pub fn router(client: PantsClient) -> Router {
+    routes().with_state(Arc::new(client)).split_for_parts().0
+}
+
+/// The OpenAPI description of [`router`].
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    routes().split_for_parts().1
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct SpecQuery {
     spec: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct TestRequest {
     spec: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct GoalRequest {
     goal: String,
     #[serde(default)]
@@ -63,10 +72,12 @@ struct GoalRequest {
     confirm: bool,
 }
 
+#[utoipa::path(get, path = "/goals", responses((status = 200, description = "JSON", body = Object)))]
 async fn goals(State(client): State<AppState>) -> Response {
     Json(client.goals()).into_response()
 }
 
+#[utoipa::path(get, path = "/version", responses((status = 200, description = "JSON", body = Object)))]
 async fn version(State(client): State<AppState>) -> Response {
     blocking(move || {
         client
@@ -76,19 +87,23 @@ async fn version(State(client): State<AppState>) -> Response {
     .await
 }
 
+#[utoipa::path(get, path = "/targets", responses((status = 200, description = "JSON", body = Object)))]
 async fn targets(State(client): State<AppState>) -> Response {
     blocking(move || client.load_targets()).await
 }
 
+#[utoipa::path(post, path = "/targets/refresh", responses((status = 200, description = "JSON", body = Object)))]
 async fn refresh_targets(State(client): State<AppState>) -> Response {
     blocking(move || client.refresh_targets()).await
 }
 
+#[utoipa::path(get, path = "/targets/affected", params(SpecQuery), responses((status = 200, description = "JSON", body = Object)))]
 async fn affected(State(client): State<AppState>, Query(query): Query<SpecQuery>) -> Response {
     blocking(move || client.affected_python_tests(&query.spec)).await
 }
 
 /// Like the TUI's Dependencies section: a folder's own targets are left out.
+#[utoipa::path(get, path = "/targets/dependencies", params(SpecQuery), responses((status = 200, description = "JSON", body = Object)))]
 async fn dependencies(State(client): State<AppState>, Query(query): Query<SpecQuery>) -> Response {
     blocking(move || {
         client
@@ -98,6 +113,7 @@ async fn dependencies(State(client): State<AppState>, Query(query): Query<SpecQu
     .await
 }
 
+#[utoipa::path(get, path = "/sub-projects", responses((status = 200, description = "JSON", body = Object)))]
 async fn sub_projects(State(client): State<AppState>) -> Response {
     blocking(move || {
         client.load_targets().map(|targets| {
@@ -111,6 +127,7 @@ async fn sub_projects(State(client): State<AppState>) -> Response {
     .await
 }
 
+#[utoipa::path(post, path = "/targets/test", request_body = TestRequest, responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn test_target(State(client): State<AppState>, Json(request): Json<TestRequest>) -> Response {
     if let Err(error) = check_specs(&[&request.spec]) {
         return error_response(error);
@@ -119,6 +136,7 @@ async fn test_target(State(client): State<AppState>, Json(request): Json<TestReq
         .into_response()
 }
 
+#[utoipa::path(post, path = "/goals/run", request_body = GoalRequest, responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn run_goal(State(client): State<AppState>, Json(request): Json<GoalRequest>) -> Response {
     if let Err(error) = check_specs(&request.specs) {
         return error_response(error);

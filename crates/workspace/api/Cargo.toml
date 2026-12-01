@@ -6,6 +6,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+utoipa.workspace = true
+utoipa-axum.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 workspace-core.workspace = true

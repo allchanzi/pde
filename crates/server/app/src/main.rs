@@ -2,9 +2,14 @@
 //! own prefix (`/forge/...`, `/agents/...`), all behind the one PDE API token.
 //! `GET /` lists the prefixes that are up; an integration that cannot start
 //! (no credentials, not a Pants repo) is left out with a warning.
-use axum::{Json, Router, routing::get};
+//! `GET /openapi.json` describes them all and `GET /docs?token=…` shows it in Swagger UI.
+use axum::{Json, Router, response::Html, routing::get};
 use clap::Parser;
 use std::{any::Any, path::Path, path::PathBuf};
+use utoipa::openapi::{
+    InfoBuilder, OpenApi, OpenApiBuilder,
+    security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme},
+};
 
 #[derive(Parser)]
 #[command(name = "pde serve", version, about = "Serve every PDE API on one port")]
@@ -16,7 +21,8 @@ struct Args {
     addr: String,
 }
 
-type Mount = (&'static str, anyhow::Result<Router>);
+/// A name, its router (or why it could not start) and its OpenAPI description.
+type Mount = (&'static str, anyhow::Result<Router>, fn() -> OpenApi);
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
@@ -37,22 +43,75 @@ fn main() -> anyhow::Result<()> {
     Ok(result?)
 }
 
-/// Nest every router that started under `/<name>` and list the names at `/`.
+// shortcut: response bodies are described as plain JSON objects; derive ToSchema on the core types when a typed client needs them.
+/// Nest every router that started under `/<name>`, list the names at `/` and
+/// describe them at `/openapi.json` and `/docs`.
 fn app(mounts: Vec<Mount>) -> (Router, Vec<&'static str>) {
     let mut app = Router::new();
     let mut names = Vec::new();
-    for (name, router) in mounts {
+    let mut spec = OpenApiBuilder::new()
+        .info(
+            InfoBuilder::new()
+                .title("PDE API")
+                .version(env!("CARGO_PKG_VERSION"))
+                .build(),
+        )
+        .security(Some([SecurityRequirement::new(
+            "token",
+            Vec::<String>::new(),
+        )]))
+        .build();
+    spec.components
+        .get_or_insert_with(Default::default)
+        .add_security_scheme(
+            "token",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+    for (name, router, openapi) in mounts {
         match router {
             Ok(router) => {
                 app = app.nest(&format!("/{name}"), router);
+                spec = spec.nest(format!("/{name}"), tagged(openapi(), name));
                 names.push(name);
             }
             Err(error) => eprintln!("pde serve: {name} unavailable: {error:#}"),
         }
     }
     let listed = names.clone();
-    let app = app.route("/", get(move || std::future::ready(Json(listed.clone()))));
+    let app = app
+        .route("/", get(move || std::future::ready(Json(listed.clone()))))
+        .route(
+            "/openapi.json",
+            get(move || std::future::ready(Json(spec.clone()))),
+        )
+        .route(
+            "/docs",
+            get(|| std::future::ready(Html(include_str!("docs.html")))),
+        );
     (app, names)
+}
+
+/// Group every operation of `api` under `name` in Swagger UI and make its
+/// operation id unique across integrations (`forge_list`), as client generators need.
+fn tagged(mut api: OpenApi, name: &str) -> OpenApi {
+    for item in api.paths.paths.values_mut() {
+        for operation in [
+            &mut item.get,
+            &mut item.post,
+            &mut item.put,
+            &mut item.delete,
+            &mut item.patch,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            operation.tags = Some(vec![name.to_owned()]);
+            if let Some(id) = &mut operation.operation_id {
+                *id = format!("{name}_{id}");
+            }
+        }
+    }
+    api
 }
 
 #[allow(unused_variables, unused_mut)]
@@ -60,16 +119,19 @@ fn mounts(dir: &Path, keep: &mut Vec<Box<dyn Any>>) -> Vec<Mount> {
     let mut mounts: Vec<Mount> = vec![(
         "workspace",
         workspace_core::root::resolve_root().map(workspace_api::router),
+        workspace_api::openapi,
     )];
     #[cfg(feature = "forge")]
     mounts.push((
         "forge",
         Ok(forge_api::router(forge_api::ApiState { dir: dir.into() })),
+        forge_api::openapi,
     ));
     #[cfg(feature = "agents")]
     mounts.push((
         "agents",
         agents_api::for_project(dir).map_err(|e| anyhow::anyhow!("{e}")),
+        agents_api::openapi,
     ));
     #[cfg(feature = "pants")]
     mounts.push((
@@ -80,6 +142,7 @@ fn mounts(dir: &Path, keep: &mut Vec<Box<dyn Any>>) -> Vec<Mount> {
         } else {
             Err(anyhow::anyhow!("no pants.toml in {}", dir.display()))
         },
+        pants_api::openapi,
     ));
     #[cfg(feature = "bruno")]
     mounts.push((
@@ -96,32 +159,42 @@ fn mounts(dir: &Path, keep: &mut Vec<Box<dyn Any>>) -> Vec<Mount> {
             },
         )
         .map(bruno_api::router),
+        bruno_api::openapi,
     ));
     #[cfg(feature = "sentry")]
-    mounts.push(("sentry", {
-        let mut sentry = || -> anyhow::Result<Router> {
-            let auth = sentry_core::config::auth()?;
-            let client = sentry_core::sentry::Client::new(auth.token)?;
-            keep.push(Box::new(client.clone()));
-            Ok(sentry_api::router(sentry_api::AppState {
-                client,
-                host: auth.url,
-                config: sentry_core::config::load()?,
-                root: sentry_core::config::git_root(dir),
-            }))
-        };
-        sentry()
-    }));
+    mounts.push((
+        "sentry",
+        {
+            let mut sentry = || -> anyhow::Result<Router> {
+                let auth = sentry_core::config::auth()?;
+                let client = sentry_core::sentry::Client::new(auth.token)?;
+                keep.push(Box::new(client.clone()));
+                Ok(sentry_api::router(sentry_api::AppState {
+                    client,
+                    host: auth.url,
+                    config: sentry_core::config::load()?,
+                    root: sentry_core::config::git_root(dir),
+                }))
+            };
+            sentry()
+        },
+        sentry_api::openapi,
+    ));
     #[cfg(feature = "notion")]
-    mounts.push(("notion", {
-        let mut notion = || -> anyhow::Result<Router> {
-            let client =
-                notion_core::shared::notion::Client::new(notion_core::shared::config::token()?.0)?;
-            keep.push(Box::new(client.clone()));
-            Ok(notion_api::router(client))
-        };
-        notion()
-    }));
+    mounts.push((
+        "notion",
+        {
+            let mut notion = || -> anyhow::Result<Router> {
+                let client = notion_core::shared::notion::Client::new(
+                    notion_core::shared::config::token()?.0,
+                )?;
+                keep.push(Box::new(client.clone()));
+                Ok(notion_api::router(client))
+            };
+            notion()
+        },
+        notion_api::openapi,
+    ));
     mounts
 }
 
@@ -134,6 +207,42 @@ mod tests {
         routing::get,
     };
     use tower::ServiceExt;
+    use utoipa::openapi::OpenApi;
+
+    #[test]
+    fn every_integration_is_described_with_unique_operation_ids() {
+        let mut ids = std::collections::BTreeSet::new();
+        let mut operations = 0;
+        for (name, openapi) in [
+            ("workspace", workspace_api::openapi as fn() -> OpenApi),
+            ("forge", forge_api::openapi),
+            ("agents", agents_api::openapi),
+            ("pants", pants_api::openapi),
+            ("bruno", bruno_api::openapi),
+            ("sentry", sentry_api::openapi),
+            ("notion", notion_api::openapi),
+        ] {
+            let api = super::tagged(openapi(), name);
+            assert!(!api.paths.paths.is_empty(), "{name} describes nothing");
+            for item in api.paths.paths.values() {
+                for operation in [&item.get, &item.post].into_iter().flatten() {
+                    operations += 1;
+                    assert!(ids.insert(operation.operation_id.clone().unwrap()));
+                }
+            }
+        }
+        assert_eq!(operations, 79);
+        let attach = &agents_api::openapi().paths.paths["/sessions/{id}/attach"];
+        assert!(
+            attach
+                .get
+                .as_ref()
+                .unwrap()
+                .responses
+                .responses
+                .contains_key("101")
+        );
+    }
 
     #[tokio::test]
     async fn mounts_that_started_are_nested_listed_and_need_the_token() {
@@ -141,8 +250,13 @@ mod tests {
             (
                 "up",
                 Ok(Router::new().route("/ping", get(|| async { "pong" }))),
+                OpenApi::default,
             ),
-            ("down", Err(anyhow::anyhow!("no credentials"))),
+            (
+                "down",
+                Err(anyhow::anyhow!("no credentials")),
+                OpenApi::default,
+            ),
         ]);
         assert_eq!(names, ["up"]);
         let app = server_kit::protect(app, "secret");

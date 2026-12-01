@@ -154,6 +154,12 @@ below a prefix are the ones that integration's own `serve` documents (`/forge/ho
 `/agents/sessions/{id}/attach`, …). An integration that cannot start (no credentials, no
 `pants.toml`) is left out with a warning on stderr.
 
+`GET /openapi.json` describes every route that started (OpenAPI 3.1, operation ids such as
+`forge_list`, usable by client generators) and `/docs?token=<token>` opens it in Swagger UI, which
+sends the token as a header on every call. Swagger UI loads from a pinned CDN URL, so the browser
+needs internet. Responses are described as plain JSON objects for now; SSE and WebSocket routes
+are documented but cannot be tried from Swagger UI.
+
 ---
 
 ## Requirements

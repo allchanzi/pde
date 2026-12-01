@@ -12,7 +12,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use axum::{Json, Router};
 use forge_core::features::context::{self, HostEntry};
 use forge_core::features::repositories;
@@ -24,6 +23,7 @@ use forge_core::shared::store::Store;
 use forge_core::work;
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::ReceiverStream;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 /// Server state: the directory whose checkout is the default repository and
 /// the parent for clones, like the directory the TUI starts in.
@@ -32,17 +32,25 @@ pub struct ApiState {
     pub dir: PathBuf,
 }
 
+fn routes() -> OpenApiRouter<ApiState> {
+    OpenApiRouter::new()
+        .routes(routes!(hosts))
+        .routes(routes!(account))
+        .routes(routes!(repos))
+        .routes(routes!(list))
+        .routes(routes!(filters))
+        .routes(routes!(detail))
+        .routes(routes!(actions))
+        .routes(routes!(prepare, execute))
+}
+
 pub fn router(state: ApiState) -> Router {
-    Router::new()
-        .route("/hosts", get(hosts))
-        .route("/hosts/{host}/account", get(account))
-        .route("/hosts/{host}/repos", get(repos))
-        .route("/work/{view}", get(list))
-        .route("/work/{view}/filters", get(filters))
-        .route("/work/{view}/detail", get(detail))
-        .route("/work/{view}/actions", get(actions))
-        .route("/work/{view}/actions/{name}", get(prepare).post(execute))
-        .with_state(state)
+    routes().with_state(state).split_for_parts().0
+}
+
+/// The OpenAPI description of [`router`].
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    routes().split_for_parts().1
 }
 
 /// An error as JSON: `{"error": {"kind": "not_found", "detail": "…"}}`.
@@ -100,9 +108,12 @@ fn host_entry(hosts: &[HostEntry], host: &str) -> Result<HostEntry, ApiError> {
         .ok_or_else(|| CliError::NotFound(format!("unknown host {host}")).into())
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct Target {
+    /// Repository URL; default: the checkout the server started in.
     repo: Option<String>,
+    /// 1-based page.
     page: Option<usize>,
     /// JSON object, e.g. `{"state":"Closed"}`.
     filters: Option<String>,
@@ -175,10 +186,12 @@ fn resolve(state: &ApiState, view: &str, target: &Target) -> Result<Resolved, Ap
     })
 }
 
+#[utoipa::path(get, path = "/hosts", responses((status = 200, description = "Known forge hosts and whether their CLI is installed", body = Object)))]
 async fn hosts() -> ApiResult<Vec<HostEntry>> {
     blocking(|| Ok(known_hosts().1)).await
 }
 
+#[utoipa::path(get, path = "/hosts/{host}/account", params(("host" = String, Path, description = "Host name, e.g. github.com")), responses((status = 200, description = "The signed-in account name", body = String)))]
 async fn account(Path(host): Path<String>) -> ApiResult<String> {
     blocking(move || {
         let entry = host_entry(&known_hosts().1, &host)?;
@@ -193,6 +206,7 @@ struct Repos {
     more: bool,
 }
 
+#[utoipa::path(get, path = "/hosts/{host}/repos", params(("host" = String, Path, description = "Host name, e.g. github.com"), Target), responses((status = 200, description = "One page of repositories and whether more follow", body = Object)))]
 async fn repos(Path(host): Path<String>, Query(target): Query<Target>) -> ApiResult<Repos> {
     blocking(move || {
         let entry = host_entry(&known_hosts().1, &host)?;
@@ -205,6 +219,7 @@ async fn repos(Path(host): Path<String>, Query(target): Query<Target>) -> ApiRes
     .await
 }
 
+#[utoipa::path(get, path = "/work/{view}", params(("view" = String, Path, description = "overview, requests, issues, branches, cicd or registry"), Target), responses((status = 200, description = "One page of the view, as the TUI lists it", body = Object)))]
 async fn list(
     State(state): State<ApiState>,
     Path(view): Path<String>,
@@ -213,6 +228,7 @@ async fn list(
     blocking(move || Ok(resolve(&state, &view, &target)?.page)).await
 }
 
+#[utoipa::path(get, path = "/work/{view}/filters", params(("view" = String, Path, description = "overview, requests, issues, branches, cicd or registry"), Target), responses((status = 200, description = "The filters this view offers", body = Object)))]
 async fn filters(
     State(state): State<ApiState>,
     Path(view): Path<String>,
@@ -232,6 +248,7 @@ async fn filters(
     .await
 }
 
+#[utoipa::path(get, path = "/work/{view}/detail", params(("view" = String, Path, description = "overview, requests, issues, branches, cicd or registry"), Target), responses((status = 200, description = "The detail opened by `path`, as Enter in the TUI", body = Object)))]
 async fn detail(
     State(state): State<ApiState>,
     Path(view): Path<String>,
@@ -250,6 +267,7 @@ async fn detail(
     .await
 }
 
+#[utoipa::path(get, path = "/work/{view}/actions", params(("view" = String, Path, description = "overview, requests, issues, branches, cicd or registry"), Target), responses((status = 200, description = "Actions available at `path`", body = Object)))]
 async fn actions(
     State(state): State<ApiState>,
     Path(view): Path<String>,
@@ -263,6 +281,7 @@ async fn actions(
 }
 
 /// The prepared action (fields, target, commit button); nothing is sent.
+#[utoipa::path(get, path = "/work/{view}/actions/{name}", params(("view" = String, Path, description = "overview, requests, issues, branches, cicd or registry"), ("name" = String, Path, description = "Action name from the actions list"), Target), responses((status = 200, description = "The prepared action (fields, target, commit button); nothing is sent", body = Object)))]
 async fn prepare(
     State(state): State<ApiState>,
     Path((view, name)): Path<(String, String)>,
@@ -287,6 +306,7 @@ fn sse(name: &str, data: &impl Serialize) -> Result<SseEvent, Infallible> {
 
 /// Prepares and executes the action with the JSON body as field values.
 /// Streams `log` events with its output, then `done` (outcome) or `error`.
+#[utoipa::path(post, path = "/work/{view}/actions/{name}", request_body(content = Object, description = "Field values of the prepared action"), params(("view" = String, Path, description = "overview, requests, issues, branches, cicd or registry"), ("name" = String, Path, description = "Action name from the actions list"), Target), responses((status = 200, description = "Server-Sent Events: `log` lines, then `done` (outcome) or `error`", content_type = "text/event-stream", body = String)))]
 async fn execute(
     State(state): State<ApiState>,
     Path((view, name)): Path<(String, String)>,

@@ -9,7 +9,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,6 +17,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use notion_core::features::{capture, items, page};
 use notion_core::shared::config::{self, Ref};
 use notion_core::shared::notion::{ApiError, Client};
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 #[derive(Clone)]
 struct Api {
@@ -26,25 +26,36 @@ struct Api {
     state: Arc<Mutex<()>>,
 }
 
+fn routes() -> OpenApiRouter<Api> {
+    OpenApiRouter::new()
+        .routes(routes!(state))
+        .routes(routes!(list))
+        .routes(routes!(stream))
+        .routes(routes!(resolve))
+        .routes(routes!(create))
+        .routes(routes!(page_object))
+        .routes(routes!(toggle_checkbox))
+        .routes(routes!(block))
+        .routes(routes!(children))
+        .routes(routes!(toggle_todo))
+        .routes(routes!(capture_fields))
+        .routes(routes!(pin))
+        .routes(routes!(set_inbox))
+}
+
 pub fn router(client: Client) -> Router {
-    Router::new()
-        .route("/state", get(state))
-        .route("/items", get(list))
-        .route("/items/stream", get(stream))
-        .route("/databases/{id}/data_source", get(resolve))
-        .route("/pages", post(create))
-        .route("/pages/{id}", get(page_object))
-        .route("/pages/{id}/toggle", post(toggle_checkbox))
-        .route("/blocks/{id}", get(block))
-        .route("/blocks/{id}/children", get(children))
-        .route("/blocks/{id}/toggle", post(toggle_todo))
-        .route("/data_sources/{id}/capture", get(capture_fields))
-        .route("/pins", post(pin))
-        .route("/inbox", post(set_inbox))
+    routes()
         .with_state(Api {
             client,
             state: Arc::default(),
         })
+        .split_for_parts()
+        .0
+}
+
+/// The OpenAPI description of [`router`].
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    routes().split_for_parts().1
 }
 
 struct Error(StatusCode, String);
@@ -90,17 +101,20 @@ fn to_json(v: impl serde::Serialize) -> Result<Value, Error> {
     serde_json::to_value(v).map_err(internal)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct ItemsQuery {
     kind: String,
     arg: Option<String>,
     cursor: Option<String>,
 }
 
+#[utoipa::path(get, path = "/state", responses((status = 200, description = "JSON", body = Object)))]
 async fn state() -> Reply {
     blocking(|| to_json(config::load().map_err(internal)?)).await
 }
 
+#[utoipa::path(get, path = "/items", params(ItemsQuery), responses((status = 200, description = "JSON", body = Object)))]
 async fn list(State(api): State<Api>, Query(q): Query<ItemsQuery>) -> Reply {
     let container = items::Container::from_kind(&q.kind, q.arg).map_err(bad)?;
     blocking(move || {
@@ -113,6 +127,7 @@ async fn list(State(api): State<Api>, Query(q): Query<ItemsQuery>) -> Reply {
 }
 
 /// Every page of a container: one `page` event per Notion page, then `done` or `error`.
+#[utoipa::path(get, path = "/items/stream", params(ItemsQuery), responses((status = 200, description = "Server-Sent Events", content_type = "text/event-stream", body = String)))]
 async fn stream(
     State(api): State<Api>,
     Query(q): Query<ItemsQuery>,
@@ -140,23 +155,28 @@ async fn stream(
     Ok(Sse::new(ReceiverStream::new(rx)))
 }
 
+#[utoipa::path(get, path = "/databases/{id}/data_source", params(("id" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn resolve(State(api): State<Api>, Path(id): Path<String>) -> Reply {
     blocking(move || to_json(items::resolve_database(&api.client, &id, "Untitled")?)).await
 }
 
+#[utoipa::path(get, path = "/pages/{id}", params(("id" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn page_object(State(api): State<Api>, Path(id): Path<String>) -> Reply {
     blocking(move || Ok(page::get(&api.client, &id)?)).await
 }
 
+#[utoipa::path(get, path = "/blocks/{id}", params(("id" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn block(State(api): State<Api>, Path(id): Path<String>) -> Reply {
     blocking(move || to_json(page::block(&api.client, &id)?)).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 struct CursorQuery {
     cursor: Option<String>,
 }
 
+#[utoipa::path(get, path = "/blocks/{id}/children", params(("id" = String, Path), CursorQuery), responses((status = 200, description = "JSON", body = Object)))]
 async fn children(
     State(api): State<Api>,
     Path(id): Path<String>,
@@ -171,6 +191,7 @@ async fn children(
 }
 
 /// The capture form: writable properties as (name, type) and the ones only the web can edit.
+#[utoipa::path(get, path = "/data_sources/{id}/capture", params(("id" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
 async fn capture_fields(State(api): State<Api>, Path(id): Path<String>) -> Reply {
     blocking(move || {
         let ds = capture::data_source(&api.client, &id)?;
@@ -185,7 +206,7 @@ async fn capture_fields(State(api): State<Api>, Path(id): Path<String>) -> Reply
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct NewPage {
     /// The Inbox when left out.
     data_source_id: Option<String>,
@@ -195,6 +216,7 @@ struct NewPage {
     body: String,
 }
 
+#[utoipa::path(post, path = "/pages", request_body = NewPage, responses((status = 200, description = "JSON", body = Object)))]
 async fn create(State(api): State<Api>, Json(new): Json<NewPage>) -> Reply {
     blocking(move || {
         let id = match new.data_source_id {
@@ -218,13 +240,14 @@ async fn create(State(api): State<Api>, Json(new): Json<NewPage>) -> Reply {
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct TodoToggle {
     /// What the caller saw; a different remote state answers 409.
     checked: bool,
     last_edited: String,
 }
 
+#[utoipa::path(post, path = "/blocks/{id}/toggle", params(("id" = String, Path)), request_body = TodoToggle, responses((status = 200, description = "JSON", body = Object)))]
 async fn toggle_todo(
     State(api): State<Api>,
     Path(id): Path<String>,
@@ -238,7 +261,7 @@ async fn toggle_todo(
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct CheckboxToggle {
     property: String,
     checked: bool,
@@ -246,6 +269,7 @@ struct CheckboxToggle {
     last_edited: Value,
 }
 
+#[utoipa::path(post, path = "/pages/{id}/toggle", params(("id" = String, Path)), request_body = CheckboxToggle, responses((status = 200, description = "JSON", body = Object)))]
 async fn toggle_checkbox(
     State(api): State<Api>,
     Path(id): Path<String>,
@@ -263,13 +287,14 @@ async fn toggle_checkbox(
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct Target {
     id: String,
     #[serde(default)]
     data_source: bool,
 }
 
+#[utoipa::path(post, path = "/pins", request_body = Target, responses((status = 200, description = "JSON", body = Object)))]
 async fn pin(State(api): State<Api>, Json(t): Json<Target>) -> Reply {
     blocking(move || {
         let r = items::lookup(&api.client, &t.id, t.data_source)?;
@@ -282,6 +307,7 @@ async fn pin(State(api): State<Api>, Json(t): Json<Target>) -> Reply {
     .await
 }
 
+#[utoipa::path(post, path = "/inbox", request_body = Target, responses((status = 200, description = "JSON", body = Object)))]
 async fn set_inbox(State(api): State<Api>, Json(t): Json<Target>) -> Reply {
     blocking(move || {
         let r = items::lookup(&api.client, &t.id, true)?;
