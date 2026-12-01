@@ -250,3 +250,4 @@ keybinds clear-defaults=true {
         bind "Ctrl c" { SwitchToMode "Normal"; }
     }
 }
+show_startup_tips false
