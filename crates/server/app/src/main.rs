@@ -1,6 +1,6 @@
 //! `pde serve`: every installed integration's API on one port, each under its
 //! own prefix (`/forge/...`, `/agents/...`), all behind the one PDE API token.
-//! `GET /` lists the prefixes that are up; an integration that cannot start
+//! `GET /` is the web UI (`web/`), `GET /integrations` lists the prefixes that are up; an integration that cannot start
 //! (no credentials, not a Pants repo) is left out with a warning.
 //! `GET /openapi.json` describes them all and `GET /docs?token=…` shows it in Swagger UI.
 //! The same operations are MCP tools: `POST /mcp`, or `--mcp` on stdin/stdout.
@@ -54,7 +54,8 @@ fn main() -> anyhow::Result<()> {
         names.join(", "),
         path.display()
     );
-    let result = server_kit::serve(&args.addr, server_kit::protect(app, &token));
+    let app = server_kit::protect(app, &token).merge(web());
+    let result = server_kit::serve(&args.addr, app);
     drop(keep);
     Ok(result?)
 }
@@ -95,7 +96,10 @@ fn app(mounts: Vec<Mount>) -> (Router, Vec<&'static str>, OpenApi) {
     }
     let listed = names.clone();
     let app = app
-        .route("/", get(move || std::future::ready(Json(listed.clone()))))
+        .route(
+            "/integrations",
+            get(move || std::future::ready(Json(listed.clone()))),
+        )
         .route("/openapi.json", {
             let spec = spec.clone();
             get(move || std::future::ready(Json(spec.clone())))
@@ -105,6 +109,41 @@ fn app(mounts: Vec<Mount>) -> (Router, Vec<&'static str>, OpenApi) {
             get(|| std::future::ready(Html(include_str!("docs.html")))),
         );
     (app, names, spec)
+}
+
+/// The web UI: static files without the token (the page asks for it and sends
+/// it on every API call). The policy keeps scripts to this server and the pinned CDN files.
+fn web() -> Router {
+    fn file(body: &'static str, kind: &'static str) -> axum::routing::MethodRouter {
+        const POLICY: &str = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; \
+            style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self'; \
+            img-src 'self' data:; frame-ancestors 'none'";
+        get(move || {
+            std::future::ready((
+                [
+                    (axum::http::header::CONTENT_TYPE, kind),
+                    (axum::http::header::CONTENT_SECURITY_POLICY, POLICY),
+                ],
+                body,
+            ))
+        })
+    }
+    const JS: &str = "text/javascript; charset=utf-8";
+    Router::new()
+        .route(
+            "/",
+            file(
+                include_str!("../web/index.html"),
+                "text/html; charset=utf-8",
+            ),
+        )
+        .route(
+            "/ui/style.css",
+            file(include_str!("../web/style.css"), "text/css; charset=utf-8"),
+        )
+        .route("/ui/app.js", file(include_str!("../web/app.js"), JS))
+        .route("/ui/forge.js", file(include_str!("../web/forge.js"), JS))
+        .route("/ui/agents.js", file(include_str!("../web/agents.js"), JS))
 }
 
 /// Group every operation of `api` under `name` in Swagger UI and make its
@@ -261,6 +300,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_web_ui_loads_without_the_token_but_the_api_needs_it() {
+        let (app, _, _) = super::app(Vec::new());
+        let app = server_kit::protect(app, "secret").merge(super::web());
+        let get = |uri: &str| {
+            let req = Request::get(uri).header(header::HOST, "127.0.0.1:7870");
+            app.clone().oneshot(req.body(Body::empty()).unwrap())
+        };
+        for (uri, kind) in [
+            ("/", "text/html"),
+            ("/ui/app.js", "text/javascript"),
+            ("/ui/agents.js", "text/javascript"),
+        ] {
+            let response = get(uri).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert!(
+                response.headers()[header::CONTENT_TYPE]
+                    .to_str()
+                    .unwrap()
+                    .starts_with(kind)
+            );
+            assert!(
+                response
+                    .headers()
+                    .contains_key(header::CONTENT_SECURITY_POLICY)
+            );
+        }
+        assert_eq!(
+            get("/integrations").await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
     async fn mounts_that_started_are_nested_listed_and_need_the_token() {
         let (app, names, _) = super::app(vec![
             (
@@ -295,7 +367,10 @@ mod tests {
             call("/down/ping", Some("secret")).await.unwrap().status(),
             StatusCode::NOT_FOUND
         );
-        let listed = call("/", Some("secret")).await.unwrap().into_body();
+        let listed = call("/integrations", Some("secret"))
+            .await
+            .unwrap()
+            .into_body();
         let bytes = axum::body::to_bytes(listed, 1024).await.unwrap();
         assert_eq!(&bytes[..], br#"["up"]"#);
     }

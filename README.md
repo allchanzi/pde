@@ -148,7 +148,7 @@ pde serve [DIR] [--addr 127.0.0.1:7870]
 ```
 
 One server for a web front end: each installed integration's API under its own prefix, for the
-project in `DIR` (default: the current directory), behind the same token. `GET /` lists the
+project in `DIR` (default: the current directory), behind the same token. `GET /integrations` lists the
 prefixes that started, for example `["workspace","forge","agents","bruno","sentry"]`; the routes
 below a prefix are the ones that integration's own `serve` documents (`/forge/hosts`,
 `/agents/sessions/{id}/attach`, …). An integration that cannot start (no credentials, no
@@ -159,6 +159,22 @@ below a prefix are the ones that integration's own `serve` documents (`/forge/ho
 sends the token as a header on every call. Swagger UI loads from a pinned CDN URL, so the browser
 needs internet. Responses are described as plain JSON objects for now; SSE and WebSocket routes
 are documented but cannot be tried from Swagger UI.
+
+### Web UI
+
+`pde serve` also serves a web UI at `/` that looks and works like the TUIs: dark bordered panes,
+`j`/`k`/`Enter`/`Esc`, `g` then a letter to switch integrations and `?` for the keys of the current
+one. It asks once for the token and keeps it in the browser. So far it covers:
+
+- **forge**: the six views (`1`–`6`), list and detail with sections, actions with their forms and
+  live log (`a`), filters (`f`), search (`/`), pages (`n`/`p`), another repository (`R`) and `o` to
+  open in the browser.
+- **agents**: recorded sessions and a live terminal on a running one (Enter attaches, `Ctrl+]`
+  leaves the terminal, `d` detaches and the agent keeps running, `S` stops it), plus the design
+  workflow's state.
+
+The other integrations link to `/docs` until they get their panes. The terminal (xterm.js) loads
+from a pinned CDN URL, so the browser needs internet.
 
 ### `pde mcp`: the same operations as MCP tools
 
