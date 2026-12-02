@@ -289,9 +289,18 @@ export function menu(title, choices) {
 export function terminal(box, path, { onText, onLeave }) {
   const term = new Terminal({
     cursorBlink: true,
-    fontFamily: getComputedStyle(document.body).fontFamily,
-    fontSize: 14,
-    theme: { background: "#181825", foreground: "#cdd6f4" },
+    // The ghostty/alacritty font; it must be installed where the browser runs.
+    fontFamily: `"Terminess Nerd Font", "Symbols Nerd Font Mono", ${getComputedStyle(document.body).fontFamily}`,
+    fontSize: 15,
+    // shortcut: catppuccin mocha copied from dotfiles/ghostty/theme, so `theme` switching other flavors is not followed; serve that file if it matters.
+    theme: {
+      background: "#1e1e2e", foreground: "#cdd6f4", cursor: "#f5e0dc", cursorAccent: "#1e1e2e",
+      selectionBackground: "#f5e0dc", selectionForeground: "#1e1e2e",
+      black: "#45475a", red: "#f38ba8", green: "#a6e3a1", yellow: "#f9e2af",
+      blue: "#89b4fa", magenta: "#f5c2e7", cyan: "#94e2d5", white: "#bac2de",
+      brightBlack: "#585b70", brightRed: "#f38ba8", brightGreen: "#a6e3a1", brightYellow: "#f9e2af",
+      brightBlue: "#89b4fa", brightMagenta: "#f5c2e7", brightCyan: "#94e2d5", brightWhite: "#a6adc8",
+    },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
