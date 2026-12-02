@@ -165,7 +165,12 @@ are documented but cannot be tried from Swagger UI.
 `pde serve` also serves a web UI at `/` that looks and works like the TUIs: dark bordered panes,
 the TUIs' keys (numbers or Tab pick a pane, `j`/`k`/`Enter`/`Esc`, `/` and `n`/`N` to find) and
 the same Space menu as each TUI. `g` then a letter switches integrations and `?` lists the keys of
-the current one. It asks once for the token and keeps it in the browser. It covers:
+the current one. It asks once for the token and keeps it in the browser.
+
+It opens on the registered projects: Enter on one starts the integrations in that project's
+directory (`/projects/<slug>/<integration>/...` on the API), so only what the project has shows up:
+pants in a Pants repo, not in a Cargo one. The bar names the project; click it or `g P` to pick
+another. It covers:
 
 - **workspace**: projects, workspaces, project and global sessions; `a` adds a project or worktree,
   `b` opens a branch as a worktree, `d` deletes or kills, `u` updates, `v` shows details.

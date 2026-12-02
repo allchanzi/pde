@@ -25,6 +25,12 @@ export function h(tag, attrs = {}, ...children) {
 
 export const token = () => localStorage.getItem("pde-token") || "";
 
+// The chosen project's integrations live under /projects/{slug}; the picker calls the server's own.
+let project = "";
+/** `path` of the chosen project's API. */
+export const chosen = () => project;
+export const at = (path) => (project ? `/projects/${encodeURIComponent(project)}${path}` : path);
+
 function headers(json) {
   return { Authorization: `Bearer ${token()}`, ...(json ? { "Content-Type": "application/json" } : {}) };
 }
@@ -40,7 +46,7 @@ function failure(response, data) {
 /** JSON from `path`; a write sends `body` as JSON. */
 export async function api(path, { method = "GET", body } = {}) {
   const write = method !== "GET";
-  const response = await fetch(path, {
+  const response = await fetch(at(path), {
     method,
     headers: headers(write),
     body: write ? JSON.stringify(body ?? {}) : undefined,
@@ -54,7 +60,7 @@ export async function api(path, { method = "GET", body } = {}) {
 
 /** POST `body` to `path` (or GET it without one) and yield its Server-Sent Events as `{name, data}`. */
 export async function* events(path, body) {
-  const response = await fetch(path, body === undefined
+  const response = await fetch(at(path), body === undefined
     ? { headers: headers(false) }
     : { method: "POST", headers: headers(true), body: JSON.stringify(body) });
   if (!response.ok) throw failure(response, await response.json().catch(() => null));
@@ -255,7 +261,10 @@ export function modal(title, body, buttons = [{ label: "Close", value: "close", 
     h("h2", {}, title),
     body,
     h("div", { class: "buttons" },
-      buttons.map((b) => h("button", { value: b.value, class: b.primary ? "primary" : "", type: "submit" }, b.label))),
+      // Only the primary button submits, so Enter in a field commits instead of the first (Cancel) button.
+      buttons.map((b) => b.primary
+        ? h("button", { value: b.value, class: "primary", type: "submit" }, b.label)
+        : h("button", { type: "button", onclick: () => dialog.close(b.value) }, b.label))),
   );
   dialog.replaceChildren(form);
   dialog.returnValue = "";
@@ -354,7 +363,7 @@ let names = [];
 let current = null;
 let pending = null;
 
-const GLOBAL_KEYS = [["g", "go to an integration"], ["Space", "actions (as in the TUI)"], ["?", "this help"], ["Esc", "close"]];
+const GLOBAL_KEYS = [["g", "go to an integration (g P: projects)"], ["Space", "actions (as in the TUI)"], ["?", "this help"], ["Esc", "close"]];
 
 /** Show a which-key level: `[{key, label, run} | {key, label, children}]`. */
 function openLevel(title, entries) {
@@ -384,13 +393,14 @@ function show(name) {
   }
   document.querySelector("#status .where").textContent = name;
   status("");
-  if (location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
+  if (location.hash !== `#${project}/${name}`) history.replaceState(null, "", `#${project}/${name}`);
   current.mount(document.getElementById("main"));
 }
 
 function onKey(event) {
   const help = document.getElementById("whichkey");
-  if (document.getElementById("dialog").open) return;
+  // A key that closed the dialog still bubbles here: it belonged to the dialog.
+  if (document.getElementById("dialog").open || event.target.closest("dialog")) return;
   const typing = event.target.closest("input, textarea, select, .xterm");
   if (typing || event.ctrlKey || event.metaKey || event.altKey) {
     if (!typing) current?.key(event);
@@ -411,7 +421,8 @@ function onKey(event) {
     if (event.key === "Escape") return;
   }
   if (event.key === "g") {
-    openLevel("go to", names.map((n) => ({ key: n[0], label: n, run: () => show(n) })));
+    openLevel("go to", [...names.map((n) => ({ key: n[0], label: n, run: () => show(n) })),
+      { key: "P", label: "projects", run: () => choose("") }]);
     event.preventDefault();
   } else if (event.key === " " && current?.leader) {
     openLevel("Space", current.leader());
@@ -423,23 +434,61 @@ function onKey(event) {
   }
 }
 
+/** The hash is `#<project slug>/<integration>`; another project starts the page afresh. */
+function choose(slug) {
+  history.replaceState(null, "", slug ? `#${slug}/` : location.pathname);
+  location.reload();
+}
+
+/** The first screen: the registered projects; Enter opens one's integrations. */
+const picker = {
+  mount(root) {
+    const list = new List({ label: "projects", render: (p) => [
+      h("span", { class: "cell flex" }, p.name), h("span", { class: "cell flex tone-muted" }, p.path),
+    ], open: (p) => choose(p.slug), find: true });
+    this.panes = new Panes([{ title: "Choose a project", list }]);
+    root.replaceChildren(h("div", { class: "app single" }, this.panes.el));
+    this.panes.focusOn(0);
+    api("/workspace/projects").then((found) => {
+      list.set(found);
+      status(`${found.length} projects · Enter opens one`);
+    }, fail);
+  },
+  key(event) { return this.panes.key(event); },
+  keys: [["j/k", "move"], ["Enter", "open the project"], ["/ n N", "find"]],
+};
+
 async function start() {
   document.getElementById("status").append(
     h("span", { class: "mode" }, "PDE"), h("span", { class: "where" }), h("span", { class: "message" }),
     h("span", { class: "hint" }, "g go · ? keys"));
   if (!token()) return askToken();
+  const [slug, name] = decodeURIComponent(location.hash.slice(1)).split("/");
+  document.addEventListener("keydown", onKey);
+  addEventListener("hashchange", () => {
+    const [next, app] = decodeURIComponent(location.hash.slice(1)).split("/");
+    if (next !== project) location.reload();
+    else show(app);
+  });
+  const bar = document.getElementById("bar");
+  if (!slug) {
+    bar.append(h("span", { class: "brand" }, "PDE"));
+    document.querySelector("#status .where").textContent = "projects";
+    current = picker;
+    return picker.mount(document.getElementById("main"));
+  }
+  project = slug;
+  status(`Starting the integrations in ${slug}…`);
   try {
     names = await api("/integrations");
   } catch (error) {
     return fail(error);
   }
-  document.getElementById("bar").append(
-    h("span", { class: "brand" }, "PDE"),
-    ...names.map((name) => h("button", { "data-app": name, onclick: () => show(name) }, name)),
+  bar.append(
+    h("button", { class: "brand", title: "Other project (g P)", onclick: () => choose("") }, slug),
+    ...names.map((n) => h("button", { "data-app": n, onclick: () => show(n) }, n)),
   );
-  document.addEventListener("keydown", onKey);
-  addEventListener("hashchange", () => show(location.hash.slice(1)));
-  show(location.hash.slice(1));
+  show(name);
 }
 
 start();

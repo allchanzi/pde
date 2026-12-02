@@ -63,6 +63,7 @@ whichkey = { path = "crates/tui-kit/whichkey" }
 # external
 anyhow = "1"
 axum = "0.8"
+hyper = "1"
 clap = { version = "4", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["osc52"] }
 http-body-util = "0.1"

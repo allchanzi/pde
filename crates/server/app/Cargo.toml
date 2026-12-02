@@ -21,6 +21,7 @@ notion = ["dep:notion-api", "dep:notion-core"]
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
+hyper.workspace = true
 server-kit.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util"] }

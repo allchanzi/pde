@@ -1,7 +1,7 @@
 // workspace (pde TUI): projects, their workspaces (main checkout and worktrees),
 // and tmux/zellij sessions, with the TUI's keys: o open, a add, b branches,
 // d delete, r refresh, u update, v details.
-import { api, ask, confirm, fail, h, List, modal, Panes, runLog, status } from "./app.js";
+import { api, ask, chosen, confirm, fail, h, List, modal, Panes, runLog, status } from "./app.js";
 
 let panes, projects, rows, projectSessions, globalSessions, detail;
 
@@ -12,7 +12,8 @@ const enc = encodeURIComponent;
 async function load() {
   try {
     const [found, sessions] = await Promise.all([api("/workspace/projects"), api("/workspace/sessions")]);
-    projects.set(found, (p) => p.slug === slug());
+    const keep = slug() ?? chosen();
+    projects.set(found, (p) => p.slug === keep);
     globalSessions.set(sessions);
     await inspect();
     status(`${found.length} projects · ${sessions.length} sessions`);
