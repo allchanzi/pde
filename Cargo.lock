@@ -1646,6 +1646,7 @@ dependencies = [
  "bruno-core",
  "clap",
  "forge-api",
+ "hyper",
  "notion-api",
  "notion-core",
  "pants-api",

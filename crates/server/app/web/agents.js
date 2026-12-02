@@ -1,6 +1,6 @@
 // agents (fleetui): recorded sessions, a live terminal attached to a running
 // one (the same supervisor the TUI attaches to), and the design workflow.
-import { api, fail, h, List, modal, status, token } from "./app.js";
+import { api, at, fail, h, List, modal, status, token } from "./app.js";
 import * as flow from "./workflow.js";
 
 const s = { tab: "sessions", attached: null };
@@ -73,7 +73,7 @@ function attach(session) {
     return true;
   });
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  socket = new WebSocket(`${scheme}://${location.host}/agents/sessions/${session.id}/attach?token=${encodeURIComponent(token())}`);
+  socket = new WebSocket(`${scheme}://${location.host}${at(`/agents/sessions/${session.id}/attach`)}?token=${encodeURIComponent(token())}`);
   socket.binaryType = "arraybuffer";
   const ws = socket;
   socket.onopen = () => { sendSize(); term.focus(); status("Attached · Ctrl+] leaves the terminal · d detaches"); };

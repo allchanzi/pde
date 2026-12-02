@@ -54,10 +54,77 @@ fn main() -> anyhow::Result<()> {
         names.join(", "),
         path.display()
     );
+    let app = app.route("/projects/{slug}/{*rest}", axum::routing::any(project));
     let app = server_kit::protect(app, &token).merge(web());
     let result = server_kit::serve(&args.addr, app);
     drop(keep);
     Ok(result?)
+}
+
+/// The same integrations started in a registered project's directory, under
+/// `/projects/{slug}/...`: built on first use and kept while the server runs.
+async fn project(
+    axum::extract::Path((slug, _)): axum::extract::Path<(String, String)>,
+    mut req: axum::extract::Request,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use std::{collections::HashMap, sync::Mutex, sync::OnceLock};
+    use tower::ServiceExt;
+    static BUILT: OnceLock<Mutex<HashMap<String, Router>>> = OnceLock::new();
+    let built = BUILT.get_or_init(Default::default);
+    let cached = built.lock().unwrap().get(&slug).cloned();
+    let router = match cached {
+        Some(router) => router,
+        None => {
+            let name = slug.clone();
+            let started = tokio::task::spawn_blocking(move || -> anyhow::Result<Router> {
+                let project = workspace_core::workspace::find_project(&name)?;
+                let dir = PathBuf::from(&project.path).canonicalize()?;
+                let mut keep = Vec::new();
+                let (app, names, _) = app(mounts(&dir, &mut keep));
+                eprintln!("pde serve: {name} ({})", names.join(", "));
+                // The blocking clients live as long as the cached router: never dropped.
+                std::mem::forget(keep);
+                Ok(app)
+            })
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|r| r);
+            match started {
+                Ok(router) => built.lock().unwrap().entry(slug).or_insert(router).clone(),
+                Err(error) => {
+                    let body = Json(serde_json::json!({ "error": format!("{error:#}") }));
+                    return (axum::http::StatusCode::NOT_FOUND, body).into_response();
+                }
+            }
+        }
+    };
+    // The raw rest of the path, so percent-encoded segments reach the integration unchanged.
+    let rest = req
+        .uri()
+        .path()
+        .splitn(4, '/')
+        .nth(3)
+        .unwrap_or("")
+        .to_owned();
+    let query = req
+        .uri()
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    *req.uri_mut() = format!("/{rest}{query}")
+        .parse()
+        .expect("a path from a valid URI");
+    // Our own route's path parameters must not reach the integration's extractors; a WebSocket upgrade must.
+    let upgrade = req.extensions_mut().remove::<hyper::upgrade::OnUpgrade>();
+    *req.extensions_mut() = Default::default();
+    if let Some(upgrade) = upgrade {
+        req.extensions_mut().insert(upgrade);
+    }
+    router
+        .oneshot(req)
+        .await
+        .unwrap_or_else(|never| match never {})
 }
 
 // shortcut: response bodies are described as plain JSON objects; derive ToSchema on the core types when a typed client needs them.
@@ -342,6 +409,25 @@ mod tests {
             get("/integrations").await.unwrap().status(),
             StatusCode::UNAUTHORIZED
         );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_project_is_not_found() {
+        // SAFETY: no other test reads the projects file.
+        unsafe { std::env::set_var("PDE_PROJECTS_FILE", "/nonexistent/projects.json") };
+        let app = Router::new().route(
+            "/projects/{slug}/{*rest}",
+            axum::routing::any(super::project),
+        );
+        let req = Request::get("/projects/nope/integrations")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("unknown project nope"));
     }
 
     #[tokio::test]
