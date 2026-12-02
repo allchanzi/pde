@@ -471,17 +471,22 @@ async function start() {
     else show(app);
   });
   const bar = document.getElementById("bar");
-  if (!slug) {
-    bar.append(h("span", { class: "brand" }, "PDE"));
+  const pick = () => {
+    bar.replaceChildren(h("span", { class: "brand" }, "PDE"));
     document.querySelector("#status .where").textContent = "projects";
     current = picker;
-    return picker.mount(document.getElementById("main"));
-  }
+    picker.mount(document.getElementById("main"));
+  };
+  if (!slug) return pick();
   project = slug;
   status(`Starting the integrations in ${slug}…`);
   try {
     names = await api("/integrations");
   } catch (error) {
+    // An unknown project (or an old #integration link) falls back to the picker.
+    project = "";
+    history.replaceState(null, "", location.pathname);
+    pick();
     return fail(error);
   }
   bar.append(
