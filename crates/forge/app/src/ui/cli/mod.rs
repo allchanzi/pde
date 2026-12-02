@@ -1,6 +1,5 @@
 //! Command line: one subcommand per operation the TUI offers, on top of
 //! `forge_core::work`. Human-readable output by default, JSON with `--json`.
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::thread;
@@ -122,11 +121,6 @@ pub enum Command {
         /// Send it. Without --yes nothing is written.
         #[arg(long)]
         yes: bool,
-    },
-    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
-    Serve {
-        #[arg(long, default_value = "127.0.0.1:7880")]
-        addr: SocketAddr,
     },
 }
 
@@ -336,7 +330,6 @@ pub fn run(args: Args, dir: &Path) -> Result<()> {
             }
             execute(&env, spec, values)
         }
-        Command::Serve { .. } => unreachable!("serve is handled in main"),
     }
 }
 
@@ -492,11 +485,5 @@ mod tests {
         let tui = Args::try_parse_from(["gtui", "."]).unwrap();
         assert_eq!(tui.path, Some(PathBuf::from(".")));
         assert!(Args::try_parse_from(["gtui", "list", "issues", "-f", "nokey"]).is_err());
-        let Some(Command::Serve { addr }) =
-            Args::try_parse_from(["gtui", "serve"]).unwrap().command
-        else {
-            panic!("expected serve");
-        };
-        assert_eq!(addr.to_string(), "127.0.0.1:7880");
     }
 }

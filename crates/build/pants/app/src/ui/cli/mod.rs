@@ -1,6 +1,6 @@
 //! Subcommands: one per operation the TUI offers, printed for people or as JSON.
 
-use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
+use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use pants_core::{
@@ -13,7 +13,7 @@ use serde::Serialize;
 #[command(
     name = "pantsui",
     version,
-    about = "Explore and run a Pants repository: TUI, CLI and HTTP API"
+    about = "Explore and run a Pants repository: TUI and CLI"
 )]
 pub struct Cli {
     /// Repository root; defaults to the current directory. Without a command, opens the TUI.
@@ -52,11 +52,6 @@ pub enum Command {
         /// Run a mutating goal (fmt, tailor, …) without asking.
         #[arg(long, short)]
         yes: bool,
-    },
-    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
-    Serve {
-        #[arg(long, default_value = "127.0.0.1:8484")]
-        addr: SocketAddr,
     },
 }
 
@@ -139,36 +134,8 @@ pub fn run(root: PathBuf, command: Command, json: bool) -> ExitCode {
                 .run_goal_streaming(&goal, &specs, |event| print_event(json, event))
                 .map(|(success, _, _)| success),
         },
-        Command::Serve { addr } => return serve(client, addr),
     };
     finish(result)
-}
-
-fn serve(client: PantsClient, addr: SocketAddr) -> ExitCode {
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(error) => return fail(error),
-    };
-    runtime.block_on(async {
-        let listener = match tokio::net::TcpListener::bind(addr).await {
-            Ok(listener) => listener,
-            Err(error) => return fail(error),
-        };
-        let (token, path) = match server_kit::token() {
-            Ok(token) => token,
-            Err(error) => return fail(error),
-        };
-        eprintln!("pantsui API on http://{addr}; token in {}", path.display());
-        match axum::serve(
-            listener,
-            server_kit::protect(pants_api::router(client), &token),
-        )
-        .await
-        {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => fail(error),
-        }
-    })
 }
 
 fn print<T: Serialize + ?Sized>(json: bool, value: &T, human: impl FnOnce()) {
@@ -225,11 +192,6 @@ mod tests {
         assert!(matches!(
             cli.command,
             Some(Command::Targets { refresh: true })
-        ));
-        let cli = Cli::parse_from(["pantsui", "serve"]);
-        assert!(matches!(
-            cli.command,
-            Some(Command::Serve { addr }) if addr.ip().is_loopback()
         ));
     }
 }

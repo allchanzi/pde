@@ -6,28 +6,19 @@ members = [
     "crates/tui-kit/tuikit",
     "crates/tui-kit/whichkey",
     "crates/workspace/core",
-    "crates/workspace/api",
     "crates/workspace/app",
     "crates/agents/core",
-    "crates/agents/api",
     "crates/agents/app",
     "crates/build/pants/core",
-    "crates/build/pants/api",
     "crates/build/pants/app",
     "crates/forge/core",
-    "crates/forge/api",
     "crates/forge/app",
     "crates/http/bruno/core",
-    "crates/http/bruno/api",
     "crates/http/bruno/app",
     "crates/monitoring/sentry/core",
-    "crates/monitoring/sentry/api",
     "crates/monitoring/sentry/app",
     "crates/notes/notion/core",
-    "crates/notes/notion/api",
     "crates/notes/notion/app",
-    "crates/server/kit",
-    "crates/server/app",
 ]
 
 [workspace.package]
@@ -41,20 +32,12 @@ repository = "https://github.com/allchanzi/pde"
 [workspace.dependencies]
 # integrations
 workspace-core = { path = "crates/workspace/core" }
-workspace-api = { path = "crates/workspace/api" }
 agents-core = { path = "crates/agents/core" }
-agents-api = { path = "crates/agents/api" }
 pants-core = { path = "crates/build/pants/core" }
-pants-api = { path = "crates/build/pants/api" }
 forge-core = { path = "crates/forge/core" }
-forge-api = { path = "crates/forge/api" }
 bruno-core = { path = "crates/http/bruno/core" }
-bruno-api = { path = "crates/http/bruno/api" }
 sentry-core = { path = "crates/monitoring/sentry/core" }
-sentry-api = { path = "crates/monitoring/sentry/api" }
 notion-core = { path = "crates/notes/notion/core" }
-notion-api = { path = "crates/notes/notion/api" }
-server-kit = { path = "crates/server/kit" }
 # TUI kit
 panels = { path = "crates/tui-kit/panels" }
 rustline = { path = "crates/tui-kit/rustline" }
@@ -62,11 +45,8 @@ tuikit = { path = "crates/tui-kit/tuikit" }
 whichkey = { path = "crates/tui-kit/whichkey" }
 # external
 anyhow = "1"
-axum = "0.8"
-hyper = "1"
 clap = { version = "4", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["osc52"] }
-http-body-util = "0.1"
 itertools = "0.14"
 libc = "0.2"
 portable-pty = "0.9"
@@ -79,14 +59,6 @@ serde_yaml = "0.9"
 signal-hook = "0.3"
 strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
-tokio-stream = "0.1"
-# tests: a WebSocket client for the session bridge (both already come with axum's ws)
-tokio-tungstenite = "0.29"
-futures-util = "0.3"
-tower = { version = "0.5", features = ["util"] }
-utoipa = "6"
-utoipa-axum = "0.3"
 tui-term = "=0.3.4"
 unicode-width = "0.2"
 vt100 = "=0.16.2"

@@ -14,17 +14,13 @@ name = "rtui"
 path = "src/main.rs"
 
 [dependencies]
-server-kit.workspace = true
 bruno-core.workspace = true
-bruno-api.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 clap.workspace = true
-axum.workspace = true
-tokio.workspace = true
 ratatui-textarea.workspace = true
 rustline.workspace = true
 whichkey.workspace = true

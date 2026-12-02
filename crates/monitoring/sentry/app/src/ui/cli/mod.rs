@@ -1,9 +1,7 @@
-//! `sentui <command>`: one subcommand per core operation, plus `serve` for the HTTP API.
+//! `sentui <command>`: one subcommand per core operation.
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
@@ -70,12 +68,6 @@ pub enum Command {
     Resolve { org: String, issue: String },
     /// Unresolve an issue
     Unresolve { org: String, issue: String },
-    /// Serve the HTTP API (JSON + SSE)
-    Serve {
-        /// Keep it on localhost; every request needs the token in ~/.local/state/pde/api-token
-        #[arg(long, default_value = "127.0.0.1:8787")]
-        addr: SocketAddr,
-    },
 }
 
 /// Auth, client and the frame locator inputs, as the TUI builds them.
@@ -214,7 +206,6 @@ pub fn run(command: Command, json: bool) -> anyhow::Result<()> {
         }
         Command::Resolve { org, issue } => set_status(&s, &org, &issue, "resolved", json),
         Command::Unresolve { org, issue } => set_status(&s, &org, &issue, "unresolved", json),
-        Command::Serve { addr } => serve(s, addr),
     }
 }
 
@@ -224,32 +215,6 @@ fn set_status(s: &Ctx, org: &str, issue: &str, status: &str, json: bool) -> anyh
     emit(json, &serde_json::json!({ "status": status }), |_| {
         println!("{issue}: {status}")
     })
-}
-
-fn serve(s: Ctx, addr: SocketAddr) -> anyhow::Result<()> {
-    let state = sentry_api::AppState {
-        client: s.client.clone(),
-        host: s.host,
-        config: s.config,
-        root: s.root,
-    };
-    let runtime = tokio::runtime::Runtime::new()?;
-    let result = runtime.block_on(async {
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("cannot bind {addr}"))?;
-        let (token, path) = server_kit::token()?;
-        eprintln!("sentui API on http://{addr}; token in {}", path.display());
-        axum::serve(
-            listener,
-            server_kit::protect(sentry_api::router(state), &token),
-        )
-        .await?;
-        anyhow::Ok(())
-    });
-    drop(runtime);
-    // s.client is dropped here, outside the runtime, as reqwest::blocking requires.
-    result
 }
 
 #[cfg(test)]
@@ -267,8 +232,6 @@ mod tests {
         let cli = Cli::try_parse_from(["sentui", "some/dir"]).unwrap();
         assert_eq!(cli.dir, Some(PathBuf::from("some/dir")));
         assert!(cli.command.is_none());
-        let cli = Cli::try_parse_from(["sentui", "serve"]).unwrap();
-        assert!(matches!(cli.command, Some(Command::Serve { addr }) if addr.ip().is_loopback()));
         assert!(
             Cli::try_parse_from(["sentui", "issues", "acme", "web", "--period", "2y"]).is_err()
         );

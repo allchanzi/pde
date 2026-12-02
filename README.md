@@ -81,8 +81,8 @@ Machine-local choices live in `~/.config/pde/prefs` and optional local override 
 ```
 pde/
 ├── Cargo.toml          One Cargo workspace for every crate below
-├── crates/             Every integration has core (no UI), api (HTTP: JSON + SSE) and app
-│   │                   (binary: TUI without arguments, CLI subcommands, `serve`)
+├── crates/             Every integration has core (no UI) and app
+│   │                   (binary: TUI without arguments, CLI subcommands)
 │   ├── workspace/      Projects, layouts, sessions, worktrees     → `pde-tui`
 │   ├── agents/         Agent terminal workspace, design workflow  → `fleetui`
 │   ├── forge/          GitHub and GitLab through gh and glab      → `gtui`
@@ -105,7 +105,7 @@ pde/
 └── install.sh          App installer + selected preset runner
 ```
 
-### `pde-tui` CLI and HTTP API
+### `pde-tui` CLI
 
 `pde-tui` with no command opens the TUI (`--root` / `$PDE_ROOT` still apply). Subcommands
 run the same operations without the UI; add `--json` for JSON (JSON lines while streaming):
@@ -124,97 +124,7 @@ pde-tui delete-project <slug>
 pde-tui delete-worktree <slug> <branch>
 pde-tui kill-session <session>
 pde-tui update
-pde-tui serve [--addr 127.0.0.1:7878]
 ```
-
-`serve` binds to `127.0.0.1` by default; keep it on localhost. Every request needs the PDE API token
-(`Authorization: Bearer <token>`, or `?token=<token>` for a browser WebSocket), created on first use in
-`~/.local/state/pde/api-token` (mode 0600) and shared by every integration's `serve`.
-
-Requests with a non-localhost `Host` header get 403, and every POST must send `Content-Type: application/json` (otherwise 415), so other websites open in your browser can't call the API.
-Reads are JSON `GET`s: `/projects`, `/projects/{slug}`, `/projects/{slug}/branches`,
-`/presets`, `/sessions`. Actions are `POST`s that answer with Server-Sent Events
-(`step` and `output` events, then a final `done` or `error`): `/projects` (body:
-`{"name", "path"?, "base_branch"?, "multiplexer"?, "capabilities"?, "preset"?}`),
-`/projects/{slug}/delete`, `/projects/{slug}/worktrees` (`{"branch", "new_branch"?}`),
-`/projects/{slug}/worktrees/delete` (`{"branch"}`), `/sessions/kill` (`{"session"}`) and
-`/update`. Opening a worktree over HTTP prepares it, but the multiplexer attach needs a
-terminal, so that stream ends with an `error`.
-
-### `pde serve`: every API on one port
-
-```bash
-pde serve [DIR] [--addr 127.0.0.1:7870]
-```
-
-One server for a web front end: each installed integration's API under its own prefix, for the
-project in `DIR` (default: the current directory), behind the same token. `GET /integrations` lists the
-prefixes that started, for example `["workspace","forge","agents","bruno","sentry"]`; the routes
-below a prefix are the ones that integration's own `serve` documents (`/forge/hosts`,
-`/agents/sessions/{id}/attach`, …). An integration that cannot start (no credentials, no
-`pants.toml`) is left out with a warning on stderr.
-
-`GET /openapi.json` describes every route that started (OpenAPI 3.1, operation ids such as
-`forge_list`, usable by client generators) and `/docs?token=<token>` opens it in Swagger UI, which
-sends the token as a header on every call. Swagger UI loads from a pinned CDN URL, so the browser
-needs internet. Responses are described as plain JSON objects for now; SSE and WebSocket routes
-are documented but cannot be tried from Swagger UI.
-
-### Web UI
-
-`pde serve` also serves a web UI at `/` that looks and works like the TUIs: dark bordered panes,
-the TUIs' keys (numbers or Tab pick a pane, `j`/`k`/`Enter`/`Esc`, `/` and `n`/`N` to find) and
-the same Space menu as each TUI. `g` then a letter switches integrations and `?` lists the keys of
-the current one. It asks once for the token and keeps it in the browser.
-
-It opens on the registered projects: Enter on one starts the integrations in that project's
-directory (`/projects/<slug>/<integration>/...` on the API), so only what the project has shows up:
-pants in a Pants repo, not in a Cargo one. The bar names the project; click it or `g P` to pick
-another.
-
-A project's bar has the tabs its zellij session would have (`projects tabs <slug>` reads its layout),
-without zellij: a tab running fleetui, gtui, rtui, pantsui, sentui or ntui shows that integration's
-web UI; any other tab (the shell, `nvim .`, `lazygit`, `lazydocker`) runs its command in a terminal
-on the page, in the project's directory. A terminal tab keeps running while you switch tabs;
-`Ctrl+]` leaves it (then `g` switches tabs, Enter goes back in). Integrations no tab runs come
-after the layout's tabs. It covers:
-
-- **workspace**: projects, workspaces, project and global sessions; Enter/`o` opens a project
-  as its tabs, and a worktree or session in a live terminal on the page (`projects open`, `tmux`/`zellij attach` run
-  in a PTY; `Ctrl+]` goes back and the session keeps running), `a` adds a project or worktree,
-  `b` opens a branch as a worktree, `d` deletes or kills, `u` updates, `v` shows details.
-- **forge**: the six views (`1`–`6`), list and detail with sections, actions with their forms and
-  live log (`a`, Space Space), filters (`f`, Space F), search (`/`), pages (`n`/`p`), another
-  repository (`R`) and `o` to open in the browser.
-- **agents**: recorded sessions and a live terminal on a running one (Enter attaches, `Ctrl+]`
-  leaves the terminal, `d` detaches and the agent keeps running, `S` stops it), and the design
-  workflow (Space w): findings (`a`/`d`/`u`/`r`/`c`/`x`/`e`/`f`), tasks (`p`/`r`/`s`/`m`/`d`),
-  `W`/`R`/`A`/`I`, and the other steps under Space Space.
-- **pants**: goals, targets with views (`v`), live runs (`t`, `A`, affected `a`/`T`), refresh `R`.
-- **bruno**: environments, collections and requests, send (`s`) with prompts for missing variables
-  and a confirmation for danger environments, curl (`c`), secrets (`S`), variables (`v`), copy (`y`/`Y`).
-- **sentry**: projects, issues with filters (`F`), the open issue's event and its sections (Space d),
-  resolve (`s`), events (`J`/`K`), open (`o`) and yank (`y`).
-- **notion**: inbox, pinned, recent, workspace and data sources, items, pages with expandable blocks,
-  to-dos (`x`), new items (`a`, Space n), pins (Space p) and the inbox (Space ,).
-
-Editing a project's layout, bruno's request fields and mappings, and notion filters stay in the
-TUIs. The terminal (xterm.js) loads from a pinned CDN URL, so the browser needs internet.
-
-### `pde mcp`: the same operations as MCP tools
-
-Every operation above is also an MCP tool named by its operation id (`forge_list`,
-`workspace_open_worktree`, …); a call goes through the same routes as HTTP. Reads are marked
-read-only and writes destructive, so clients ask before them; actions that need `"confirm": true`
-over HTTP need it here too. The WebSocket attach and the `GET` event streams are not tools; an
-action's event stream comes back whole when it ends.
-
-```bash
-claude mcp add pde -- pde mcp ~/my-project     # stdio, for a client on this machine
-```
-
-A running `pde serve` also answers MCP at `POST /mcp` (Streamable HTTP, JSON replies) with the same
-token, for clients on another machine through an SSH tunnel.
 
 ---
 

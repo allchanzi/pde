@@ -1,5 +1,4 @@
-//! Command line over the design workflow stored on disk, and `serve` for the
-//! HTTP API. Live agent sessions belong to the TUI and are not reachable here.
+//! Command line over the design workflow stored on disk. Live agent sessions belong to the TUI and are not reachable here.
 //! Steps that use provider allowance or change files need `--yes`, like the
 //! TUI asks before them. Ctrl+C stops the jobs this command started.
 use agents_core::{
@@ -141,13 +140,6 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// Serve the HTTP API on localhost: live agent sessions (WebSocket) and the
-    /// project's design workflow (JSON and Server-Sent Events). Needs the token
-    /// in $XDG_STATE_HOME/pde/api-token.
-    Serve {
-        #[arg(long, default_value = "127.0.0.1:7881")]
-        addr: String,
-    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -194,9 +186,6 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
         Some(path) => path,
         None => std::env::current_dir()?,
     };
-    if let Command::Serve { addr } = &cli.command {
-        return serve(&project, addr);
-    }
     let mut runner = Runner::open(&project)?;
     let json = cli.json;
     let show = |value: serde_json::Value, text: String| {
@@ -383,20 +372,7 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
             }
             return follow(runner, json);
         }
-        Command::Serve { .. } => unreachable!("served above"),
     }
-    Ok(())
-}
-
-/// Serve sessions always, and the workflow when no other Fleetui has the project open.
-fn serve(project: &std::path::Path, addr: &str) -> crate::Result<()> {
-    let (token, path) = server_kit::token()?;
-    let app = server_kit::protect(agents_api::for_project(project)?, &token);
-    eprintln!(
-        "fleetui: serving on http://{addr}; token in {}",
-        path.display()
-    );
-    server_kit::serve(addr, app)?;
     Ok(())
 }
 
@@ -530,8 +506,6 @@ mod tests {
                 yes: true
             }
         ));
-        let cli = Cli::try_parse_from(["fleetui", "serve"]).unwrap();
-        assert!(matches!(cli.command, Command::Serve { addr } if addr == "127.0.0.1:7881"));
         assert!(is_command(&["show".into()]));
         assert!(!is_command(&["--cwd".into(), "x".into()]));
         assert!(!is_command(&[]));

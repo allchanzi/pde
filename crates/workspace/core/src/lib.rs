@@ -1,5 +1,5 @@
 //! PDE domain logic without any UI: projects, layouts, workspaces, worktrees and the
-//! external commands that act on them. The TUI, CLI and HTTP API are thin front ends.
+//! external commands that act on them. The TUI and CLI are thin front ends.
 
 pub mod create_project;
 pub mod process;

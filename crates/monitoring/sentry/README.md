@@ -53,35 +53,12 @@ sentui resolve ORG ISSUE_ID       # or: unresolve
 
 Token, host and config are read as for the TUI. The token is never printed.
 
-## HTTP API
-
-```sh
-sentui serve                      # http://127.0.0.1:8787; --addr to change
-```
-
-Every request needs the PDE API token from `~/.local/state/pde/api-token` (`Authorization: Bearer …` or `?token=…`); it binds to localhost by default. Responses never contain the token.
-Errors are `{"error": "..."}` with the matching status (401, 403, 404, 429, 502).
-
-| Method | Path | Returns |
-| --- | --- | --- |
-| GET | `/orgs` | organizations |
-| GET | `/orgs/{org}/projects` | projects |
-| GET | `/orgs/{org}/projects/{project}/environments` | environments |
-| GET | `/orgs/{org}/projects/{project}/issues?query=&environment=&period=&sort=&cursor=` | `{issues, next}` |
-| GET | `/orgs/{org}/projects/{project}/events/{id}` | parsed event |
-| GET | `/orgs/{org}/issues/{id}/events` | `[[event id, date], …]` newest first |
-| GET | `/orgs/{org}/issues/{id}/open` | SSE: `event`, `event_ids`, then `done` or `error` |
-| POST | `/orgs/{org}/issues/{id}/status` | body `{"status": "resolved"\|"unresolved"}` |
-
-Requests with a non-localhost `Host` header get 403, and every POST must send `Content-Type: application/json` (otherwise 415), so other websites open in your browser can't call the API.
-
 ## Layout
 
 | Crate | Contents |
 | --- | --- |
 | `crates/monitoring/sentry/core` | Sentry client, auth and config, event parsing, the operations above. No UI. |
-| `crates/monitoring/sentry/api` | `router(AppState) -> axum::Router` over core |
-| `app` | the `sentui` binary: `ui/tui` (as before), `ui/cli`, `serve` |
+| `app` | the `sentui` binary: `ui/tui` (as before), `ui/cli` |
 
 Install from the PDE checkout: `./install.sh sentry`.
 

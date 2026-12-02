@@ -9,9 +9,7 @@ name = "ntui"
 path = "src/main.rs"
 
 [dependencies]
-server-kit.workspace = true
 notion-core.workspace = true
-notion-api.workspace = true
 anyhow.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true
@@ -20,6 +18,4 @@ rustline.workspace = true
 whichkey.workspace = true
 panels.workspace = true
 tuikit.workspace = true
-axum.workspace = true
-tokio.workspace = true
 clap.workspace = true
