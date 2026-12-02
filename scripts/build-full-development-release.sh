@@ -75,7 +75,6 @@ cargo build --release --locked --workspace --manifest-path "$SOURCES/pde/Cargo.t
 cp -a "$SOURCES/pde" "$BUNDLE/pde"
 mkdir -p "$BUNDLE/pde/target/release"
 install -m 0755 "$BUILD_TARGET/release/pde-tui" "$BUNDLE/pde/target/release/pde-tui"
-install -m 0755 "$BUILD_TARGET/release/pde-server" "$BUNDLE/pde/target/release/pde-server"
 for binary in "${BINARIES[@]}"; do
   install -m 0755 "$BUILD_TARGET/release/$binary" "$BUNDLE/bin/$binary"
 done

@@ -1,5 +1,5 @@
 //! The design workflow with its job owner, for front ends without a screen
-//! (CLI, HTTP API). The TUI composes the same two parts in its app module.
+//! (CLI). The TUI composes the same two parts in its app module.
 //! Jobs belong to the process that started them: when it ends they stop, and
 //! the next open records any it could not finish as interrupted.
 use crate::contracts::{provider::Provider, workflow::JobEvent};

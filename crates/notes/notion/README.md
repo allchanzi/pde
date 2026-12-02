@@ -44,37 +44,11 @@ ntui pin <id> [--data-source]
 ntui set-inbox <data-source-id>
 ```
 
-## HTTP API
-
-`ntui serve` binds to `127.0.0.1:7341` (`--addr` to change). every request needs the PDE API token from `~/.local/state/pde/api-token` (`Authorization: Bearer …` or `?token=…`);
-keep it on localhost. Responses never contain the Notion token.
-
-| Method | Path | Body / query | Returns |
-| --- | --- | --- | --- |
-| GET | `/state` | | Inbox, pinned, recent |
-| GET | `/items` | `kind`, `arg`, `cursor` (kinds as in `ntui list`) | `{schema, items, next}` |
-| GET | `/items/stream` | `kind`, `arg` | SSE: one `page` event per page, then `done` or `error` |
-| GET | `/databases/{id}/data_source` | | data source ref |
-| GET | `/pages/{id}` | | Notion page object |
-| GET | `/blocks/{id}` | | parsed block |
-| GET | `/blocks/{id}/children` | `cursor` | `{blocks, next}` |
-| GET | `/data_sources/{id}/capture` | | `{props, skipped, schema}` |
-| POST | `/pages` | `{data_source_id?, values: {Name: ...}, body}` | created page (Inbox when no id) |
-| POST | `/blocks/{id}/toggle` | `{checked, last_edited}` | `{checked, last_edited}`, 409 if changed remotely |
-| POST | `/pages/{id}/toggle` | `{property, checked, last_edited}` | page, 409 if changed remotely |
-| POST | `/pins` | `{id, data_source}` | `{pinned}` |
-| POST | `/inbox` | `{id}` | state |
-
-Requests with a non-localhost `Host` header get 403, and every POST must send `Content-Type: application/json` (otherwise 415), so other websites open in your browser can't call the API.
-
-Notion errors map to 401, 404 (not shared), 409, 429 and 502 with `{"error": "..."}`.
-
 ## Layout
 
 ```
 crates/notes/notion/core   Notion client, state.json, items/page/capture operations (no UI deps)
-crates/notes/notion/api    axum router over core: JSON and SSE
-app                the binary: no subcommand -> TUI (src/ui/tui), subcommands -> CLI (src/ui/cli), serve -> API
+app                the binary: no subcommand -> TUI (src/ui/tui), subcommands -> CLI (src/ui/cli)
 ```
 
 Install from the PDE checkout: `./install.sh notion`.

@@ -54,7 +54,6 @@ fn run() -> Result<()> {
     let dir = start_dir(args.path.clone())?;
     match args.command {
         None => {}
-        Some(ui::cli::Command::Serve { addr }) => return serve(addr, dir),
         Some(_) => return ui::cli::run(args, &dir),
     }
     let app = App::new(Start {
@@ -65,20 +64,6 @@ fn run() -> Result<()> {
     let result = event_loop(&mut terminal, app);
     leave(&mut terminal)?;
     result
-}
-
-/// `gtui serve`: the HTTP API, on localhost unless `--addr` says otherwise.
-fn serve(addr: std::net::SocketAddr, dir: PathBuf) -> Result<()> {
-    let runtime = tokio::runtime::Runtime::new().context("failed to start the runtime")?;
-    runtime.block_on(async {
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("cannot listen on {addr}"))?;
-        let (token, path) = server_kit::token()?;
-        eprintln!("gtui: API on http://{addr}; token in {}", path.display());
-        let router = server_kit::protect(forge_api::router(forge_api::ApiState { dir }), &token);
-        axum::serve(listener, router).await.context("server failed")
-    })
 }
 
 fn enter() -> Result<Term> {

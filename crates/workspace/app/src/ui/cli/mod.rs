@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, path::Path, path::PathBuf};
+use std::{path::Path, path::PathBuf};
 
 use anyhow::{Result, anyhow};
 use clap::{Parser, Subcommand};
@@ -73,11 +73,6 @@ pub enum Command {
     KillSession { session: String },
     /// Update PDE, rtui and pantsui
     Update,
-    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
-    Serve {
-        #[arg(long, default_value = "127.0.0.1:7878")]
-        addr: SocketAddr,
-    },
 }
 
 pub fn run(root: &Path, command: Command, json: bool) -> Result<()> {
@@ -191,17 +186,6 @@ pub fn run(root: &Path, command: Command, json: bool) -> Result<()> {
             streamed(root, &workspace::kill_session_command(&session), json)
         }
         Command::Update => streamed(root, &workspace::update_command(), json),
-        Command::Serve { addr } => tokio::runtime::Runtime::new()?.block_on(async {
-            let listener = tokio::net::TcpListener::bind(addr).await?;
-            let (token, path) = server_kit::token()?;
-            eprintln!(
-                "Serving the PDE API on http://{addr}; token in {}",
-                path.display()
-            );
-            let app = workspace_api::router(root.to_path_buf());
-            axum::serve(listener, server_kit::protect(app, &token)).await?;
-            Ok(())
-        }),
     }
 }
 
@@ -305,11 +289,5 @@ mod tests {
             })
         );
         assert!(Args::try_parse_from(["pde-tui", "open", "demo", "--new", "x"]).is_err());
-        let Some(Command::Serve { addr }) =
-            Args::try_parse_from(["pde-tui", "serve"]).unwrap().command
-        else {
-            panic!("expected serve");
-        };
-        assert!(addr.ip().is_loopback());
     }
 }

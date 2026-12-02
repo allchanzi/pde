@@ -70,11 +70,6 @@ pub enum Command {
     },
     /// Use a data source as the Inbox
     SetInbox { data_source_id: String },
-    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
-    Serve {
-        #[arg(long, default_value = "127.0.0.1:7341")]
-        addr: std::net::SocketAddr,
-    },
 }
 
 fn name_value(s: &str) -> Result<(String, String), String> {
@@ -268,17 +263,6 @@ pub fn run(command: Command, json: bool) -> anyhow::Result<()> {
                 format!("Inbox is now {}", r.title)
             });
         }
-        Command::Serve { addr } => {
-            // Built and finally dropped outside the runtime, as reqwest's blocking client requires.
-            let client = client()?;
-            let (token, path) = server_kit::token()?;
-            let app = server_kit::protect(notion_api::router(client.clone()), &token);
-            tokio::runtime::Runtime::new()?.block_on(async move {
-                let listener = tokio::net::TcpListener::bind(addr).await?;
-                eprintln!("ntui API on http://{addr}; token in {}", path.display());
-                axum::serve(listener, app).await
-            })?;
-        }
     }
     Ok(())
 }
@@ -299,8 +283,6 @@ mod tests {
         );
         let cli = Cli::try_parse_from(["ntui", "--capture"]).unwrap();
         assert!(cli.capture && cli.command.is_none());
-        let cli = Cli::try_parse_from(["ntui", "serve"]).unwrap();
-        assert!(matches!(cli.command, Some(Command::Serve { addr }) if addr.ip().is_loopback()));
         assert!(Cli::try_parse_from(["ntui", "add", "--set", "novalue"]).is_err());
     }
 }

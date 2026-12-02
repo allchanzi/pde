@@ -130,29 +130,6 @@ fn core_has_no_ui_and_no_front_end() {
             "agents-core depends on {name}"
         );
     }
-    // The API is a front end over core only: no TUI crates, no binary crate.
-    let api = crates().join("api");
-    let manifest = fs::read_to_string(api.join("Cargo.toml")).unwrap();
-    for name in [
-        "ratatui",
-        "crossterm",
-        "tuikit",
-        "panels",
-        "whichkey",
-        "rustline",
-        "clap",
-    ] {
-        assert!(!manifest.contains(name), "agents-api depends on {name}");
-    }
-    for file in sources(&api.join("src")) {
-        let code = compact(&file);
-        assert!(
-            !code.contains("agents::"),
-            "{} names the binary",
-            file.display()
-        );
-        assert!(!code.contains("ratatui::") && !code.contains("crossterm::"));
-    }
 }
 
 #[test]

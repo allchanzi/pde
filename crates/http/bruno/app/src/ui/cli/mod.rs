@@ -1,9 +1,8 @@
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bruno_core::bruno::model::Auth;
 use bruno_core::send::Event;
 use bruno_core::workspace::{Selection, Workspace};
@@ -129,11 +128,6 @@ pub enum Command {
         /// Confirm a send to an environment marked `danger`.
         #[arg(long, short)]
         yes: bool,
-    },
-    /// Serve the HTTP API (JSON and SSE) on localhost; needs the token in ~/.local/state/pde/api-token.
-    Serve {
-        #[arg(long, default_value = "127.0.0.1:7879")]
-        addr: SocketAddr,
     },
 }
 
@@ -283,7 +277,6 @@ pub fn run(workspace: Workspace, command: Command, json: bool) -> Result<ExitCod
                 return Ok(ExitCode::FAILURE);
             }
         }
-        Command::Serve { addr } => serve(workspace, addr)?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -334,27 +327,6 @@ fn print<T: Serialize>(json: bool, value: &T, text: impl FnOnce()) -> Result<()>
     Ok(())
 }
 
-fn serve(workspace: Workspace, addr: SocketAddr) -> Result<()> {
-    let runtime = tokio::runtime::Runtime::new().context("starting the async runtime")?;
-    runtime.block_on(async {
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("binding {addr}"))?;
-        let (token, path) = server_kit::token()?;
-        eprintln!(
-            "rtui API on http://{addr} · {} · token in {}",
-            workspace.status,
-            path.display()
-        );
-        axum::serve(
-            listener,
-            server_kit::protect(bruno_api::router(workspace), &token),
-        )
-        .await
-        .context("serving the API")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,11 +366,5 @@ mod tests {
         let rooted = Args::try_parse_from(["rtui", "some/dir", "collections"]).unwrap();
         assert_eq!(rooted.root, PathBuf::from("some/dir"));
         assert!(matches!(rooted.command, Some(Command::Collections)));
-
-        let serve = Args::try_parse_from(["rtui", "serve"]).unwrap();
-        let Some(Command::Serve { addr }) = serve.command else {
-            panic!("serve expected");
-        };
-        assert!(addr.ip().is_loopback());
     }
 }

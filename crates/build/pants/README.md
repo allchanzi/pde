@@ -48,32 +48,6 @@ pantsui test tests/api:tests     # streams output; exit code follows pants
 pantsui goal lint src::          # mutating goals (fmt, tailor, …) need --yes
 ```
 
-### HTTP API
-
-```bash
-pantsui serve                    # http://127.0.0.1:8484, --addr to change
-```
-
-Every request needs the PDE API token from `~/.local/state/pde/api-token` (`Authorization: Bearer …` or `?token=…`); it binds to localhost by default. It only runs goals Pants reports
-and target addresses (never anything starting with `-`), nothing else.
-
-| Method | Path | Returns |
-|---|---|---|
-| GET | `/goals` | goals with their flags |
-| GET | `/version` | Pants version |
-| GET | `/targets` | targets with cached test status |
-| POST | `/targets/refresh` | targets, after dropping the cache |
-| GET | `/targets/affected?spec=` | affected test targets |
-| GET | `/targets/dependencies?spec=` | dependency addresses |
-| GET | `/sub-projects` | folders with target and test counts |
-| POST | `/targets/test` `{"spec"}` | SSE run of `pants test` |
-| POST | `/goals/run` `{"goal","specs","confirm"}` | SSE run of a goal; mutating goals need `"confirm": true`, interactive ones are refused |
-
-Requests with a non-localhost `Host` header get 403, and every POST must send `Content-Type: application/json` (otherwise 415), so other websites open in your browser can't call the API.
-
-Runs stream SSE events `stdout` / `stderr` (`{"line"}`), then `done` (`{"success","exit_code"}`),
-or `error` (`{"message"}`) when pants could not run.
-
 ### Keys
 
 | Key | Action |
@@ -124,9 +98,8 @@ crates/
   pants-core/   Pants domain: no terminal, CLI or HTTP dependencies
     shared/pants/   command runner (with line streaming), JSON parsing, target cache, models, errors
     features/       goal kinds, run events/history items, target model + parsing, sub-projects
-  pants-api/    `router(PantsClient) -> axum::Router`: JSON reads, SSE runs
   pantsui/        the only binary
-    main.rs         no command -> TUI; commands -> CLI; `serve` -> API
+    main.rs         no command -> TUI; commands -> CLI
     ui/tui/         app, event loop, panels, keys, themes, terminal handling
     ui/cli/         clap subcommands
 ```
@@ -135,7 +108,7 @@ Each slice renders its own panel (and its internal layout when active); the shel
 
 ## Tech stack
 
-`ratatui` · `crossterm` · `clap` · `axum` / `tokio` (API only) · `serde` / `serde_json`
+`ratatui` · `crossterm` · `clap` · `serde` / `serde_json`
 
 ## Development
 

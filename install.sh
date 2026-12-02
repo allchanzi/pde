@@ -371,10 +371,6 @@ if ensure_rust; then
   done
   echo "🦀 Building PDE TUI and integrations: ${INTEGRATIONS[*]:-none}..."
   cargo build --release --manifest-path "$CONFIG_DIR/Cargo.toml" "${packages[@]}"
-  # `pde serve` hosts the API of each installed integration.
-  features="${INTEGRATIONS[*]+${INTEGRATIONS[*]}}"
-  cargo build --release --manifest-path "$CONFIG_DIR/Cargo.toml" -p pde-server \
-    --no-default-features --features "${features// /,}"
   ln -sf "$CONFIG_DIR/target/release/pde-tui" "$BIN_DIR/pde-tui"
   for integration in ${INTEGRATIONS[@]+"${INTEGRATIONS[@]}"}; do
     binary="$(binary_of "$integration")"

@@ -9,16 +9,12 @@ name = "sentui"
 path = "src/main.rs"
 
 [dependencies]
-server-kit.workspace = true
 sentry-core.workspace = true
-sentry-api.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 clap.workspace = true
-axum.workspace = true
 # net: TcpListener for `serve`
-tokio = { workspace = true, features = ["net"] }
 crossterm.workspace = true
 ratatui.workspace = true
 rustline.workspace = true

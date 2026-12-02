@@ -1,4 +1,4 @@
-"""Self-checks: deleting the `main` worktree must never delete the main checkout; zellij layout tabs parse."""
+"""Self-check: deleting the `main` worktree must never delete the main checkout."""
 
 import importlib.machinery
 import importlib.util
@@ -32,27 +32,5 @@ with tempfile.TemporaryDirectory() as tmp:
 
     projects.delete_worktree(repo, "feat")
     assert not (Path(tmp) / "repo-feat").exists(), "linked worktree was not removed"
-
-layout = """layout {
-    default_tab_template {
-        pane size=1 borderless=true {
-            plugin location="tab-bar"
-        }
-        children
-    }
-    tab name="terminal" focus=true {
-        pane size="100%"
-    }
-    tab name="nvim" {
-        pane command="zsh" size="100%" {
-            args "-lc" "nvim .; exec \\"$SHELL\\" -l"
-        }
-    }
-}
-"""
-assert projects.zellij_layout_tabs(layout) == [
-    {"name": "terminal", "argv": None},
-    {"name": "nvim", "argv": ["zsh", "-lc", 'nvim .; exec "$SHELL" -l']},
-], projects.zellij_layout_tabs(layout)
 
 print("ok")

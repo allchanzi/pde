@@ -69,14 +69,13 @@ crates/forge/core/   knižnica bez UI: features/<slice> (context, repositories, 
                     branches, cicd, registry) volajú gh/glab; shared/ (identity, CLI runner,
                     zmluva riadkov a detailov doc.rs, action specs, filtre, lokálny stav);
                     work.rs skladá slices pre všetky front endy (zoznamy, Enter, akcie)
-crates/forge/api/    knižnica: `gtui_api::router(ApiState)` → axum Router, JSON + SSE
 app/                jediný binárny balík `gtui`
-  src/main.rs       bez príkazu → TUI, s príkazom → CLI, `serve` → API
+  src/main.rs       bez príkazu → TUI, s príkazom → CLI
   src/ui/tui/       panely, klávesy, formuláre, vstupné polia, téma, clipboard, renderovanie
   src/ui/cli/       clap príkazy
 ```
 
-Vertical Slice Architecture ostáva: slices sa navzájom nevolajú, `forge-core` nezávisí od ratatui/crossterm/tuikit/clap/axum (`cargo tree -p forge-core -e normal` ich neobsahuje). Inštalácia z PDE: `./install.sh forge`.
+Vertical Slice Architecture ostáva: slices sa navzájom nevolajú, `forge-core` nezávisí od ratatui/crossterm/tuikit/clap (`cargo tree -p forge-core -e normal` ich neobsahuje). Inštalácia z PDE: `./install.sh forge`.
 
 ## CLI
 
@@ -97,32 +96,3 @@ gtui run requests request:42 -a Comment --set body="Looks good" --yes   # pošle
 
 `run` bez `--yes` nič nezapíše; povinné polia a napísané potvrdenia (`--set confirm=…`) sa kontrolujú rovnako ako vo formulári. Akcie, ktoré odovzdávajú terminál (login do registry), ostávajú len v TUI. Overview (`overview`) ponúka akcie repozitára z `[2]` (Edit settings, Clone, New repository).
 
-## HTTP API
-
-```sh
-gtui serve                        # http://127.0.0.1:7880, --addr na zmenu
-```
-
-Bez autentifikácie, preto štandardne len na localhoste; server odmieta cudzí `Host` (DNS rebinding) a POST bez `Content-Type: application/json` (CSRF z prehliadača). Spoločné query parametre `/work/{view}`: `repo` (URL), `page`, `filters` (JSON objekt), `path` (JSON pole kľúčov ako pri `gtui show`). `{view}` je `overview`, `requests`, `issues`, `branches`, `cicd` alebo `registry`.
-
-| Metóda | Cesta | Výsledok |
-|---|---|---|
-| GET | `/hosts` | známe hosty |
-| GET | `/hosts/{host}/account` | login účtu |
-| GET | `/hosts/{host}/repos?page=&filters=` | repozitáre hostu |
-| GET | `/work/{view}?repo=&page=&filters=` | stránka riadkov |
-| GET | `/work/{view}/filters?repo=` | filtre a predvolené hodnoty |
-| GET | `/work/{view}/detail?…&path=` | detail (Enter po `path`) |
-| GET | `/work/{view}/actions?…&path=` | názvy akcií |
-| GET | `/work/{view}/actions/{name}?…&path=` | pripravený formulár, nič neposiela |
-| POST | `/work/{view}/actions/{name}?…&path=` | vykoná akciu; telo = hodnoty polí (JSON), odpoveď SSE |
-
-SSE udalosti: `log` (`{"text": …}`) počas behu, na konci `done` (výsledok) alebo `error` (`{"kind": …, "detail": …}`).
-
-```sh
-R='repo=https%3A%2F%2Fgithub.com%2Fteam%2Fapp'
-curl -s "http://127.0.0.1:7880/work/requests?$R&filters=%7B%22state%22%3A%22Closed%22%7D"
-curl -s "http://127.0.0.1:7880/work/requests/actions?$R&path=%5B%22request%3A42%22%5D"
-curl -N -X POST -H 'Content-Type: application/json' -d '{"body":"Looks good"}' \
-  "http://127.0.0.1:7880/work/requests/actions/Comment?$R&path=%5B%22request%3A42%22%5D"
-```

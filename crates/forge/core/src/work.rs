@@ -1,6 +1,6 @@
 //! Operations on one repository that the TUI composes from the slices: the
 //! lists of each work view, Enter on a row, and the named actions offered there.
-//! Plain functions so the TUI, the CLI and the HTTP API share them.
+//! Plain functions so the TUI and the CLI share them.
 use std::path::Path;
 use std::sync::mpsc::Sender;
 

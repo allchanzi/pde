@@ -116,42 +116,8 @@ rtui send shop users/get.bru -e Production --yes --json  # --yes confirms `dange
 `--var NAME=VALUE` gives a session value, like answering the TUI's missing-variable
 prompt. `send` masks sensitive response headers and known secret values; mapped
 secrets are resolved by the isolated helper exactly as in the TUI. Response mappings
-are not applied by the CLI or the API. A ROOT directory whose name equals a command
+are not applied by the CLI. A ROOT directory whose name equals a command
 (`collections`, `send`, …) must be given as `./collections`.
-
-### HTTP API
-
-```bash
-rtui serve                      # http://127.0.0.1:7879
-rtui serve --addr 127.0.0.1:9000
-```
-
-Every request needs the PDE API token from `~/.local/state/pde/api-token` (`Authorization: Bearer …` or `?token=…`).
-It binds to `127.0.0.1` by default; keep it there.
-It rejects foreign `Host` headers, and every `POST` must send
-`Content-Type: application/json`.
-
-| Method | Path | Returns |
-|---|---|---|
-| GET | `/collections` | collections |
-| GET | `/collections/{collection}/requests` | request list |
-| GET | `/collections/{collection}/request?request=ID` | one request, sensitive headers masked |
-| GET | `/collections/{collection}/environments` | environments, secret values masked |
-| GET | `/collections/{collection}/secrets?env=E` | secret names, references and status |
-| GET | `/collections/{collection}/variables?request=ID&env=E` | request variables, secrets masked |
-| GET | `/collections/{collection}/curl?request=ID&env=E` | curl command, secrets masked |
-| POST | `/collections/{collection}/send` | SSE stream |
-
-`send` takes `{"request": ID, "env": E, "vars": {...}, "confirm": bool}` (`confirm`
-is required for `danger` environments) and streams `started`, then `response` and
-`done`, or `error`. Plan errors (unknown request, missing variables) are a `400` with
-`{"error": "..."}`. No endpoint returns secret values.
-
-```bash
-curl -N -X POST http://127.0.0.1:7879/collections/shop/send \
-  -H 'Content-Type: application/json' \
-  -d '{"request": "users/get.bru", "env": "Local", "vars": {"id": "7"}}'
-```
 
 ### Keybindings
 
@@ -190,9 +156,8 @@ A Cargo workspace with one binary:
 
 - `crates/http/bruno/core` — collections, environments, variables, secret mapping, curl
   and sending (Bruno CLI, native, isolated helper). No UI code.
-- `crates/http/bruno/api` — `rtui_api::router(workspace)`: JSON + SSE over the core.
 - `app` — the `rtui` binary: `src/ui/tui` (TUI: key -> effect -> state
-  transition, features as vertical slices) and `src/ui/cli` (clap commands, `serve`).
+  transition, features as vertical slices) and `src/ui/cli` (clap commands).
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the project shape and slice rules.
 

@@ -10,17 +10,13 @@ name = "gtui"
 path = "src/main.rs"
 
 [dependencies]
-server-kit.workspace = true
 forge-core.workspace = true
-forge-api.workspace = true
 anyhow.workspace = true
-axum.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
 unicode-width.workspace = true
 rustline.workspace = true
 whichkey.workspace = true

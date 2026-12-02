@@ -536,39 +536,6 @@ def custom_tmux_layout(project: Project) -> Path | None:
     return None
 
 
-def zellij_layout_tabs(text: str) -> list[dict[str, Any]]:
-    """Tabs of a zellij layout: each tab's name and its first pane's argv (None: a shell)."""
-
-    tabs: list[dict[str, Any]] = []
-    for line in (raw.strip() for raw in text.splitlines()):
-        if match := re.match(r'tab name="([^"]+)"', line):
-            tabs.append({"name": match.group(1), "argv": None})
-        elif tabs and tabs[-1]["argv"] is None and (match := re.match(r'pane\b.*\bcommand="([^"]+)"', line)):
-            tabs[-1]["argv"] = [match.group(1)]
-            tabs[-1]["open"] = True
-        elif tabs and tabs[-1].pop("open", False) and line.startswith("args "):
-            tabs[-1]["argv"] += shlex.split(line[5:])
-    for tab in tabs:
-        tab.pop("open", None)
-    return tabs
-
-
-def print_web_tabs_json(project: Project, runtime: RuntimePrefs, script_path: Path) -> None:
-    """Print the project's session tabs for the web UI, as its zellij session would have them."""
-
-    layout = custom_zellij_layout(project)
-    if layout is not None:
-        tabs = zellij_layout_tabs(layout.read_text(encoding="utf-8"))
-    else:
-        # shortcut: a split tab shows only its first command; split the web tab too when one is missed.
-        tabs = [
-            {"name": tab.name, "argv": ["zsh", "-lc", shell_wrap(command)] if command else None}
-            for tab in project_tabs(project, runtime, script_path)
-            for command in [tab.command or next(iter(tab.split_commands), None)]
-        ]
-    print(json.dumps(tabs))
-
-
 def zellij_escape(value: str) -> str:
     """Escape KDL string."""
 
@@ -1849,8 +1816,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     inspect_parser = subparsers.add_parser("inspect", add_help=argparse.SUPPRESS)
     inspect_parser.add_argument("project")
-    tabs_parser = subparsers.add_parser("tabs", add_help=argparse.SUPPRESS)
-    tabs_parser.add_argument("project")
 
     return parser
 
@@ -1875,7 +1840,6 @@ def command_or_default(arguments: list[str]) -> list[str]:
         "open-docs",
         "tool-shell",
         "inspect",
-        "tabs",
     }:
         return arguments
     if arguments[0] in {"-h", "--help"}:
@@ -1928,8 +1892,6 @@ def main(argv: list[str] | None = None) -> None:
             tool_shell(find_project(projects, namespace.project))
         case "inspect":
             print_project_inspect_json(find_project(projects, namespace.project))
-        case "tabs":
-            print_web_tabs_json(find_project(projects, namespace.project), runtime, script_path)
         case "open":
             if namespace.project is None:
                 picker_open(script_path)

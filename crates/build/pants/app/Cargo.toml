@@ -14,10 +14,7 @@ name = "pantsui"
 path = "src/main.rs"
 
 [dependencies]
-server-kit.workspace = true
 pants-core.workspace = true
-pants-api.workspace = true
-axum.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 itertools.workspace = true
@@ -26,7 +23,6 @@ serde.workspace = true
 serde_json.workspace = true
 strum.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 rustline.workspace = true
 whichkey.workspace = true
 panels.workspace = true
