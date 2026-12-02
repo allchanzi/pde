@@ -282,6 +282,48 @@ export function menu(title, choices) {
 }
 
 /**
+ * An xterm in `box` bridged to the WebSocket at `path` of the chosen project: output and keys as
+ * binary frames, `{"Resize":[rows,cols]}` sent on open and when `box` resizes. Text frames (JSON)
+ * go to `onText`; Ctrl+] calls `onLeave`, like telnet. `close()` ends both.
+ */
+export function terminal(box, path, { onText, onLeave }) {
+  const term = new Terminal({
+    cursorBlink: true,
+    fontFamily: getComputedStyle(document.body).fontFamily,
+    fontSize: 14,
+    theme: { background: "#181825", foreground: "#cdd6f4" },
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(box);
+  fit.fit();
+  term.attachCustomKeyEventHandler((event) => {
+    if (event.type === "keydown" && event.ctrlKey && event.key === "]") return onLeave(), false;
+    return true;
+  });
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const join = path.includes("?") ? "&" : "?";
+  const socket = new WebSocket(`${scheme}://${location.host}${at(path)}${join}token=${encodeURIComponent(token())}`);
+  socket.binaryType = "arraybuffer";
+  const open = () => socket.readyState === WebSocket.OPEN;
+  const sendSize = () => open() && socket.send(JSON.stringify({ Resize: [term.rows, term.cols] }));
+  socket.addEventListener("open", () => { sendSize(); term.focus(); });
+  socket.onmessage = ({ data }) => (data instanceof ArrayBuffer ? term.write(new Uint8Array(data)) : onText?.(JSON.parse(data)));
+  term.onData((text) => open() && socket.send(new TextEncoder().encode(text)));
+  term.onBinary((text) => open() && socket.send(Uint8Array.from(text, (c) => c.charCodeAt(0))));
+  let timer;
+  const resizing = new ResizeObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { fit.fit(); sendSize(); }, 120);
+  });
+  resizing.observe(box);
+  return {
+    term, socket,
+    close() { resizing.disconnect(); socket.close(); term.dispose(); },
+  };
+}
+
+/**
  * Numbered panes like the TUIs: 1-9 or Tab/Shift+Tab focus one, h/l move left/right.
  * Each spec is `{title, list}` or `{title, body}` (a scrollable element).
  */

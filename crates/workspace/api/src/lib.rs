@@ -27,6 +27,8 @@ use workspace_core::{
     workspace, worktree,
 };
 
+mod terminal;
+
 type Root = Arc<PathBuf>;
 type EventStream = Sse<ReceiverStream<Result<SseEvent, Infallible>>>;
 
@@ -42,6 +44,7 @@ fn routes() -> OpenApiRouter<Root> {
         .routes(routes!(sessions))
         .routes(routes!(kill_session))
         .routes(routes!(update))
+        .routes(routes!(terminal::terminal))
 }
 
 pub fn router(root: PathBuf) -> Router {

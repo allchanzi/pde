@@ -3515,6 +3515,7 @@ dependencies = [
  "anyhow",
  "axum",
  "http-body-util",
+ "portable-pty",
  "serde",
  "serde_json",
  "tokio",

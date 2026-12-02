@@ -365,7 +365,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(operations, 79);
+        assert_eq!(operations, 80);
         let attach = &agents_api::openapi().paths.paths["/sessions/{id}/attach"];
         assert!(
             attach
