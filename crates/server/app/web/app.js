@@ -281,6 +281,30 @@ export function menu(title, choices) {
   return modal(title, body, [{ label: "Cancel", value: "" }]);
 }
 
+const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+const GHOSTTY = {
+  background: "background", foreground: "foreground", "cursor-color": "cursor", "cursor-text": "cursorAccent",
+  "selection-background": "selectionBackground", "selection-foreground": "selectionForeground",
+};
+
+/** An xterm theme from ghostty `key = value` lines (`palette = 3=#f9e2af`); unknown keys are ignored. */
+export function ghostty(text) {
+  const theme = {};
+  const color = (value) => (value.startsWith("#") ? value : `#${value}`);
+  for (const line of text.split("\n")) {
+    const [key, value] = line.split("=", 2).map((part) => part?.trim());
+    if (!value) continue;
+    if (key === "palette") {
+      const [index, hex] = line.slice(line.indexOf("=") + 1).split("=").map((part) => part.trim());
+      const n = Number(index);
+      if (hex && n >= 0 && n < 16) theme[n < 8 ? ANSI[n] : `bright${ANSI[n - 8][0].toUpperCase()}${ANSI[n - 8].slice(1)}`] = color(hex);
+    } else if (GHOSTTY[key]) {
+      theme[GHOSTTY[key]] = color(value);
+    }
+  }
+  return theme;
+}
+
 /**
  * An xterm in `box` bridged to the WebSocket at `path` of the chosen project: output and keys as
  * binary frames, `{"Resize":[rows,cols]}` sent on open and when `box` resizes. Text frames (JSON)
@@ -292,16 +316,12 @@ export function terminal(box, path, { onText, onLeave }) {
     // The ghostty/alacritty font; it must be installed where the browser runs.
     fontFamily: `"Terminess Nerd Font", "Symbols Nerd Font Mono", ${getComputedStyle(document.body).fontFamily}`,
     fontSize: 15,
-    // shortcut: catppuccin mocha copied from dotfiles/ghostty/theme, so `theme` switching other flavors is not followed; serve that file if it matters.
-    theme: {
-      background: "#1e1e2e", foreground: "#cdd6f4", cursor: "#f5e0dc", cursorAccent: "#1e1e2e",
-      selectionBackground: "#f5e0dc", selectionForeground: "#1e1e2e",
-      black: "#45475a", red: "#f38ba8", green: "#a6e3a1", yellow: "#f9e2af",
-      blue: "#89b4fa", magenta: "#f5c2e7", cyan: "#94e2d5", white: "#bac2de",
-      brightBlack: "#585b70", brightRed: "#f38ba8", brightGreen: "#a6e3a1", brightYellow: "#f9e2af",
-      brightBlue: "#89b4fa", brightMagenta: "#f5c2e7", brightCyan: "#94e2d5", brightWhite: "#a6adc8",
-    },
+    theme: { background: "#1e1e2e", foreground: "#cdd6f4" },
   });
+  fetch("/ui/terminal-theme").then((r) => r.text()).then((text) => {
+    const theme = ghostty(text);
+    if (Object.keys(theme).length) term.options.theme = { ...term.options.theme, ...theme };
+  }).catch(() => {});
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(box);

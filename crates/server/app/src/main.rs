@@ -223,6 +223,20 @@ fn web() -> Router {
         .route("/ui/bruno.js", file(include_str!("../web/bruno.js"), JS))
         .route("/ui/sentry.js", file(include_str!("../web/sentry.js"), JS))
         .route("/ui/notion.js", file(include_str!("../web/notion.js"), JS))
+        // Read on every request so the web terminals follow `theme` switches.
+        .route("/ui/terminal-theme", get(|| async { terminal_theme() }))
+}
+
+/// The ghostty colors `theme` writes (`key = value` lines); empty when there are none.
+fn terminal_theme() -> String {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".config"))
+        });
+    config
+        .and_then(|dir| std::fs::read_to_string(dir.join("ghostty/theme")).ok())
+        .unwrap_or_default()
 }
 
 /// Group every operation of `api` under `name` in Swagger UI and make its
