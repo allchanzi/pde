@@ -182,6 +182,26 @@ pub fn inspect_project(root: &Path, slug: &str) -> Result<ProjectInspect> {
         .with_context(|| format!("invalid inspect JSON for {slug}"))
 }
 
+/// A tab of the project's session: its name and what runs in it (None: a login shell).
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Tab {
+    pub name: String,
+    pub argv: Option<Vec<String>>,
+}
+
+/// The project's session tabs, as `projects tabs` reads them from its layout.
+pub fn project_tabs(root: &Path, slug: &str) -> Result<Vec<Tab>> {
+    let output = Command::new(root.join("bin/core/pde/projects"))
+        .args(["tabs", slug])
+        .output()
+        .with_context(|| format!("failed to read the tabs of {slug}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("failed to read the tabs of {slug}: {stderr}");
+    }
+    serde_json::from_slice(&output.stdout).with_context(|| format!("invalid tabs JSON for {slug}"))
+}
+
 pub fn inspect_sessions(sessions: &InspectSessions) -> Vec<SessionRow> {
     [
         (SessionBackend::Tmux, &sessions.tmux),

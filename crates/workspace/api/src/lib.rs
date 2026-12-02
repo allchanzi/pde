@@ -37,6 +37,7 @@ fn routes() -> OpenApiRouter<Root> {
         .routes(routes!(projects, create))
         .routes(routes!(show))
         .routes(routes!(branches))
+        .routes(routes!(tabs))
         .routes(routes!(delete_project))
         .routes(routes!(open_worktree))
         .routes(routes!(delete_worktree))
@@ -101,6 +102,18 @@ async fn branches(UrlPath(slug): UrlPath<String>) -> ApiResult<Json<Vec<String>>
     let project = blocking(move || workspace::find_project(&slug)).await?;
     Ok(Json(
         blocking(move || worktree::list_branches(Path::new(&project.path))).await?,
+    ))
+}
+
+/// The tabs its session would have (from its zellij layout); the web UI shows them as its own tabs.
+#[utoipa::path(get, path = "/projects/{slug}/tabs", params(("slug" = String, Path)), responses((status = 200, description = "JSON", body = Object)))]
+async fn tabs(
+    State(root): State<Root>,
+    UrlPath(slug): UrlPath<String>,
+) -> ApiResult<Json<Vec<workspace::Tab>>> {
+    check_arg("Project", &slug)?;
+    Ok(Json(
+        blocking(move || workspace::project_tabs(&root, &slug)).await?,
     ))
 }
 

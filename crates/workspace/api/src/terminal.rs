@@ -1,12 +1,13 @@
 //! A live terminal over a WebSocket: what the TUI runs on your terminal to open a
-//! project or worktree (`projects open`) or attach a tmux/zellij session, run here
-//! in a PTY. Server → client: terminal output as binary frames, `{"End":null}` when
-//! it exits. Client → server: keys as binary frames, `{"Resize":[rows,cols]}` as text.
-//! Closing the socket ends only the attached client: the session keeps running.
+//! project or worktree (`projects open`) or attach a tmux/zellij session, or one tab
+//! of the project's layout (`nvim .`, `lazygit`) in its directory, run here in a PTY.
+//! Server → client: terminal output as binary frames, `{"End":null}` when it exits.
+//! Client → server: keys as binary frames, `{"Resize":[rows,cols]}` as text.
+//! Closing the socket ends only the attached client: a tmux/zellij session keeps running.
 
 use std::{
     io::{Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -32,6 +33,7 @@ pub(crate) struct Target {
     project: Option<String>,
     branch: Option<String>,
     session: Option<String>,
+    tab: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -39,35 +41,64 @@ enum Control {
     Resize(u16, u16),
 }
 
-/// The command for `target`: only an existing session or a registered project.
-fn command(target: Target) -> anyhow::Result<ExternalCommand> {
+/// The command for `target`: only an existing session, a registered project or one of its layout's tabs.
+fn command(root: &Path, target: Target) -> anyhow::Result<CommandBuilder> {
+    let external = |command: ExternalCommand| {
+        let mut builder = CommandBuilder::new(command.script_path(root));
+        builder.args(command.args());
+        if let Some(home) = std::env::var_os("HOME") {
+            builder.cwd(home);
+        }
+        builder
+    };
     if let Some(name) = target.session {
         let session =
             workspace::find_session(&name).with_context(|| format!("no session {name}"))?;
-        return Ok(workspace::attach_session_command(&session));
+        return Ok(external(workspace::attach_session_command(&session)));
     }
     let slug = target.project.context("send project or session")?;
-    workspace::find_project(check_arg("Project", &slug)?)?;
+    let project = workspace::find_project(check_arg("Project", &slug)?)?;
+    if let Some(name) = target.tab {
+        let tab = workspace::project_tabs(root, &slug)?
+            .into_iter()
+            .find(|t| t.name == name)
+            .with_context(|| format!("no tab {name} in {slug}"))?;
+        let mut builder = match tab.argv.as_deref() {
+            Some([program, args @ ..]) => {
+                let mut builder = CommandBuilder::new(program);
+                builder.args(args);
+                builder
+            }
+            _ => {
+                let mut shell =
+                    CommandBuilder::new(std::env::var_os("SHELL").unwrap_or("sh".into()));
+                shell.arg("-l");
+                shell
+            }
+        };
+        builder.cwd(&project.path);
+        return Ok(builder);
+    }
     let branch = target
         .branch
         .as_deref()
         .map(|b| check_arg("Branch", b))
         .transpose()?;
-    Ok(workspace::open_project_command(&slug, branch))
+    Ok(external(workspace::open_project_command(&slug, branch)))
 }
 
-/// WebSocket to a terminal opening `project` (with `branch`: its worktree) or attaching `session`.
+/// WebSocket to a terminal opening `project` (with `branch`: its worktree; with `tab`: that tab
+/// of its layout in its directory) or attaching `session`.
 #[utoipa::path(get, path = "/terminal", params(
     ("project" = Option<String>, Query), ("branch" = Option<String>, Query), ("session" = Option<String>, Query),
-), responses((status = 101, description = "Switching to the WebSocket protocol"), (status = 400, description = "Unknown project or session")))]
+    ("tab" = Option<String>, Query),
+), responses((status = 101, description = "Switching to the WebSocket protocol"), (status = 400, description = "Unknown project, tab or session")))]
 pub(crate) async fn terminal(
     State(root): State<Arc<PathBuf>>,
     Query(target): Query<Target>,
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-    let command = blocking(move || command(target)).await?;
-    let mut builder = CommandBuilder::new(command.script_path(&root));
-    builder.args(command.args());
+    let mut builder = blocking(move || command(&root, target)).await?;
     builder.env("TERM", "xterm-256color");
     // A server started inside a multiplexer must not make the client think it is nested.
     for name in [
@@ -78,9 +109,6 @@ pub(crate) async fn terminal(
         "TMUX_PANE",
     ] {
         builder.env_remove(name);
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        builder.cwd(home);
     }
     Ok(upgrade.on_upgrade(move |ws| async move {
         if let Err(error) = bridge(ws, builder).await {
@@ -145,33 +173,17 @@ mod tests {
 
     #[test]
     fn only_known_targets_and_no_option_like_values() {
-        let target = |project: &str, branch: Option<&str>| Target {
-            project: Some(project.into()),
-            branch: branch.map(Into::into),
-            session: None,
+        let root = Path::new("/nonexistent");
+        let target = |project: Option<&str>, session: Option<&str>| Target {
+            project: project.map(Into::into),
+            branch: None,
+            session: session.map(Into::into),
+            tab: None,
         };
-        assert!(
-            command(Target {
-                project: None,
-                branch: None,
-                session: None
-            })
-            .is_err()
-        );
-        assert!(command(target("-x", None)).is_err());
-        assert!(
-            command(Target {
-                project: None,
-                branch: None,
-                session: Some("no-such-session-here".into())
-            })
-            .is_err()
-        );
-        assert_eq!(
-            serde_json::from_str::<Control>(r#"{"Resize":[30,100]}"#)
-                .ok()
-                .map(|Control::Resize(r, c)| (r, c)),
-            Some((30, 100))
-        );
+        assert!(command(root, target(None, None)).is_err());
+        assert!(command(root, target(Some("-x"), None)).is_err());
+        assert!(command(root, target(None, Some("no-such-session-here"))).is_err());
+        let resize = serde_json::from_str::<Control>(r#"{"Resize":[30,100]}"#);
+        assert!(matches!(resize, Ok(Control::Resize(30, 100))));
     }
 }
