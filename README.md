@@ -170,10 +170,17 @@ the current one. It asks once for the token and keeps it in the browser.
 It opens on the registered projects: Enter on one starts the integrations in that project's
 directory (`/projects/<slug>/<integration>/...` on the API), so only what the project has shows up:
 pants in a Pants repo, not in a Cargo one. The bar names the project; click it or `g P` to pick
-another. It covers:
+another.
 
-- **workspace**: projects, workspaces, project and global sessions; Enter/`o` opens the project,
-  worktree or session in a live terminal on the page (`projects open`, `tmux`/`zellij attach` run
+A project's bar has the tabs its zellij session would have (`projects tabs <slug>` reads its layout),
+without zellij: a tab running fleetui, gtui, rtui, pantsui, sentui or ntui shows that integration's
+web UI; any other tab (the shell, `nvim .`, `lazygit`, `lazydocker`) runs its command in a terminal
+on the page, in the project's directory. A terminal tab keeps running while you switch tabs;
+`Ctrl+]` leaves it (then `g` switches tabs, Enter goes back in). Integrations no tab runs come
+after the layout's tabs. It covers:
+
+- **workspace**: projects, workspaces, project and global sessions; Enter/`o` opens a project
+  as its tabs, and a worktree or session in a live terminal on the page (`projects open`, `tmux`/`zellij attach` run
   in a PTY; `Ctrl+]` goes back and the session keeps running), `a` adds a project or worktree,
   `b` opens a branch as a worktree, `d` deletes or kills, `u` updates, `v` shows details.
 - **forge**: the six views (`1`–`6`), list and detail with sections, actions with their forms and

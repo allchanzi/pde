@@ -1,8 +1,8 @@
 // workspace (pde TUI): projects, their workspaces (main checkout and worktrees),
 // and tmux/zellij sessions, with the TUI's keys: o open, a add, b branches,
-// d delete, r refresh, u update, v details. Opening runs what the TUI runs in a
-// terminal (`projects open`, `zellij attach`) in a live terminal on the page.
-import { api, ask, chosen, confirm, fail, h, List, modal, Panes, runLog, status, terminal } from "./app.js";
+// d delete, r refresh, u update, v details. Opening a project shows its tabs in
+// the web UI; a worktree or a session opens in a live terminal on the page.
+import { api, ask, choose, chosen, confirm, fail, h, List, modal, Panes, runLog, status, terminal } from "./app.js";
 
 let root, live, panes, projects, rows, projectSessions, globalSessions, detail;
 
@@ -40,7 +40,7 @@ async function inspect() {
   }
 }
 
-/** Open the project, the worktree or the session in a terminal on the page, as the TUI does on yours. */
+/** A project opens as its tabs in the web UI; a worktree or a session in a terminal on the page. */
 function open() {
   const pane = panes.focus;
   if (pane >= 2) {
@@ -49,7 +49,8 @@ function open() {
   }
   if (!slug()) return status("Select a project.");
   const branch = pane === 1 ? rows.current?.branch : null;
-  openTerminal(branch ? `${slug()} · ${branch}` : slug(), branch ? { project: slug(), branch } : { project: slug() });
+  if (!branch) return choose(slug());
+  openTerminal(`${slug()} · ${branch}`, { project: slug(), branch });
 }
 
 function openTerminal(title, query) {
@@ -63,6 +64,7 @@ function openTerminal(title, query) {
 }
 
 function back(message) {
+  live?.term.blur();
   live?.close();
   live = null;
   root.replaceChildren(panes.el);
@@ -140,7 +142,7 @@ const edit = () => status("Editing a project's layout is only in the TUI.");
 export default {
   keys: [
     ["1-4", "projects / workspaces / project sessions / global sessions"], ["Tab h/l", "move between panes"],
-    ["j/k", "move"], ["Enter/o", "open in a terminal (Ctrl+] back)"], ["a", "add project / worktree"], ["b", "branch → worktree"],
+    ["j/k", "move"], ["Enter/o", "open: a project in the web UI, a worktree or session in a terminal (Ctrl+] back)"], ["a", "add project / worktree"], ["b", "branch → worktree"],
     ["d", "delete / kill"], ["e", "edit (TUI only)"], ["r", "refresh"], ["u", "update"], ["v", "details"],
     ["/ n N", "find"],
   ],

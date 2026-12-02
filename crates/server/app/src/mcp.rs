@@ -296,9 +296,9 @@ mod tests {
 
         let tools = call(&mcp, "tools/list", json!({})).await["result"]["tools"].clone();
         let tools = tools.as_array().unwrap();
-        // 79 operations less the WebSocket attach and the two `GET` event streams
-        // (agents' endless workflow events; notion's items, also paged by `notion_list`).
-        assert_eq!(tools.len(), 76);
+        // 81 operations less the two WebSockets (agents' attach, workspace's terminal) and the two
+        // `GET` event streams (agents' endless workflow events; notion's items, also paged by `notion_list`).
+        assert_eq!(tools.len(), 77);
         let find = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(find("forge_list")["annotations"]["readOnlyHint"], true);
         let open = find("workspace_open_worktree");

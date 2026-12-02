@@ -402,10 +402,12 @@ function whichkey(title, entries) {
 // --- the shell ---------------------------------------------------------------
 
 let names = [];
+let tabs = {};
+let goKeys = {};
 let current = null;
 let pending = null;
 
-const GLOBAL_KEYS = [["g", "go to an integration (g P: projects)"], ["Space", "actions (as in the TUI)"], ["?", "this help"], ["Esc", "close"]];
+const GLOBAL_KEYS = [["g", "go to a tab (g P: projects)"], ["Space", "actions (as in the TUI)"], ["?", "this help"], ["Esc", "close"]];
 
 /** Show a which-key level: `[{key, label, run} | {key, label, children}]`. */
 function openLevel(title, entries) {
@@ -426,9 +428,9 @@ function placeholder(name) {
 }
 
 function show(name) {
-  if (!names.includes(name)) name = names.find((n) => APPS[n]) ?? names[0];
+  if (!names.includes(name)) name = names.find((n) => !tabs[n].terminal) ?? names[0];
   current?.unmount?.();
-  current = APPS[name] ?? placeholder(name);
+  current = tabs[name];
   for (const button of document.querySelectorAll("#bar button")) {
     button.toggleAttribute("aria-current", button.dataset.app === name);
     if (button.dataset.app === name) button.setAttribute("aria-current", "page");
@@ -463,7 +465,7 @@ function onKey(event) {
     if (event.key === "Escape") return;
   }
   if (event.key === "g") {
-    openLevel("go to", [...names.map((n) => ({ key: n[0], label: n, run: () => show(n) })),
+    openLevel("go to", [...names.map((n) => ({ key: goKeys[n], label: n, run: () => show(n) })),
       { key: "P", label: "projects", run: () => choose("") }]);
     event.preventDefault();
   } else if (event.key === " " && current?.leader) {
@@ -476,8 +478,8 @@ function onKey(event) {
   }
 }
 
-/** The hash is `#<project slug>/<integration>`; another project starts the page afresh. */
-function choose(slug) {
+/** The hash is `#<project slug>/<tab>`; another project starts the page afresh. */
+export function choose(slug) {
   history.replaceState(null, "", slug ? `#${slug}/` : location.pathname);
   location.reload();
 }
@@ -499,6 +501,79 @@ const picker = {
   key(event) { return this.panes.key(event); },
   keys: [["j/k", "move"], ["Enter", "open the project"], ["/ n N", "find"]],
 };
+
+/** The TUIs that have a web UI here, by the command their layout tab runs. */
+const WEB_UI = { fleetui: "agents", gtui: "forge", rtui: "bruno", pantsui: "pants", sentui: "sentry", ntui: "notion" };
+
+/**
+ * A layout tab without a web UI (a shell, nvim, lazygit): its command in a terminal on the page,
+ * in the project's directory. It keeps running while you switch tabs; Ctrl+] leaves it.
+ */
+function terminalTab(name) {
+  const view = h("section", { class: "pane focused" });
+  let live = null;
+  const begin = () => {
+    const box = h("div", { class: "terminal" });
+    view.replaceChildren(h("h2", {}, `${name} · Ctrl+] leaves the terminal`), box);
+    live = terminal(box, `/workspace/terminal?${new URLSearchParams({ project, tab: name })}`, {
+      onText: (event) => {
+        if (!("End" in event)) return;
+        live.close();
+        live = null;
+        view.replaceChildren(h("h2", {}, name), h("p", { class: "empty" }, "It ended. Enter starts it again."));
+      },
+      onLeave: () => {
+        live.term.blur();
+        status("Left the terminal: g switches tabs, Enter goes back in.");
+      },
+    });
+  };
+  return {
+    terminal: true,
+    mount(root) {
+      root.replaceChildren(h("div", { class: "app single" }, view));
+      if (live) {
+        live.term.refresh(0, live.term.rows - 1);
+        live.term.focus();
+      } else if (!view.childElementCount) {
+        begin();
+      }
+    },
+    key(event) {
+      if (event.key !== "Enter" && event.key !== "i") return false;
+      if (live) live.term.focus();
+      else begin();
+      return true;
+    },
+    keys: [["Ctrl+]", "leave the terminal"], ["Enter / i", "back into it (or start it again)"]],
+  };
+}
+
+/** The project's tabs as its zellij layout has them, then the integrations no tab runs. */
+async function projectTabs(slug, integrations) {
+  const layout = await api(`/workspace/projects/${encodeURIComponent(slug)}/tabs`).catch(() => []);
+  const shown = new Set();
+  const found = {};
+  for (const tab of layout) {
+    const run = `${tab.name} ${(tab.argv ?? []).join(" ")}`;
+    const tool = Object.keys(WEB_UI).find((t) => new RegExp(`\\b${t}\\b`).test(run));
+    const app = tool && integrations.includes(WEB_UI[tool]) ? WEB_UI[tool] : null;
+    found[tab.name] = app ? APPS[app] : terminalTab(tab.name);
+    if (app) shown.add(app);
+  }
+  for (const n of integrations) if (!shown.has(n) && !found[n]) found[n] = APPS[n] ?? placeholder(n);
+  return found;
+}
+
+/** A distinct `g` key per tab: the first letter of its name not taken yet. */
+function letters(list) {
+  const taken = new Set(["P"]);
+  return Object.fromEntries(list.map((n) => {
+    const key = [...n, ..."abcdefghijklmnopqrstuvwxyz"].find((c) => /\w/.test(c) && !taken.has(c));
+    taken.add(key);
+    return [n, key];
+  }));
+}
 
 async function start() {
   document.getElementById("status").append(
@@ -523,7 +598,9 @@ async function start() {
   project = slug;
   status(`Starting the integrations in ${slug}…`);
   try {
-    names = await api("/integrations");
+    tabs = await projectTabs(slug, await api("/integrations"));
+    names = Object.keys(tabs);
+    goKeys = letters(names);
   } catch (error) {
     // An unknown project (or an old #integration link) falls back to the picker.
     project = "";
@@ -533,7 +610,7 @@ async function start() {
   }
   bar.append(
     h("button", { class: "brand", title: "Other project (g P)", onclick: () => choose("") }, slug),
-    ...names.map((n) => h("button", { "data-app": n, onclick: () => show(n) }, n)),
+    ...names.map((n) => h("button", { "data-app": n, title: tabs[n].terminal ? "terminal" : "web UI", onclick: () => show(n) }, n)),
   );
   show(name);
 }
