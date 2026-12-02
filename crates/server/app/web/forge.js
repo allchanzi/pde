@@ -1,6 +1,6 @@
 // forge (gtui): the six work views as a list with a detail pane, the actions
 // menu with its forms and live log, filters, pages and the repository.
-import { api, events, fail, h, List, menu, modal, spans, status } from "./app.js";
+import { api, copy, events, fail, h, List, menu, modal, spans, status } from "./app.js";
 
 const VIEWS = ["overview", "requests", "issues", "branches", "cicd", "registry"];
 const s = { view: "overview", repo: "", page: 1, filters: {}, more: false, path: [], detail: null, focus: "list" };
@@ -264,6 +264,17 @@ export default {
     ["1-6", "views"], ["j/k", "move"], ["Enter", "open"], ["Esc", "back"], ["Tab", "list / detail"],
     ["Alt+1-9", "detail section"], ["a", "actions"], ["f", "filters"], ["/", "search"], ["n/p", "next / previous page"],
     ["o", "open in browser"], ["r", "refresh"], ["R", "repository"],
+  ],
+
+  // gtui's Space tree; creating repositories, requests and issues stays in the TUI.
+  leader: () => [
+    { key: " ", label: "Actions", run: actions },
+    { key: "v", label: "Views", children: [["o", "Overview"], ["r", "Requests"], ["i", "Issues"], ["b", "Branches"], ["c", "CI/CD"], ["g", "Container Registry"]]
+      .map(([key, label], i) => ({ key, label, run: () => switchView(VIEWS[i]) })) },
+    { key: "r", label: "Refresh", run: () => { loadList(list.current?.key); if (s.detail) openPath(s.path); } },
+    { key: "f", label: "Find", run: () => { search.hidden = false; search.focus(); } },
+    { key: "F", label: "Filters", run: filters },
+    { key: "y", label: "Yank URL", run: () => copy(url()) },
   ],
 
   mount(element) {

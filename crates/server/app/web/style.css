@@ -38,6 +38,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tabs .extra { margin-left: auto; color: var(--muted); }
 .panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; min-height: 0; }
 .panes.wide { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.app.single { grid-template-rows: 1fr; }
+.panes.sentry, .panes.notion, .panes.workflow { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 3fr); }
+.panes.pants {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-rows: auto 1fr 1fr;
+}
+.panes.pants > :nth-child(1) { grid-area: 1 / 1; }
+.panes.pants > :nth-child(2) { grid-area: 2 / 1 / 4 / 2; }
+.panes.pants > :nth-child(3) { grid-area: 1 / 2 / 4 / 3; }
+.panes.pants > :nth-child(4) { grid-area: 1 / 3 / 3 / 4; }
+.panes.pants > :nth-child(5) { grid-area: 3 / 3; }
 
 .pane {
   position: relative; display: flex; flex-direction: column; min-height: 0;
@@ -78,6 +89,8 @@ pre.text.nowrap { white-space: pre; }
 @media (max-width: 800px) {
   .panes, .panes.wide { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
   .list li .p2 { display: none; }
+  .app.single .panes { grid-template-columns: 1fr !important; grid-template-rows: none; grid-auto-rows: minmax(14em, 1fr); overflow: auto; }
+  .app.single .panes > * { grid-area: auto !important; }
 }
 
 #status { display: flex; border-top: 1px solid var(--border); white-space: nowrap; overflow: hidden; }

@@ -1,6 +1,7 @@
 // agents (fleetui): recorded sessions, a live terminal attached to a running
 // one (the same supervisor the TUI attaches to), and the design workflow.
 import { api, fail, h, List, modal, status, token } from "./app.js";
+import * as flow from "./workflow.js";
 
 const s = { tab: "sessions", attached: null };
 let root, list, pane, term, fit, socket, resizing;
@@ -109,16 +110,6 @@ async function stop() {
   }
 }
 
-async function workflow() {
-  pane.replaceChildren(h("h2", {}, "design workflow"));
-  try {
-    const shown = await api("/agents/workflow");
-    pane.append(h("div", { class: "scroll" }, h("pre", { class: "text" }, JSON.stringify(shown, null, 2))));
-  } catch (error) {
-    pane.append(h("p", { class: "notice" }, error.message));
-  }
-}
-
 function drawTabs() {
   root.querySelector(".tabs").replaceChildren(
     ...["sessions", "workflow"].map((tab, i) =>
@@ -130,22 +121,33 @@ function showTab(tab) {
   s.tab = tab;
   drawTabs();
   detach();
+  const panes = root.querySelector(".panes");
   if (tab === "workflow") {
-    root.querySelector(".panes").replaceChildren(pane);
-    pane.classList.add("focused");
-    workflow();
+    panes.style.gridTemplateColumns = "1fr";
+    panes.replaceChildren(flow.mount());
   } else {
-    root.querySelector(".panes").replaceChildren(list.el.parentElement, pane);
-    pane.classList.remove("focused");
+    panes.style.gridTemplateColumns = "";
+    panes.replaceChildren(list.el.parentElement, pane);
     list.el.focus();
     load();
   }
 }
 
+const SESSION_KEYS = [
+  ["1-2", "sessions / workflow"], ["j/k", "move"], ["Enter", "attach"], ["t", "back to the terminal"],
+  ["Ctrl+]", "leave the terminal"], ["d", "detach (the agent keeps running)"], ["S", "stop the agent"], ["r", "refresh"],
+];
+
 export default {
-  keys: [
-    ["1-2", "sessions / workflow"], ["j/k", "move"], ["Enter", "attach"], ["t", "back to the terminal"],
-    ["Ctrl+]", "leave the terminal"], ["d", "detach (the agent keeps running)"], ["S", "stop the agent"], ["r", "refresh"],
+  get keys() {
+    return s.tab === "workflow" ? [["Space w / g", "workflow / sessions"], ["Space Space", "workflow actions"], ...flow.keys] : SESSION_KEYS;
+  },
+
+  leader: () => [
+    { key: "g", label: "Agents", run: () => showTab("sessions") },
+    { key: "w", label: "Design workflow", run: () => showTab("workflow") },
+    { key: "r", label: "Back to terminal", run: () => term ? term.focus() : status("Attach to a session first.") },
+    ...(s.tab === "workflow" ? [{ key: " ", label: "Workflow actions", children: flow.leader() }] : []),
   ],
 
   mount(element) {
@@ -168,13 +170,14 @@ export default {
   },
 
   key(event) {
+    if (s.tab === "workflow") return flow.key(event);
     if (event.key === "1" || event.key === "2") return showTab(event.key === "1" ? "sessions" : "workflow"), true;
     if (s.tab === "sessions" && list.key(event)) return true;
     switch (event.key) {
       case "t": term?.focus(); return Boolean(term);
       case "d": if (s.attached) { detach(); load(); } return true;
       case "S": stop(); return true;
-      case "r": s.tab === "workflow" ? workflow() : load(); return true;
+      case "r": load(); return true;
       default: return false;
     }
   },

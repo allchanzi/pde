@@ -163,18 +163,29 @@ are documented but cannot be tried from Swagger UI.
 ### Web UI
 
 `pde serve` also serves a web UI at `/` that looks and works like the TUIs: dark bordered panes,
-`j`/`k`/`Enter`/`Esc`, `g` then a letter to switch integrations and `?` for the keys of the current
-one. It asks once for the token and keeps it in the browser. So far it covers:
+the TUIs' keys (numbers or Tab pick a pane, `j`/`k`/`Enter`/`Esc`, `/` and `n`/`N` to find) and
+the same Space menu as each TUI. `g` then a letter switches integrations and `?` lists the keys of
+the current one. It asks once for the token and keeps it in the browser. It covers:
 
+- **workspace**: projects, workspaces, project and global sessions; `a` adds a project or worktree,
+  `b` opens a branch as a worktree, `d` deletes or kills, `u` updates, `v` shows details.
 - **forge**: the six views (`1`–`6`), list and detail with sections, actions with their forms and
-  live log (`a`), filters (`f`), search (`/`), pages (`n`/`p`), another repository (`R`) and `o` to
-  open in the browser.
+  live log (`a`, Space Space), filters (`f`, Space F), search (`/`), pages (`n`/`p`), another
+  repository (`R`) and `o` to open in the browser.
 - **agents**: recorded sessions and a live terminal on a running one (Enter attaches, `Ctrl+]`
-  leaves the terminal, `d` detaches and the agent keeps running, `S` stops it), plus the design
-  workflow's state.
+  leaves the terminal, `d` detaches and the agent keeps running, `S` stops it), and the design
+  workflow (Space w): findings (`a`/`d`/`u`/`r`/`c`/`x`/`e`/`f`), tasks (`p`/`r`/`s`/`m`/`d`),
+  `W`/`R`/`A`/`I`, and the other steps under Space Space.
+- **pants**: goals, targets with views (`v`), live runs (`t`, `A`, affected `a`/`T`), refresh `R`.
+- **bruno**: environments, collections and requests, send (`s`) with prompts for missing variables
+  and a confirmation for danger environments, curl (`c`), secrets (`S`), variables (`v`), copy (`y`/`Y`).
+- **sentry**: projects, issues with filters (`F`), the open issue's event and its sections (Space d),
+  resolve (`s`), events (`J`/`K`), open (`o`) and yank (`y`).
+- **notion**: inbox, pinned, recent, workspace and data sources, items, pages with expandable blocks,
+  to-dos (`x`), new items (`a`, Space n), pins (Space p) and the inbox (Space ,).
 
-The other integrations link to `/docs` until they get their panes. The terminal (xterm.js) loads
-from a pinned CDN URL, so the browser needs internet.
+Editing a project's layout, bruno's request fields and mappings, and notion filters stay in the
+TUIs. The terminal (xterm.js) loads from a pinned CDN URL, so the browser needs internet.
 
 ### `pde mcp`: the same operations as MCP tools
 

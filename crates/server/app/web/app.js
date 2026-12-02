@@ -3,8 +3,13 @@
 // each integration is a module with `mount(root)`, `key(event)` and `keys`.
 import forge from "./forge.js";
 import agents from "./agents.js";
+import workspace from "./workspace.js";
+import pants from "./pants.js";
+import bruno from "./bruno.js";
+import sentry from "./sentry.js";
+import notion from "./notion.js";
 
-const APPS = { forge, agents };
+const APPS = { forge, agents, workspace, pants, bruno, sentry, notion };
 
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -47,9 +52,11 @@ export async function api(path, { method = "GET", body } = {}) {
   return data;
 }
 
-/** POST `body` to `path` and yield its Server-Sent Events as `{name, data}`. */
+/** POST `body` to `path` (or GET it without one) and yield its Server-Sent Events as `{name, data}`. */
 export async function* events(path, body) {
-  const response = await fetch(path, { method: "POST", headers: headers(true), body: JSON.stringify(body ?? {}) });
+  const response = await fetch(path, body === undefined
+    ? { headers: headers(false) }
+    : { method: "POST", headers: headers(true), body: JSON.stringify(body) });
   if (!response.ok) throw failure(response, await response.json().catch(() => null));
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -91,9 +98,71 @@ export function fail(error) {
   status(error.message ?? String(error), "bad");
 }
 
-/** A keyboard list: j/k or arrows move, Home/G jump, Enter opens; mouse works too. */
+export function copy(text) {
+  if (!text) return status("Nothing to copy.");
+  navigator.clipboard.writeText(text).then(() => status("Copied.", "good"), fail);
+}
+
+export function openWeb(link) {
+  if (link) open(link, "_blank", "noopener");
+  else status("Nothing to open.");
+}
+
+/** Line of an SSE progress event: its message, line or text. */
+const line = ({ data }) => data?.message ?? data?.line ?? data?.text ?? (typeof data === "string" ? data : JSON.stringify(data));
+
+/** Stream `path` into a modal log; resolves with the `done` data, or null after an error. */
+export async function runLog(title, path, body, show = line) {
+  const log = h("pre", { class: "log", "aria-live": "polite" });
+  const closed = modal(title, log);
+  let done = null;
+  try {
+    for await (const event of events(path, body)) {
+      if (event.name === "done") done = event.data ?? {};
+      else if (event.name === "error") throw new Error(event.data?.message ?? event.data?.error ?? JSON.stringify(event.data));
+      else log.append(`${show(event)}\n`);
+      log.scrollTop = log.scrollHeight;
+    }
+    const ok = done && done.success !== false;
+    log.append(h("span", { class: ok ? "tone-good" : "tone-bad" }, ok ? "\nDone.\n" : "\nFailed.\n"));
+    status(ok ? `${title}: done.` : `${title}: failed.`, ok ? "good" : "bad");
+  } catch (error) {
+    done = null;
+    log.append(h("span", { class: "tone-bad" }, `\n${error.message}\n`));
+    fail(error);
+  }
+  await closed;
+  return done;
+}
+
+/**
+ * A form in a modal; resolves with `{name: value}` (checkboxes as booleans) or null on cancel.
+ * Fields: `{name, label, type: text|password|textarea|select|checkbox, value, options, required, note}`.
+ */
+export async function ask(title, fields, commit = "OK") {
+  const form = h("div", {}, fields.map((f) => {
+    if (f.type === "note") return h("p", { class: "note" }, f.label);
+    if (f.type === "checkbox") return h("label", { class: "inline" }, h("input", { type: "checkbox", name: f.name, checked: f.value }), f.label);
+    const control = f.type === "select"
+      ? h("select", { name: f.name }, f.options.map((o) => h("option", { selected: o === f.value }, o)))
+      : f.type === "textarea"
+        ? h("textarea", { name: f.name, required: f.required }, f.value ?? "")
+        : h("input", { name: f.name, value: f.value ?? "", required: f.required, type: f.type ?? "text", autocomplete: "off" });
+    return h("label", {}, `${f.label}${f.required ? " *" : ""}`, control, f.note ? h("span", { class: "note" }, f.note) : null);
+  }));
+  if (await modal(title, form, [{ label: "Cancel", value: "" }, { label: commit, value: "ok", primary: true }]) !== "ok") return null;
+  return Object.fromEntries([...form.querySelectorAll("[name]")].map((el) => [el.name, el.type === "checkbox" ? el.checked : el.value]));
+}
+
+/** Yes/no in a modal. */
+export async function confirm(title, text, commit = "OK") {
+  return await modal(title, h("p", {}, text), [{ label: "Cancel", value: "" }, { label: commit, value: "ok", primary: true }]) === "ok";
+}
+
+/** A keyboard list: j/k or arrows move, Home/G jump, Enter opens, with `find` also / and n/N; mouse works too. */
 export class List {
-  constructor({ label, render, open, select }) {
+  constructor({ label, render, open, select, find = false }) {
+    this.findable = find;
     this.items = [];
     this.index = 0;
     this.render = render;
@@ -141,6 +210,25 @@ export class List {
 
   open() { if (this.current) this.onOpen?.(this.current); }
 
+  /** Jump to the next row (or previous with `back`) containing the find text. */
+  next(back = false, here = false) {
+    const n = this.items.length;
+    if (!this.needle || !n) return;
+    for (let step = here ? 0 : 1; step <= n; step++) {
+      const i = (((this.index + (back ? -step : step)) % n) + n) % n;
+      if (this.el.children[i].textContent.toLowerCase().includes(this.needle)) return this.move(i);
+    }
+    status(`No match for ${this.needle}.`);
+  }
+
+  async find() {
+    const values = await ask("Find", [{ name: "text", label: "Text", value: this.needle ?? "" }], "Find");
+    this.el.focus();
+    if (!values) return;
+    this.needle = values.text.toLowerCase();
+    this.next(false, true);
+  }
+
   /** Handle a navigation key; true when it was one. */
   key(event) {
     const page = Math.max(1, Math.floor(this.el.clientHeight / 20) - 1);
@@ -152,6 +240,9 @@ export class List {
       case "Home": this.move(0); return true;
       case "G": case "End": this.move(this.items.length - 1); return true;
       case "Enter": case "l": this.open(); return true;
+      case "/": if (!this.findable) return false; this.find(); return true;
+      case "n": if (!this.findable) return false; this.next(); return true;
+      case "N": if (!this.findable) return false; this.next(true); return true;
       default: return false;
     }
   }
@@ -181,6 +272,62 @@ export function menu(title, choices) {
   return modal(title, body, [{ label: "Cancel", value: "" }]);
 }
 
+/**
+ * Numbered panes like the TUIs: 1-9 or Tab/Shift+Tab focus one, h/l move left/right.
+ * Each spec is `{title, list}` or `{title, body}` (a scrollable element).
+ */
+export class Panes {
+  constructor(specs, className = "") {
+    this.focus = 0;
+    this.specs = specs.map((spec, i) => {
+      spec.title_el = h("h2", {}, `${i + 1} ${spec.title}`);
+      spec.el = h("section", { class: "pane", onclick: () => this.focusOn(i) }, spec.title_el, spec.list?.el ?? spec.body);
+      return spec;
+    });
+    this.el = h("div", { class: `panes ${className}` }, this.specs.map((spec) => spec.el));
+    if (!className) this.el.style.gridTemplateColumns = `repeat(${specs.length}, minmax(0, 1fr))`;
+  }
+
+  get current() { return this.specs[this.focus]; }
+
+  title(i, text) { this.specs[i].title_el.textContent = `${i + 1} ${text}`; }
+
+  focusOn(i) {
+    this.focus = Math.max(0, Math.min(i, this.specs.length - 1));
+    this.specs.forEach((spec, j) => spec.el.classList.toggle("focused", j === this.focus));
+    const target = this.current.list?.el ?? this.current.body;
+    if (target && !target.contains(document.activeElement)) {
+      target.tabIndex = target.tabIndex < 0 ? 0 : target.tabIndex;
+      target.focus();
+    }
+  }
+
+  /** Focus keys, then the focused list's keys (j/k, Enter, /, n/N); true when handled. */
+  key(event, { arrows = true } = {}) {
+    const k = event.key;
+    const n = this.specs.length;
+    if (/^[1-9]$/.test(k) && Number(k) <= n) return this.focusOn(Number(k) - 1), true;
+    if (k === "Tab") return this.focusOn((this.focus + (event.shiftKey ? n - 1 : 1)) % n), true;
+    if (arrows && (k === "l" || k === "ArrowRight")) return this.focusOn(this.focus + 1), true;
+    if (arrows && (k === "h" || k === "ArrowLeft")) return this.focusOn(this.focus - 1), true;
+    const list = this.current.list;
+    if (list) return list.key(event);
+    const body = this.current.body;
+    if (k === "j" || k === "k") return body.scrollBy(0, k === "j" ? 40 : -40), true;
+    if (k === "G") return body.scrollTo(0, body.scrollHeight), true;
+    return false;
+  }
+}
+
+/** A text body pane: a scrollable `<pre>`. */
+export function textPane() {
+  return h("div", { class: "scroll" }, h("pre", { class: "text" }));
+}
+
+export function setText(pane, ...children) {
+  pane.firstChild.replaceChildren(...children.flat());
+}
+
 function askToken() {
   const dialog = document.getElementById("dialog");
   if (dialog.open) return;
@@ -205,9 +352,15 @@ function whichkey(title, entries) {
 
 let names = [];
 let current = null;
-let leader = false;
+let pending = null;
 
-const GLOBAL_KEYS = [["g", "go to an integration"], ["?", "this help"], ["Esc", "close"]];
+const GLOBAL_KEYS = [["g", "go to an integration"], ["Space", "actions (as in the TUI)"], ["?", "this help"], ["Esc", "close"]];
+
+/** Show a which-key level: `[{key, label, run} | {key, label, children}]`. */
+function openLevel(title, entries) {
+  pending = entries;
+  whichkey(title, entries.map((e) => [e.key === " " ? "Space" : e.key, e.children ? `+${e.label}` : e.label]));
+}
 
 function placeholder(name) {
   return {
@@ -243,12 +396,14 @@ function onKey(event) {
     if (!typing) current?.key(event);
     return;
   }
-  if (leader) {
-    leader = false;
+  if (pending) {
+    if (event.key === "Shift") return;
+    const entry = pending.find((e) => e.key === event.key);
+    pending = null;
     help.hidden = true;
-    const name = names.find((n) => n[0] === event.key);
-    if (name) show(name);
     event.preventDefault();
+    if (entry?.children) openLevel(entry.label, entry.children);
+    else entry?.run();
     return;
   }
   if (!help.hidden) {
@@ -256,8 +411,10 @@ function onKey(event) {
     if (event.key === "Escape") return;
   }
   if (event.key === "g") {
-    leader = true;
-    whichkey("go to", names.map((n) => [n[0], n]));
+    openLevel("go to", names.map((n) => ({ key: n[0], label: n, run: () => show(n) })));
+    event.preventDefault();
+  } else if (event.key === " " && current?.leader) {
+    openLevel("Space", current.leader());
     event.preventDefault();
   } else if (event.key === "?") {
     whichkey("keys", [...GLOBAL_KEYS, ...(current?.keys ?? [])]);

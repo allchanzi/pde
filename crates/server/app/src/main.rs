@@ -144,6 +144,12 @@ fn web() -> Router {
         .route("/ui/app.js", file(include_str!("../web/app.js"), JS))
         .route("/ui/forge.js", file(include_str!("../web/forge.js"), JS))
         .route("/ui/agents.js", file(include_str!("../web/agents.js"), JS))
+        .route("/ui/workflow.js", file(include_str!("../web/workflow.js"), JS))
+        .route("/ui/workspace.js", file(include_str!("../web/workspace.js"), JS))
+        .route("/ui/pants.js", file(include_str!("../web/pants.js"), JS))
+        .route("/ui/bruno.js", file(include_str!("../web/bruno.js"), JS))
+        .route("/ui/sentry.js", file(include_str!("../web/sentry.js"), JS))
+        .route("/ui/notion.js", file(include_str!("../web/notion.js"), JS))
 }
 
 /// Group every operation of `api` under `name` in Swagger UI and make its
