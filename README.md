@@ -172,7 +172,9 @@ directory (`/projects/<slug>/<integration>/...` on the API), so only what the pr
 pants in a Pants repo, not in a Cargo one. The bar names the project; click it or `g P` to pick
 another. It covers:
 
-- **workspace**: projects, workspaces, project and global sessions; `a` adds a project or worktree,
+- **workspace**: projects, workspaces, project and global sessions; Enter/`o` opens the project,
+  worktree or session in a live terminal on the page (`projects open`, `tmux`/`zellij attach` run
+  in a PTY; `Ctrl+]` goes back and the session keeps running), `a` adds a project or worktree,
   `b` opens a branch as a worktree, `d` deletes or kills, `u` updates, `v` shows details.
 - **forge**: the six views (`1`–`6`), list and detail with sections, actions with their forms and
   live log (`a`, Space Space), filters (`f`, Space F), search (`/`), pages (`n`/`p`), another
