@@ -399,6 +399,9 @@ pub struct Task {
     pub before: TaskState,
     /// Job ID of the running step.
     pub run: Option<String>,
+    /// Job ID of the last implementer run, kept after it ends so its input and stream stay readable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_run: Option<String>,
     #[serde(skip)]
     pub progress: String,
     /// The task's worktree exists, or may exist after an interruption.

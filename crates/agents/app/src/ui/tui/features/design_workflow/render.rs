@@ -188,7 +188,7 @@ impl DesignWorkflow {
         let Ok(engine) = self.engine.as_ref() else {
             return Vec::new();
         };
-        let all = engine.transcript(job, role.provider());
+        let all = engine.transcript(job, role.provider(), false);
         if all.is_empty() {
             return Vec::new();
         }
@@ -209,6 +209,59 @@ impl DesignWorkflow {
             Line::styled(format!("  {l}"), style)
         }));
         lines.push(Line::from(""));
+        lines
+    }
+    /// Everything FleetUI sent to the model for one job, and what came back to it, unshortened.
+    pub(super) fn job_input(
+        &self,
+        job: &str,
+        role: &Role,
+        args: &[String],
+        theme: &Theme,
+    ) -> Vec<Line<'static>> {
+        let Ok(engine) = self.engine.as_ref() else {
+            return Vec::new();
+        };
+        let heading = Style::new().fg(theme.blue).add_modifier(Modifier::BOLD);
+        let dim = Style::new().fg(theme.subtle);
+        let mut lines = vec![
+            Line::styled(
+                "Input sent to the model · [i] back to the overview",
+                heading,
+            ),
+            Line::styled(
+                "Not shown: the CLI's own system prompt and tool definitions.",
+                dim,
+            ),
+            Line::from(""),
+            Line::styled(format!("Model · {}", role.label()), heading),
+            Line::styled("Command", heading),
+            Line::from(format!(
+                "  {} {}",
+                role.provider().program(),
+                if args.is_empty() {
+                    "(not started yet)".to_owned()
+                } else {
+                    args.join(" ")
+                }
+            )),
+            Line::from(""),
+            Line::styled("Prompt (stdin, exact)", heading),
+        ];
+        match engine.job_prompt(job) {
+            Ok(prompt) => lines.extend(prompt.lines().map(|l| Line::from(l.to_owned()))),
+            Err(error) => lines.push(Line::styled(format!("  {error}"), dim)),
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::styled(
+            "Model turns: replies, tool calls and tool results",
+            heading,
+        ));
+        let turns = engine.transcript(job, role.provider(), true);
+        if turns.is_empty() {
+            lines.push(Line::styled("  Nothing recorded yet.", dim));
+        }
+        lines.extend(turns.into_iter().map(Line::from));
         lines
     }
     pub(super) fn target(&self, rect: Rect, hit: Hit) {
@@ -2168,20 +2221,26 @@ impl DesignWorkflow {
         let text = rows
             .get(self.jobs_cursor)
             .map(|row| {
-                let mut lines = describe(row).1;
-                let live = workflow.and_then(|w| match row {
+                let job = workflow.and_then(|w| match row {
                     JobRow::Author(id) => w
                         .author_jobs
                         .iter()
                         .find(|j| &j.id == id)
-                        .map(|j| self.live_transcript(&j.id, &j.role, theme)),
+                        .map(|j| (&j.id, &j.role, &j.args)),
                     JobRow::Check { job, .. } => w
                         .attempts
                         .iter()
                         .flat_map(|a| a.checks.iter())
                         .find(|c| &c.job == job)
-                        .map(|c| self.live_transcript(&c.job, &c.role, theme)),
+                        .map(|c| (&c.job, &c.role, &c.args)),
                 });
+                if self.input_view
+                    && let Some((id, role, args)) = job
+                {
+                    return self.job_input(id, role, args, theme);
+                }
+                let mut lines = describe(row).1;
+                let live = job.map(|(id, role, _)| self.live_transcript(id, role, theme));
                 // Under the heading line, so a running job's output is on screen without scrolling.
                 let at = lines.len().min(1);
                 lines.splice(at..at, live.unwrap_or_default());

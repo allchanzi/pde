@@ -224,6 +224,8 @@ pub(crate) struct DesignWorkflow {
     pub doc_scroll: u16,
     pub jobs_cursor: usize,
     pub tasks_cursor: usize,
+    /// Jobs and Tasks details show the exact model input instead of the overview.
+    pub input_view: bool,
     pub preview_scroll: u16,
     pub confirm: Option<Pending>,
     pub notice: String,
@@ -288,6 +290,7 @@ impl DesignWorkflow {
             doc_scroll: 0,
             jobs_cursor: 0,
             tasks_cursor: 0,
+            input_view: false,
             preview_scroll: 0,
             confirm: None,
             notice: String::new(),
@@ -1538,13 +1541,20 @@ impl DesignWorkflow {
             KeyCode::Char('s') if plain => self.job_action(0),
             KeyCode::Char('t') if plain => self.job_action(1),
             KeyCode::Char('w') if plain => self.job_action(2),
+            KeyCode::Char('i') if plain => self.job_action(3),
             _ => {}
         }
     }
-    /// Jobs actions: 0 stop, 1 retry, 2 write the latest revision.
+    /// Show what went to the model instead of the overview, or back.
+    pub(super) fn toggle_input(&mut self) {
+        self.input_view = !self.input_view;
+        self.doc_scroll = 0;
+    }
+    /// Jobs actions: 0 stop, 1 retry, 2 write the latest revision, 3 input.
     fn job_action(&mut self, index: usize) {
         let row = self.job_rows().get(self.jobs_cursor).cloned();
         match index {
+            3 => self.toggle_input(),
             0 => {
                 let active = row.as_ref().is_some_and(|row| self.row_active(row));
                 match row {
@@ -1640,6 +1650,11 @@ impl DesignWorkflow {
                 "[s]top".into(),
                 "re[t]ry missing checks".into(),
                 "[w]rite revision to document".into(),
+                if self.input_view {
+                    "[i]nput: on".into()
+                } else {
+                    "[i]nput".into()
+                },
             ],
             Page::Tasks => self.task_buttons(),
             _ => Vec::new(),

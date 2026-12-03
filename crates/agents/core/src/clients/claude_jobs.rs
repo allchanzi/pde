@@ -123,7 +123,8 @@ impl JobClient for Claude {
             _ => {}
         }
     }
-    fn transcript(&self, value: &Value) -> Vec<String> {
+    fn transcript(&self, value: &Value, full: bool) -> Vec<String> {
+        let max = |n: usize| if full { usize::MAX } else { n };
         let blocks = || value["message"]["content"].as_array().into_iter().flatten();
         match value["type"].as_str() {
             Some("system") if value["subtype"] == "init" => vec![format!(
@@ -138,12 +139,12 @@ impl JobClient for Claude {
                         .unwrap_or("")
                         .lines()
                         .filter(|l| !l.trim().is_empty())
-                        .map(|l| format!("▸ {}", clip(l, 400)))
+                        .map(|l| format!("▸ {}", clip(l, max(400))))
                         .collect(),
                     Some("tool_use") => vec![format!(
                         "⚙ {} {}",
                         block["name"].as_str().unwrap_or("tool"),
-                        clip(&block["input"].to_string(), 200)
+                        clip(&block["input"].to_string(), max(200))
                     )],
                     _ => Vec::new(),
                 })
@@ -166,7 +167,7 @@ impl JobClient for Claude {
                     } else {
                         "↳"
                     };
-                    format!("  {mark} {}", clip(text.trim(), 200))
+                    format!("  {mark} {}", clip(text.trim(), max(200)))
                 })
                 .collect(),
             Some("result") => vec![format!(
@@ -270,7 +271,7 @@ mod tests {
             r#"{"type":"result","is_error":false,"num_turns":2,"duration_ms":1500}"#,
         ]
         .iter()
-        .flat_map(|l| Claude.transcript(&serde_json::from_str(l).unwrap()))
+        .flat_map(|l| Claude.transcript(&serde_json::from_str(l).unwrap(), false))
         .collect();
         assert_eq!(
             lines,
@@ -283,5 +284,24 @@ mod tests {
                 "■ finished · 2 turn(s) · 1.5s",
             ]
         );
+    }
+
+    #[test]
+    fn full_transcript_keeps_long_multiline_tool_results() {
+        let long = "x".repeat(500);
+        let event = serde_json::json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "content": format!("line one\n{long}")}
+        ]}});
+        let path = std::env::temp_dir().join(format!(
+            "fleetui-events-{}",
+            crate::contracts::new_id().unwrap()
+        ));
+        std::fs::write(&path, format!("{event}\n")).unwrap();
+        let full = crate::clients::transcript(&Claude, &path, 1 << 20, true);
+        assert_eq!(full, ["  ↳ line one".to_owned(), long.clone()]);
+        let short = crate::clients::transcript(&Claude, &path, 1 << 20, false);
+        assert_eq!(short.len(), 1);
+        assert!(short[0].ends_with('…') && short[0].chars().count() < 210);
+        std::fs::remove_file(path).unwrap();
     }
 }

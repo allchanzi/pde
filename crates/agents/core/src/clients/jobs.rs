@@ -31,17 +31,20 @@ pub trait JobClient: Sync {
     fn log_tool_attempts(&self, _log: &str) -> Vec<String> {
         Vec::new()
     }
-    /// Readable lines for one JSON event, for the live transcript.
-    fn transcript(&self, _value: &Value) -> Vec<String> {
+    /// Readable lines for one JSON event, for the live transcript; `full` keeps
+    /// every character (and line break) of what went to and from the model.
+    fn transcript(&self, _value: &Value, _full: bool) -> Vec<String> {
         Vec::new()
     }
 }
 
 /// File next to a job's schema that keeps its raw JSONL stream.
 pub const EVENTS: &str = "events.jsonl";
+/// File next to a job's schema that keeps the exact prompt sent on stdin.
+pub const PROMPT: &str = "prompt.txt";
 
 /// Readable transcript of a job's saved stream, from at most its last `limit` bytes.
-pub fn transcript(client: &dyn JobClient, path: &Path, limit: u64) -> Vec<String> {
+pub fn transcript(client: &dyn JobClient, path: &Path, limit: u64, full: bool) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = std::fs::File::open(path) else {
         return Vec::new();
@@ -56,15 +59,22 @@ pub fn transcript(client: &dyn JobClient, path: &Path, limit: u64) -> Vec<String
     text.lines()
         .skip(usize::from(start > 0))
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .flat_map(|value| client.transcript(&value))
+        .flat_map(|value| client.transcript(&value, full))
+        .flat_map(|entry| entry.lines().map(str::to_owned).collect::<Vec<_>>())
         .collect()
 }
 
-/// One line of at most `max` characters without control characters.
+/// At most `max` characters without control characters; unbounded text keeps its line breaks.
 pub fn clip(text: &str, max: usize) -> String {
     let line: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() && !(max == usize::MAX && c == '\n') {
+                ' '
+            } else {
+                c
+            }
+        })
         .take(max)
         .collect();
     if text.chars().count() > max {
