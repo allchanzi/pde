@@ -49,3 +49,36 @@ fleetui task run|merge|discard N --yes
 Steps that use provider allowance or change files need `--yes`, as the TUI asks
 first. Streaming commands print job events as they arrive (JSON lines with `--json`).
 
+## Team and templates
+
+A workflow's jobs never use the model of the FleetUI session. The **Team**
+view (`6`) of an open workflow picks who runs them, and saves that into the
+workflow:
+
+- **Coordinator** (elephant): writes, revises and plans the workflow.
+- **Goldfish** jobs: the implementer and each reviewer; every run starts fresh.
+  `Space` switches a reviewer on or off, `h`/`l` picks its template.
+
+Templates and extra reviewer jobs come from `~/.config/fleetui/templates.json`
+(every project) and the project's `.fleetui/roles.json` (wins on the same
+name; it may also set the default team with `author`, `planner`,
+`implementer` and `reviewers`):
+
+```json
+{
+  "templates": {
+    "opus": { "provider": "claude", "model": "opus" },
+    "luna": { "provider": "codex", "model": "luna", "effort": "high" },
+    "sonnet": { "provider": "claude", "model": "sonnet" }
+  },
+  "author": { "template": "opus" },
+  "jobs": [
+    { "name": "Test scenarios", "template": "sonnet", "instructions": "List the test scenarios ..." },
+    { "name": "Edge cases", "template": "opus", "instructions": "Find edge cases ..." }
+  ],
+  "reviewers": [{ "name": "Architecture", "template": "luna" }]
+}
+```
+
+In the Jobs and Tasks views, `i` shows what a job sent to the model.
+

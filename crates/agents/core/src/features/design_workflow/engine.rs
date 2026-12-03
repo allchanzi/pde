@@ -4,7 +4,7 @@ use super::{
     digest::sha256,
     model::*,
     prompts::{self, AuthorInput, AuthorOutput, Source},
-    roles::{self, Reviewer, Roles},
+    roles::{self, Library, Reviewer, Roles},
     store::{self, MAX_BRIEF, MAX_DOCUMENT, MAX_EVIDENCE_FILE, MAX_EVIDENCE_TOTAL, Result, Store},
 };
 use crate::contracts::{
@@ -44,11 +44,13 @@ pub struct Engine {
     pub store: Store,
     pub workflow: Option<Workflow>,
     pub program: PathBuf,
-    pub model: Option<String>,
     pub effects: Vec<Effect>,
     pub live: Live,
-    /// Role templates as of the last refresh; an invalid file blocks new jobs.
+    /// The workflow's team, else the role templates, as of the last refresh;
+    /// an invalid file blocks new jobs of a workflow without a team.
     pub roles: Result<Roles>,
+    /// Templates and jobs the Team page offers.
+    pub library: Result<Library>,
     /// The saved workflow could not be loaded; it stays on disk unchanged.
     pub load_error: Option<String>,
 }
@@ -78,15 +80,15 @@ pub fn id() -> Result<String> {
 }
 
 impl Engine {
-    pub fn new(store: Store, program: PathBuf, model: Option<String>) -> Result<Self> {
+    pub fn new(store: Store, program: PathBuf) -> Result<Self> {
         let mut engine = Self {
             workflow: None,
             store,
             program,
-            model,
             effects: Vec::new(),
             live: Live::default(),
             roles: Ok(Roles::default()),
+            library: Ok(Library::default()),
             load_error: None,
         };
         match engine.store.load() {
@@ -97,18 +99,12 @@ impl Engine {
         engine.refresh_live();
         Ok(engine)
     }
-    /// `role` with this session's defaults filled in.
+    /// `role` with its client made explicit. The FleetUI session's own model
+    /// is never used: a workflow runs with its team, whatever the session runs.
     pub fn resolve_role(&self, role: &Role) -> Role {
-        let provider = role.provider();
         Role {
-            provider: Some(provider),
-            model: role.model.clone().or_else(|| {
-                // The session model belongs to the default client.
-                self.model
-                    .clone()
-                    .filter(|_| provider == Provider::default())
-            }),
-            effort: role.effort.clone(),
+            provider: Some(role.provider()),
+            ..role.clone()
         }
     }
     pub fn program(&self, provider: Provider) -> PathBuf {
@@ -119,8 +115,22 @@ impl Engine {
         }
     }
     pub fn load_roles(&mut self) -> Result<Roles> {
-        self.roles = roles::load(self.store.project());
+        let loaded = roles::load_all(self.store.project());
+        self.library = loaded
+            .as_ref()
+            .map(|(_, l)| l.clone())
+            .map_err(Clone::clone);
+        self.roles = match self.workflow.as_ref().and_then(|w| w.team.clone()) {
+            Some(team) => Ok(team),
+            None => loaded.map(|(roles, _)| roles),
+        };
         self.roles.clone()
+    }
+    /// Make `team` this workflow's own; the next jobs use it.
+    pub fn set_team(&mut self, team: Roles) -> Result<()> {
+        self.wf_mut()?.team = Some(team);
+        self.save()?;
+        self.load_roles().map(|_| ())
     }
     fn project(&self) -> String {
         self.store.project().to_string_lossy().into_owned()
@@ -267,6 +277,7 @@ impl Engine {
             next_finding: 1,
             handoffs: Vec::new(),
             split: None,
+            team: None,
         };
         // The previous record is archived (never deleted); on failure it stays in memory.
         let previous = self.workflow.replace(workflow);
@@ -875,7 +886,7 @@ impl Engine {
                     .find(|r| &r.perspective == p)
                     .ok_or_else(|| {
                         format!(
-                            "Reviewer {} is no longer in {}. Start a new review instead.",
+                            "Reviewer {} is no longer in the team (Team page or {}). Start a new review instead.",
                             p.title(),
                             roles::FILE
                         )
@@ -1332,7 +1343,7 @@ impl Engine {
     }
 
     pub fn refresh_live(&mut self) {
-        self.roles = roles::load(self.store.project());
+        let _ = self.load_roles();
         let Some(workflow) = self.workflow.as_ref() else {
             self.live = Live::default();
             return;

@@ -112,12 +112,7 @@ fn wait(
 fn open(nav: &mut Navigation, state: &Path, project: &Path, program: PathBuf) {
     // What dispatch does for Action::OpenWorkflow.
     if nav.workflow.is_none() {
-        nav.workflow = Some(DesignWorkflow::open(
-            state.into(),
-            project.into(),
-            program,
-            None,
-        ));
+        nav.workflow = Some(DesignWorkflow::open(state.into(), project.into(), program));
     }
     nav.workflow.as_mut().unwrap().show_start();
     nav.show_workflow();

@@ -48,7 +48,7 @@ impl Runner {
     pub fn open_in(state: &Path, project: &Path, program: PathBuf) -> Result<Self> {
         let store = Store::open(state, project)?;
         Ok(Self {
-            engine: Engine::new(store, program, None)?,
+            engine: Engine::new(store, program)?,
             jobs: Jobs::default(),
         })
     }
