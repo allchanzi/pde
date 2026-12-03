@@ -6,7 +6,7 @@ use crate::contracts::workflow::{JobEvent, JobOutcome, JobRequest, JobRole, Task
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    os::unix::process::CommandExt,
+    os::unix::{fs::OpenOptionsExt, process::CommandExt},
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -321,6 +321,13 @@ pub fn run(
     let stdout = child.stdout.take();
     let limit = request.max_output;
     let reader_overflow = Arc::clone(&overflow);
+    // The raw stream, kept for the live transcript; bounded by `limit` like the parser.
+    let mut events = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(request.schema.with_file_name(crate::clients::EVENTS))
+        .ok();
     let reader = std::thread::spawn(move || {
         let mut parser = JobStream::default();
         let Some(mut stdout) = stdout else {
@@ -336,6 +343,9 @@ pub fn run(
                     if total > limit {
                         reader_overflow.store(true, Ordering::SeqCst);
                         break;
+                    }
+                    if let Some(file) = events.as_mut() {
+                        let _ = file.write_all(&buffer[..n]);
                     }
                     parser.feed(client, &buffer[..n], MAX_LINE);
                 }
@@ -552,6 +562,15 @@ thread 3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f not found\u{1b}[2J";
         assert_eq!(
             fs::read_to_string(directory.join("stdin.txt")).unwrap(),
             "prompt"
+        );
+        // The stream is kept for the live transcript.
+        assert_eq!(
+            crate::clients::transcript(
+                Provider::Codex.client().jobs(),
+                &directory.join(crate::clients::EVENTS),
+                1024
+            ),
+            ["● thread t", "▸ done", "■ turn completed"]
         );
         // Exit 0 without a final message is a failure.
         let missing = fake_provider(&directory, "echo '{\"type\":\"turn.completed\"}'");

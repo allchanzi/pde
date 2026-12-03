@@ -31,6 +31,47 @@ pub trait JobClient: Sync {
     fn log_tool_attempts(&self, _log: &str) -> Vec<String> {
         Vec::new()
     }
+    /// Readable lines for one JSON event, for the live transcript.
+    fn transcript(&self, _value: &Value) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// File next to a job's schema that keeps its raw JSONL stream.
+pub const EVENTS: &str = "events.jsonl";
+
+/// Readable transcript of a job's saved stream, from at most its last `limit` bytes.
+pub fn transcript(client: &dyn JobClient, path: &Path, limit: u64) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let start = file.metadata().map_or(0, |m| m.len().saturating_sub(limit));
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut bytes).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    // A tail that starts mid-line drops that partial line; the last one may still be arriving.
+    text.lines()
+        .skip(usize::from(start > 0))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .flat_map(|value| client.transcript(&value))
+        .collect()
+}
+
+/// One line of at most `max` characters without control characters.
+pub fn clip(text: &str, max: usize) -> String {
+    let line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(max)
+        .collect();
+    if text.chars().count() > max {
+        format!("{line}…")
+    } else {
+        line
+    }
 }
 
 /// Accumulates the JSONL stream; frames may arrive fragmented across reads.

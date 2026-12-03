@@ -441,6 +441,18 @@ impl Engine {
         self.store.revision(&self.wf()?.id, number)
     }
 
+    /// Readable tail of a job's live stream; empty before it starts or when it was never kept.
+    pub fn transcript(&self, job: &str, provider: Provider) -> Vec<String> {
+        let Ok(dir) = self.wf().and_then(|w| self.store.job_dir(&w.id, job)) else {
+            return Vec::new();
+        };
+        // shortcut: re-reads the last 256 KiB on every redraw; cache by file length if it ever shows up in profiles.
+        crate::clients::transcript(
+            provider.client().jobs(),
+            &dir.join(crate::clients::EVENTS),
+            256 * 1024,
+        )
+    }
     pub fn write_schema(&self, job: &str, schema: serde_json::Value) -> Result<PathBuf> {
         let dir = self.store.job_dir(&self.wf()?.id, job)?;
         let path = dir.join("schema.json");

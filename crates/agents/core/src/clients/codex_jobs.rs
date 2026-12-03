@@ -6,7 +6,7 @@
 //! final response shape and `-` reads the prompt from stdin.
 use super::{
     codex::Codex,
-    jobs::{JobClient, JobStream},
+    jobs::{JobClient, JobStream, clip},
 };
 use crate::contracts::workflow::{JobRequest, JobRole};
 use serde_json::Value;
@@ -258,6 +258,50 @@ attempt seen in the stream or log voids the check. Input: frozen document, froze
     }
     fn log_tool_attempts(&self, log: &str) -> Vec<String> {
         log_tool_attempts(log)
+    }
+    fn transcript(&self, value: &Value) -> Vec<String> {
+        let text =
+            |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+        match value.get("type").and_then(Value::as_str) {
+            Some("thread.started") => vec![format!("● thread {}", text(value, "thread_id"))],
+            Some("item.completed") => {
+                let Some(item) = value.get("item") else {
+                    return Vec::new();
+                };
+                let kind = item
+                    .get("type")
+                    .or_else(|| item.get("item_type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                match kind {
+                    "agent_message" => text(item, "text")
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                        .map(|l| format!("▸ {}", clip(l, 400)))
+                        .collect(),
+                    "reasoning" => Vec::new(),
+                    "command_execution" => vec![
+                        format!("⚙ $ {}", clip(&text(item, "command"), 200)),
+                        format!(
+                            "  ↳ exit {} · {}",
+                            item.get("exit_code").map_or("-".into(), Value::to_string),
+                            clip(text(item, "aggregated_output").trim(), 200)
+                        ),
+                    ],
+                    other => vec![format!("⚙ {other} {}", clip(&item.to_string(), 200))],
+                }
+            }
+            Some("turn.completed") => vec!["■ turn completed".into()],
+            Some("turn.failed") => vec![format!(
+                "■ failed: {}",
+                value
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("turn failed")
+            )],
+            Some("error") => vec![format!("✗ {}", text(value, "message"))],
+            _ => Vec::new(),
+        }
     }
 }
 

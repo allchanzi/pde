@@ -6,7 +6,7 @@
 //! tool only, and no MCP servers, skills or slash commands.
 use super::{
     claude::Claude,
-    jobs::{JobClient, JobStream},
+    jobs::{JobClient, JobStream, clip},
 };
 use crate::contracts::workflow::{JobRequest, JobRole};
 use serde_json::Value;
@@ -123,6 +123,65 @@ impl JobClient for Claude {
             _ => {}
         }
     }
+    fn transcript(&self, value: &Value) -> Vec<String> {
+        let blocks = || value["message"]["content"].as_array().into_iter().flatten();
+        match value["type"].as_str() {
+            Some("system") if value["subtype"] == "init" => vec![format!(
+                "● session {} · {}",
+                value["session_id"].as_str().unwrap_or("-"),
+                value["model"].as_str().unwrap_or("default model")
+            )],
+            Some("assistant") => blocks()
+                .flat_map(|block| match block["type"].as_str() {
+                    Some("text") => block["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                        .map(|l| format!("▸ {}", clip(l, 400)))
+                        .collect(),
+                    Some("tool_use") => vec![format!(
+                        "⚙ {} {}",
+                        block["name"].as_str().unwrap_or("tool"),
+                        clip(&block["input"].to_string(), 200)
+                    )],
+                    _ => Vec::new(),
+                })
+                .collect(),
+            Some("user") => blocks()
+                .filter(|block| block["type"] == "tool_result")
+                .map(|block| {
+                    let content = &block["content"];
+                    let text = content.as_str().map(str::to_owned).unwrap_or_else(|| {
+                        content
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|c| c["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    });
+                    let mark = if block["is_error"] == true {
+                        "✗"
+                    } else {
+                        "↳"
+                    };
+                    format!("  {mark} {}", clip(text.trim(), 200))
+                })
+                .collect(),
+            Some("result") => vec![format!(
+                "■ {} · {} turn(s) · {:.1}s",
+                if value["is_error"] == true {
+                    "failed"
+                } else {
+                    "finished"
+                },
+                value["num_turns"].as_u64().unwrap_or(0),
+                value["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0
+            )],
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -200,5 +259,29 @@ mod tests {
         );
         assert!(!failed.completed);
         assert_eq!(failed.error.as_deref(), Some("quota"));
+    }
+
+    #[test]
+    fn transcript_shows_text_tool_calls_and_results() {
+        let lines: Vec<String> = [
+            r#"{"type":"system","subtype":"init","session_id":"s1","model":"opus"}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Reading.\n\nDone"},{"type":"tool_use","name":"Read","input":{"file_path":"a.rs"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"fn a()"}]}]}}"#,
+            r#"{"type":"result","is_error":false,"num_turns":2,"duration_ms":1500}"#,
+        ]
+        .iter()
+        .flat_map(|l| Claude.transcript(&serde_json::from_str(l).unwrap()))
+        .collect();
+        assert_eq!(
+            lines,
+            [
+                "● session s1 · opus",
+                "▸ Reading.",
+                "▸ Done",
+                r#"⚙ Read {"file_path":"a.rs"}"#,
+                "  ↳ fn a()",
+                "■ finished · 2 turn(s) · 1.5s",
+            ]
+        );
     }
 }
