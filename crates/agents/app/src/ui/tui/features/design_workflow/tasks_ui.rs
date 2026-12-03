@@ -275,6 +275,15 @@ impl DesignWorkflow {
                 .collect::<Vec<_>>()
                 .join("\n"),
         );
+        if let Some(run) = &task.run {
+            lines.extend(self.live_transcript(run, &task.role, theme));
+        }
+        let mut section = |title: &str, body: &str| {
+            if !body.is_empty() {
+                lines.push(Line::styled(title.to_owned(), heading));
+                lines.extend(body.lines().map(|l| Line::from(format!("  {l}"))));
+            }
+        };
         section("Problem", task.error.as_deref().unwrap_or(""));
         section("Last failed check", &task.log);
         section("Report", task.summary.as_deref().unwrap_or(""));

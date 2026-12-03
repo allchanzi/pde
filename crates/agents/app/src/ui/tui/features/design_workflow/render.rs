@@ -177,6 +177,40 @@ fn short(digest: &str) -> &str {
 }
 
 impl DesignWorkflow {
+    /// The newest lines of a job's stream under a heading; nothing before it writes any.
+    pub(super) fn live_transcript(
+        &self,
+        job: &str,
+        role: &Role,
+        theme: &Theme,
+    ) -> Vec<Line<'static>> {
+        const SHOWN: usize = 40;
+        let Ok(engine) = self.engine.as_ref() else {
+            return Vec::new();
+        };
+        let all = engine.transcript(job, role.provider());
+        if all.is_empty() {
+            return Vec::new();
+        }
+        let mut lines = vec![Line::styled(
+            format!(
+                "Live transcript · last {} of {} line(s)",
+                all.len().min(SHOWN),
+                all.len()
+            ),
+            Style::new().fg(theme.blue).add_modifier(Modifier::BOLD),
+        )];
+        lines.extend(all[all.len().saturating_sub(SHOWN)..].iter().map(|l| {
+            let style = match l.trim_start().chars().next() {
+                Some('▸') => Style::new().fg(theme.text),
+                Some('✗') => Style::new().fg(theme.red),
+                _ => Style::new().fg(theme.subtle),
+            };
+            Line::styled(format!("  {l}"), style)
+        }));
+        lines.push(Line::from(""));
+        lines
+    }
     pub(super) fn target(&self, rect: Rect, hit: Hit) {
         if rect.width > 0 && rect.height > 0 {
             self.hits.borrow_mut().push((rect, hit));
@@ -2133,7 +2167,26 @@ impl DesignWorkflow {
         );
         let text = rows
             .get(self.jobs_cursor)
-            .map(|row| describe(row).1)
+            .map(|row| {
+                let mut lines = describe(row).1;
+                let live = workflow.and_then(|w| match row {
+                    JobRow::Author(id) => w
+                        .author_jobs
+                        .iter()
+                        .find(|j| &j.id == id)
+                        .map(|j| self.live_transcript(&j.id, &j.role, theme)),
+                    JobRow::Check { job, .. } => w
+                        .attempts
+                        .iter()
+                        .flat_map(|a| a.checks.iter())
+                        .find(|c| &c.job == job)
+                        .map(|c| self.live_transcript(&c.job, &c.role, theme)),
+                });
+                // Under the heading line, so a running job's output is on screen without scrolling.
+                let at = lines.len().min(1);
+                lines.splice(at..at, live.unwrap_or_default());
+                lines
+            })
             .unwrap_or_default();
         self.target(detail, Hit::Document);
         frame.render_widget(
