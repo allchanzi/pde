@@ -151,15 +151,22 @@ pub struct Role {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// Name of the template the unset values come from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 impl Role {
     pub fn provider(&self) -> Provider {
         self.provider.unwrap_or_default()
     }
-    /// "Claude haiku, effort low".
+    /// "Claude haiku, effort low", after "opus · " when a template set it.
     pub fn label(&self) -> String {
         format!(
-            "{} {}{}",
+            "{}{} {}{}",
+            self.template
+                .as_ref()
+                .map(|t| format!("{t} · "))
+                .unwrap_or_default(),
             self.provider().short_name(),
             self.model.as_deref().unwrap_or("default model"),
             self.effort
@@ -463,6 +470,10 @@ pub struct Workflow {
     pub handoffs: Vec<Handoff>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split: Option<Split>,
+    /// Who runs this workflow's jobs, chosen on its Team page; the project's
+    /// roles until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<super::roles::Roles>,
 }
 impl Workflow {
     pub fn latest_revision(&self) -> Option<&Revision> {

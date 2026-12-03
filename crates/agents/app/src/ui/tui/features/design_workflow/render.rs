@@ -310,6 +310,7 @@ impl DesignWorkflow {
             Page::Jobs => self.draw_jobs(frame, body, theme),
             Page::BriefView => self.draw_brief(frame, body, theme),
             Page::Tasks => self.draw_tasks(frame, body, theme),
+            Page::Team => self.draw_team(frame, body, theme),
         }
     }
 

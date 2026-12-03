@@ -1057,19 +1057,13 @@ pub(super) fn run(
                         } else {
                             match agent_session::state_directory() {
                                 Ok(state) => {
-                                    // Jobs without a role template run the default client; another
-                                    // client's model name does not apply to it.
+                                    // The workflow's jobs run with its team, never this session's model.
                                     let workflow = Provider::default().program();
-                                    let model = config.launch.model.clone().filter(|_| {
-                                        config.launch.provider.unwrap_or_default().program()
-                                            == workflow
-                                    });
                                     nav.workflow = Some(
                                         crate::features::design_workflow::DesignWorkflow::open(
                                             state,
                                             project,
                                             workflow.into(),
-                                            model,
                                         ),
                                     );
                                 }

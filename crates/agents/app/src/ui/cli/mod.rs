@@ -6,7 +6,6 @@ use agents_core::{
     workflow::{
         FindingChange, Runner,
         model::{Decision, Resolution, Workflow},
-        roles,
     },
 };
 use clap::{Parser, Subcommand, ValueEnum};
@@ -42,7 +41,7 @@ enum Command {
     Show,
     /// Print the text of a saved revision.
     Revision { number: u32 },
-    /// Show the role templates (.fleetui/roles.json or the defaults).
+    /// Show who runs the jobs: the workflow's team, else the role templates.
     Roles,
     /// Save a brief and create the document skeleton in the project.
     Brief {
@@ -215,7 +214,7 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
             show(serde_json::json!({ "number": number, "text": text }), text);
         }
         Command::Roles => {
-            let roles = roles::load(engine.store.project())?;
+            let roles = engine.load_roles()?;
             let mut text = format!(
                 "author: {}\nplanner: {}\nimplementer: {}",
                 roles.author.label(),

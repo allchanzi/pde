@@ -50,15 +50,18 @@ pub(crate) enum Page {
     Implement,
     /// Implementation tasks of the approved revision.
     Tasks,
+    /// Who runs this workflow's jobs.
+    Team,
 }
 
 /// The tabbed views, in digit order.
-pub(crate) const VIEWS: [(Page, &str); 5] = [
+pub(crate) const VIEWS: [(Page, &str); 6] = [
     (Page::Main, "Findings"),
     (Page::Document, "Document"),
     (Page::BriefView, "Brief"),
     (Page::Jobs, "Jobs"),
     (Page::Tasks, "Tasks"),
+    (Page::Team, "Team"),
 ];
 
 /// Where keyboard focus is on the Findings view. `Comment` and `Reason` are
@@ -194,7 +197,6 @@ pub(crate) struct DesignWorkflow {
     state: PathBuf,
     project: PathBuf,
     program: PathBuf,
-    model: Option<String>,
     pub engine: std::result::Result<Engine, String>,
     pub page: Page,
     /// The view a form or confirmation page returns to.
@@ -224,6 +226,7 @@ pub(crate) struct DesignWorkflow {
     pub doc_scroll: u16,
     pub jobs_cursor: usize,
     pub tasks_cursor: usize,
+    pub team_cursor: usize,
     /// Jobs and Tasks details show the exact model input instead of the overview.
     pub input_view: bool,
     pub preview_scroll: u16,
@@ -254,9 +257,9 @@ pub(super) const HALF_PAGE: u16 = 10;
 
 impl DesignWorkflow {
     /// Open the project's workflow store. Errors stay visible on the Start page.
-    pub fn open(state: PathBuf, project: PathBuf, program: PathBuf, model: Option<String>) -> Self {
-        let engine = Store::open(&state, &project)
-            .and_then(|store| Engine::new(store, program.clone(), model.clone()));
+    pub fn open(state: PathBuf, project: PathBuf, program: PathBuf) -> Self {
+        let engine =
+            Store::open(&state, &project).and_then(|store| Engine::new(store, program.clone()));
         let seen = engine
             .as_ref()
             .ok()
@@ -266,7 +269,6 @@ impl DesignWorkflow {
             state,
             project,
             program,
-            model,
             engine,
             page: Page::Start,
             came_from: Page::Main,
@@ -290,6 +292,7 @@ impl DesignWorkflow {
             doc_scroll: 0,
             jobs_cursor: 0,
             tasks_cursor: 0,
+            team_cursor: 0,
             input_view: false,
             preview_scroll: 0,
             confirm: None,
@@ -337,7 +340,7 @@ impl DesignWorkflow {
     pub fn active_jobs(&self) -> bool {
         self.workflow().is_some_and(Workflow::busy)
     }
-    fn say(&mut self, text: impl Into<String>) {
+    pub(super) fn say(&mut self, text: impl Into<String>) {
         self.notice = text.into();
         self.notice_error = false;
     }
@@ -641,6 +644,12 @@ impl DesignWorkflow {
                     engine.refresh_live();
                 }
             }
+            Page::Team => {
+                self.team_cursor = 0;
+                if let Ok(engine) = self.engine.as_mut() {
+                    let _ = engine.load_roles();
+                }
+            }
             Page::Start | Page::Main => {}
         }
     }
@@ -736,7 +745,12 @@ impl DesignWorkflow {
                 self.form_key(key);
                 Outcome::None
             }
-            Page::Main | Page::Document | Page::BriefView | Page::Jobs | Page::Tasks => {
+            Page::Main
+            | Page::Document
+            | Page::BriefView
+            | Page::Jobs
+            | Page::Tasks
+            | Page::Team => {
                 if !self.text_entry()
                     && let Some(outcome) = self.view_key(key)
                 {
@@ -750,6 +764,10 @@ impl DesignWorkflow {
                     }
                     Page::Tasks => {
                         self.tasks_key(key);
+                        Outcome::None
+                    }
+                    Page::Team => {
+                        self.team_key(key);
                         Outcome::None
                     }
                     _ => {
@@ -770,7 +788,7 @@ impl DesignWorkflow {
             return None;
         }
         match key.code {
-            KeyCode::Char(ch @ '1'..='5') => self.show_view(ch as usize - '1' as usize),
+            KeyCode::Char(ch @ '1'..='6') => self.show_view(ch as usize - '1' as usize),
             KeyCode::Char(ch @ ('[' | ']')) => {
                 let index = self.view_index().unwrap_or(0);
                 let next = if ch == ']' {
@@ -921,7 +939,6 @@ impl DesignWorkflow {
                                 self.state.clone(),
                                 self.project.clone(),
                                 self.program.clone(),
-                                self.model.clone(),
                             )
                         };
                     }
@@ -1774,16 +1791,17 @@ impl DesignWorkflow {
             }
             Page::Main => match self.focus {
                 Stop::List => {
-                    "[j/k] Move  [Enter] Open  [a/r/d/u] Decide  [c] Comment  [f] Filter  [1-5] View  [?] Help  [Esc] Close".into()
+                    "[j/k] Move  [Enter] Open  [a/r/d/u] Decide  [c] Comment  [f] Filter  [1-6] View  [?] Help  [Esc] Close".into()
                 }
                 _ => "[j/k] Scroll  [h/Esc] List  [a/r/d/u] Decide  [c] Comment  [x] Include  [e] Resolution".into(),
             },
-            Page::Jobs => "[j/k] Job  [s]top  re[t]ry  [w]rite  [1-5] View  [Esc] Findings".into(),
+            Page::Jobs => "[j/k] Job  [s]top  re[t]ry  [w]rite  [1-6] View  [Esc] Findings".into(),
             Page::Tasks => {
-                "[j/k] Task  [p]lan  [r]un  [s]top  [m]erge  [d]iscard  [1-5] View  [Esc] Findings".into()
+                "[j/k] Task  [p]lan  [r]un  [s]top  [m]erge  [d]iscard  [1-6] View  [Esc] Findings".into()
             }
-            Page::Document => "[j/k] Scroll  [</>] Revision  [1-5] View  [Esc] Findings".into(),
-            Page::BriefView => "[j/k] Scroll  [1-5] View  [Esc] Findings".into(),
+            Page::Document => "[j/k] Scroll  [</>] Revision  [1-6] View  [Esc] Findings".into(),
+            Page::BriefView => "[j/k] Scroll  [1-6] View  [Esc] Findings".into(),
+            Page::Team => "[j/k] Role  [h/l] Template  [Space] Job on/off  [1-6] View  [Esc] Findings".into(),
             Page::Approve => "[Enter] Approve  [r] Accept risks  [u] Undecided  [Esc] Cancel".into(),
             Page::ReviewConfirm | Page::Implement => {
                 "[Enter] Confirm  [j/k] Scroll  [Esc] Cancel".into()

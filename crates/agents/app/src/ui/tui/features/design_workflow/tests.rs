@@ -29,7 +29,6 @@ impl Fixture {
                 self.state.0.clone(),
                 self.project.0.clone(),
                 "fake-codex".into(),
-                None,
             );
             if !matches!(&wf.engine, Err(e) if e.contains("another FleetUI")) {
                 return wf;
@@ -169,7 +168,6 @@ fn ac1_brief_questions_answers_draft_and_restart() {
         fx.state.0.clone(),
         fx.project.0.clone(),
         "fake-codex".into(),
-        None,
     );
     assert!(matches!(reopened.engine, Err(ref e) if e.contains("another FleetUI")));
     drop(reopened);
@@ -1514,6 +1512,57 @@ fn implement_hands_the_approved_plan_over_and_records_it() {
     wf.key(key(KeyCode::Enter));
     assert_eq!(workflow(&wf).handoffs[1].target, "clipboard");
     assert!(wf.notice.contains("clipboard"), "{}", wf.notice);
+}
+
+#[test]
+fn team_page_sets_the_coordinator_and_goldfish_jobs_from_templates() {
+    use crate::contracts::provider::Provider;
+    let claude = Provider::parse("claude").unwrap();
+    let fx = Fixture::new();
+    fx.write("docs/a.md", "# Doc\n");
+    fx.write(
+        ".fleetui/roles.json",
+        r#"{"templates":{"luna":{"provider":"codex","model":"luna","effort":"high"},
+                         "opus":{"provider":"claude","model":"opus"}},
+            "jobs":[{"name":"Edge cases","template":"opus","instructions":"Find edge cases."}],
+            "reviewers":[{"name":"Architecture","template":"luna"}]}"#,
+    );
+    let mut wf = fx.open();
+    engine(&mut wf).import("docs/a.md", "").unwrap();
+    assert!(workflow(&wf).team.is_none());
+    wf.key(key(KeyCode::Enter)); // Continue
+    wf.key(ch('6'));
+    assert_eq!(wf.page, Page::Team);
+    let text = screen(&mut wf, 140, 32);
+    assert!(text.contains("[ ] Edge cases"), "{text}");
+    // Coordinator: defaults → luna → opus.
+    wf.key(ch('l'));
+    wf.key(ch('l'));
+    let team = workflow(&wf).team.clone().unwrap();
+    assert_eq!(team.author.template.as_deref(), Some("opus"));
+    assert_eq!(team.planner, team.author);
+    // The last job row is Edge cases; Space switches it on with its own template.
+    wf.key(ch('G'));
+    wf.key(ch(' '));
+    assert!(screen(&mut wf, 140, 32).contains("[x] Edge cases"));
+
+    engine(&mut wf).start_review().unwrap();
+    let first = starts(&mut wf).remove(0);
+    assert_eq!(first.model.as_deref(), Some("luna"));
+    assert_eq!(first.effort.as_deref(), Some("high"));
+    run(&mut wf, &first, done(&review(&[])));
+    let second = starts(&mut wf).remove(0);
+    assert_eq!(second.provider, claude);
+    assert_eq!(second.model.as_deref(), Some("opus"));
+    assert!(second.prompt.contains("Find edge cases."));
+    run(&mut wf, &second, done(&review(&[])));
+    // The team survives a restart, and the author runs as the coordinator.
+    drop(wf);
+    let mut wf = fx.open();
+    engine(&mut wf).submit_feedback("Shorten it.").unwrap();
+    let author = starts(&mut wf).remove(0);
+    assert_eq!(author.provider, claude);
+    assert_eq!(author.model.as_deref(), Some("opus"));
 }
 
 #[test]

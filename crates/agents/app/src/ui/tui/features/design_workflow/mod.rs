@@ -5,6 +5,7 @@ use agents_core::features::design_workflow::{engine, model, roles, store};
 mod overlay;
 mod render;
 mod tasks_ui;
+mod team_ui;
 #[cfg(test)]
 mod tests;
 mod text;
