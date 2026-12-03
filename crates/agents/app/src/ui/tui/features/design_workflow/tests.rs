@@ -1194,6 +1194,14 @@ fn a_running_review_blocks_a_second_review_retry_and_author_job() {
     assert_eq!(wf.page, Page::Jobs);
     assert!(starts(&mut wf).is_empty());
     assert_eq!(workflow(&wf).attempts.len(), 1);
+    // [i] shows the exact prompt the selected job sent, and toggles back.
+    wf.key(key(KeyCode::Char('i')));
+    let text = screen(&mut wf, 160, 48);
+    assert!(text.contains("Input sent to the model"), "{text}");
+    assert!(text.contains("Prompt (stdin, exact)"), "{text}");
+    assert!(!text.contains("Cannot read"), "{text}");
+    wf.key(key(KeyCode::Char('i')));
+    assert!(!screen(&mut wf, 160, 48).contains("Input sent to the model"));
 }
 
 #[test]

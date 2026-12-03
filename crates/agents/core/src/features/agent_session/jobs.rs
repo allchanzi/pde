@@ -568,7 +568,8 @@ thread 3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f not found\u{1b}[2J";
             crate::clients::transcript(
                 Provider::Codex.client().jobs(),
                 &directory.join(crate::clients::EVENTS),
-                1024
+                1024,
+                false
             ),
             ["● thread t", "▸ done", "■ turn completed"]
         );

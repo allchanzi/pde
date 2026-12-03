@@ -259,7 +259,8 @@ attempt seen in the stream or log voids the check. Input: frozen document, froze
     fn log_tool_attempts(&self, log: &str) -> Vec<String> {
         log_tool_attempts(log)
     }
-    fn transcript(&self, value: &Value) -> Vec<String> {
+    fn transcript(&self, value: &Value, full: bool) -> Vec<String> {
+        let max = |n: usize| if full { usize::MAX } else { n };
         let text =
             |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
         match value.get("type").and_then(Value::as_str) {
@@ -277,18 +278,18 @@ attempt seen in the stream or log voids the check. Input: frozen document, froze
                     "agent_message" => text(item, "text")
                         .lines()
                         .filter(|l| !l.trim().is_empty())
-                        .map(|l| format!("▸ {}", clip(l, 400)))
+                        .map(|l| format!("▸ {}", clip(l, max(400))))
                         .collect(),
                     "reasoning" => Vec::new(),
                     "command_execution" => vec![
-                        format!("⚙ $ {}", clip(&text(item, "command"), 200)),
+                        format!("⚙ $ {}", clip(&text(item, "command"), max(200))),
                         format!(
                             "  ↳ exit {} · {}",
                             item.get("exit_code").map_or("-".into(), Value::to_string),
-                            clip(text(item, "aggregated_output").trim(), 200)
+                            clip(text(item, "aggregated_output").trim(), max(200))
                         ),
                     ],
-                    other => vec![format!("⚙ {other} {}", clip(&item.to_string(), 200))],
+                    other => vec![format!("⚙ {other} {}", clip(&item.to_string(), max(200)))],
                 }
             }
             Some("turn.completed") => vec!["■ turn completed".into()],

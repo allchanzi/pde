@@ -43,7 +43,7 @@ impl Engine {
         let job = id()?;
         let schema = self.write_schema(&job, prompts::planner_schema())?;
         store::atomic_write(
-            &schema.with_file_name("prompt.txt"),
+            &schema.with_file_name(crate::clients::PROMPT),
             prompt.as_bytes(),
             0o600,
         )?;
@@ -213,7 +213,7 @@ impl Engine {
         let run = id()?;
         let schema = self.write_schema(&run, prompts::implementer_schema())?;
         store::atomic_write(
-            &schema.with_file_name("prompt.txt"),
+            &schema.with_file_name(crate::clients::PROMPT),
             prompt.as_bytes(),
             0o600,
         )?;
@@ -234,6 +234,7 @@ impl Engine {
         let task = self.task_mut(number)?;
         task.role = role;
         task.worktree = true;
+        task.agent_run = Some(run.clone());
         self.start_step(
             number,
             run,

@@ -58,6 +58,7 @@ impl DesignWorkflow {
             KeyCode::Char('s') if plain => return self.task_button(2),
             KeyCode::Char('m') if plain => return self.task_button(3),
             KeyCode::Char('d') if plain => return self.task_button(4),
+            KeyCode::Char('i') if plain => return self.task_button(5),
             _ => return,
         };
         self.select_task(cursor);
@@ -73,10 +74,18 @@ impl DesignWorkflow {
             "[s]top".into(),
             "[m]erge".into(),
             "[d]iscard".into(),
+            if self.input_view {
+                "[i]nput: on".into()
+            } else {
+                "[i]nput".into()
+            },
         ]
     }
     /// Check the action now, so a confirmation is only shown for a possible one.
     pub fn task_button(&mut self, index: usize) {
+        if index == 5 {
+            return self.toggle_input();
+        }
         let selected = self.tasks().get(self.tasks_cursor).cloned();
         let Ok(engine) = self.engine.as_mut() else {
             return;
@@ -231,7 +240,12 @@ impl DesignWorkflow {
             Paragraph::new(
                 tasks
                     .get(self.tasks_cursor)
-                    .map(|task| self.task_detail(task, theme))
+                    .map(|task| match &task.agent_run {
+                        Some(run) if self.input_view => {
+                            self.job_input(run, &task.role, &task.args, theme)
+                        }
+                        _ => self.task_detail(task, theme),
+                    })
                     .unwrap_or_default(),
             )
             .wrap(Wrap { trim: false })

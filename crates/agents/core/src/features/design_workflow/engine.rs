@@ -442,15 +442,28 @@ impl Engine {
     }
 
     /// Readable tail of a job's live stream; empty before it starts or when it was never kept.
-    pub fn transcript(&self, job: &str, provider: Provider) -> Vec<String> {
+    /// `full` reads the whole stream with nothing shortened.
+    pub fn transcript(&self, job: &str, provider: Provider, full: bool) -> Vec<String> {
         let Ok(dir) = self.wf().and_then(|w| self.store.job_dir(&w.id, job)) else {
             return Vec::new();
         };
-        // shortcut: re-reads the last 256 KiB on every redraw; cache by file length if it ever shows up in profiles.
+        // shortcut: re-reads the file on every redraw; cache by file length if it ever shows up in profiles.
         crate::clients::transcript(
             provider.client().jobs(),
             &dir.join(crate::clients::EVENTS),
-            256 * 1024,
+            if full { MAX_OUTPUT as u64 } else { 256 * 1024 },
+            full,
+        )
+    }
+    /// The exact prompt the job sent to the provider on stdin.
+    pub fn job_prompt(&self, job: &str) -> Result<String> {
+        let path = self
+            .store
+            .job_dir(&self.wf()?.id, job)?
+            .join(crate::clients::PROMPT);
+        store::utf8(
+            crate::clients::PROMPT,
+            store::read_bounded(&path, MAX_OUTPUT as u64)?,
         )
     }
     pub fn write_schema(&self, job: &str, schema: serde_json::Value) -> Result<PathBuf> {
@@ -520,7 +533,7 @@ impl Engine {
         let base = workflow.latest_revision().map(|r| r.number);
         let schema = self.write_schema(&job, prompts::author_schema())?;
         store::atomic_write(
-            &schema.with_file_name("prompt.txt"),
+            &schema.with_file_name(crate::clients::PROMPT),
             prompt.as_bytes(),
             0o600,
         )?;
@@ -752,7 +765,7 @@ impl Engine {
         );
         let schema = self.write_schema(&check.job, prompts::review_schema())?;
         store::atomic_write(
-            &schema.with_file_name("prompt.txt"),
+            &schema.with_file_name(crate::clients::PROMPT),
             prompt.as_bytes(),
             0o600,
         )?;
