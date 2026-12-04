@@ -282,6 +282,10 @@ fn parse_zellij_layout(text: &str) -> Option<Vec<LayoutTab>> {
                 return parse_ide_tab(name, top);
             }
             let rows = match top.attr("split_direction").as_deref() {
+                None if top.header.starts_with("pane stacked=true") => vec![LayoutRow {
+                    ratio: 1,
+                    panes: parse_panes(&top.children)?,
+                }],
                 Some("horizontal") => top
                     .children
                     .iter()
@@ -385,8 +389,8 @@ fn reduce(ratios: Vec<u16>) -> Vec<u16> {
     ratios.into_iter().map(|ratio| ratio / divisor).collect()
 }
 
-/// Swap layouts cycled with [Alt z]: two-pane tabs (4 panes counting the bars) can stack,
-/// one pane open and the other a title line, when the terminal is too narrow to split.
+/// Swap layouts cycled with [Alt z]: two-pane tabs (4 panes counting the bars) switch between
+/// side by side and stacked. Side by side comes first because such tabs start stacked.
 const ZELLIJ_SWAP_LAYOUTS: &str = r#"
     tab_template name="ui" {
         pane size=1 borderless=true {
@@ -397,16 +401,16 @@ const ZELLIJ_SWAP_LAYOUTS: &str = r#"
             plugin location="status-bar"
         }
     }
-    swap_tiled_layout name="stacked" {
+    swap_tiled_layout name="side-by-side" {
         ui exact_panes=4 {
-            pane stacked=true {
+            pane split_direction="vertical" {
                 children
             }
         }
     }
-    swap_tiled_layout name="side-by-side" {
+    swap_tiled_layout name="stacked" {
         ui exact_panes=4 {
-            pane split_direction="vertical" {
+            pane stacked=true {
                 children
             }
         }
@@ -443,6 +447,8 @@ fn zellij_layout(tabs: &[LayoutTab]) -> Vec<String> {
         ));
         if tab.preset == Some(LayoutPreset::Ide) {
             lines.extend(zellij_ide_tab(tab));
+        } else if tab.rows.len() == 1 && tab.rows[0].panes.len() == 2 {
+            lines.extend(zellij_stacked(&tab.rows[0]));
         } else if tab.rows.len() > 1 {
             lines.push("        pane split_direction=\"horizontal\" {".into());
             let row_percentages = percentages(tab.rows.iter().map(|row| row.ratio));
@@ -508,6 +514,22 @@ fn zellij_ide_tab(tab: &LayoutTab) -> Vec<String> {
         ]);
     }
     lines.extend(["            }".into(), "        }".into()]);
+    lines
+}
+
+/// Two panes side by side start stacked (the first open, the second a title line) so they
+/// stay usable in a narrow terminal; [Alt z] puts them side by side.
+fn zellij_stacked(row: &LayoutRow) -> Vec<String> {
+    let mut lines = vec!["        pane stacked=true {".to_string()];
+    let pane_percentages = percentages(row.panes.iter().map(|pane| pane.ratio));
+    for (index, (pane, percentage)) in row.panes.iter().zip(pane_percentages).enumerate() {
+        let mut pane_lines = zellij_pane(pane, percentage, 12);
+        if index == 0 {
+            pane_lines[0] = pane_lines[0].replacen("pane", "pane expanded=true", 1);
+        }
+        lines.extend(pane_lines);
+    }
+    lines.push("        }".into());
     lines
 }
 
@@ -1020,7 +1042,12 @@ mod tests {
         assert!(layout.ends_with("    }\n}"), "{layout}");
         assert_eq!(layout.matches("swap_tiled_layout").count(), 2);
         assert_eq!(layout.matches("ui exact_panes=4").count(), 2);
-        assert!(layout.contains("pane stacked=true {"));
+        assert_eq!(layout.matches("\n        pane stacked=true {").count(), 2, "forge and observation start stacked");
+        assert_eq!(layout.matches("pane expanded=true command=\"zsh\"").count(), 2);
+        assert!(
+            layout.find("name=\"side-by-side\"") < layout.find("name=\"stacked\""),
+            "the first Alt z leaves the stacked start"
+        );
         assert_eq!(layout.matches("tab name=").count(), 7);
     }
 
