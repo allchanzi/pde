@@ -39,6 +39,8 @@ pub enum Effect {
     CreateProjectSubmit(CreateProjectSpec),
 }
 
+// One Mode lives for the whole app, so boxing its large forms would save nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum Mode {
     Workspace,

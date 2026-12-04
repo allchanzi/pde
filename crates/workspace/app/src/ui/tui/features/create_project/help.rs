@@ -12,11 +12,11 @@ impl CreateProjectState {
             Line::from(Span::styled(self.title(), theme.help_title())),
             theme.shortcut_line(""),
             field_line("Name", &self.name, self.field == Field::Name, theme),
-            field_line("Path", &self.path, self.field == Field::Path, theme),
-            field_line(
-                "Base branch",
+            self.ghost(field_line("Path", &self.path, self.field == Field::Path, theme), Field::Path, &self.path, theme),
+            self.ghost(
+                field_line("Base branch", &self.base_branch, self.field == Field::BaseBranch, theme),
+                Field::BaseBranch,
                 &self.base_branch,
-                self.field == Field::BaseBranch,
                 theme,
             ),
             field_line("Multiplexer", &if self.multiplexers.is_empty() {
@@ -46,6 +46,16 @@ impl CreateProjectState {
         lines
     }
 
+    /// Appends the dimmed rest of the suggestion after the typed value of the active field.
+    fn ghost(&self, mut line: Line<'static>, field: Field, value: &str, theme: &UiTheme) -> Line<'static> {
+        if let Some(rest) = self.suggestion.as_deref().and_then(|full| full.strip_prefix(value))
+            && self.field == field
+        {
+            line.push_span(Span::styled(rest.to_string(), theme.muted()));
+        }
+        line
+    }
+
     pub fn footer_help(&self) -> &'static str {
         if self.confirm == ConfirmState::ConfirmCreate {
             return if self.edit_slug.is_some() { "Save changes? [y]es / [n]o • [?] help" } else { "Create project? [y]es / [n]o • [?] help" };
@@ -66,15 +76,14 @@ impl CreateProjectState {
                 "[Enter] add preset • [j/k/↑/↓] select • [/] search • [n/N] matches • [Esc] back • [?] help"
             };
         }
-        if let Some(picker) = &self.path_picker {
-            return if picker.search.input().is_some() {
-                "Type search • [Enter] find • [Esc] cancel search"
-            } else {
-                "[Enter] pick folder • [.] pick current • [l/→] open • [h/←] up • [j/k] select • [/] search • [n/N] matches • [Esc] back"
-            };
+        if let Some(finder) = &self.finder {
+            return finder.footer_help();
         }
         if self.field == Field::Path {
-            return "Type path • [Ctrl+F] browse folders • [Enter/Tab] next • [Shift+Tab] previous • [Esc] cancel";
+            return "Type path • [→] accept suggestion • [Ctrl+F] browse folders • [Enter/Tab] next • [Shift+Tab] previous • [Esc] cancel";
+        }
+        if self.field == Field::BaseBranch {
+            return "Type branch • [→] accept suggestion • [Ctrl+F] pick branch • [Enter/Tab] next • [Shift+Tab] previous • [Esc] cancel";
         }
         if self.field == Field::Layout {
             return match self.layout_mode {
@@ -89,11 +98,11 @@ impl CreateProjectState {
     }
 
     pub fn active_help_lines(&self, theme: &UiTheme) -> Vec<Line<'static>> {
-        if self.path_picker.is_some() {
+        if self.finder.is_some() {
             return vec![
-                Line::from(Span::styled("Project folder picker", theme.help_title())),
+                Line::from(Span::styled("Finder", theme.help_title())),
                 theme.shortcut_line(self.footer_help()),
-                theme.shortcut_line("[/] search folder names; [n/N] visits matches and wraps."),
+                theme.shortcut_line("[/] search names (smartcase); [n/N] visits matches and wraps."),
                 theme.shortcut_line("[Esc] leaves search first, then closes the picker unchanged."),
             ];
         }
@@ -120,7 +129,7 @@ impl CreateProjectState {
                 Line::from(Span::styled("Edit project shortcuts", theme.help_title())),
                 theme.shortcut_line("[Enter/Tab] next field; review from Layout"),
                 theme.shortcut_line("[Shift+Tab] previous field • [Esc] cancel • [?] help"),
-                theme.shortcut_line("[Ctrl+F] in Path: browse and search folders"),
+                theme.shortcut_line("[Ctrl+F] in Path / Base branch: browse and search • [→] accept suggestion"),
                 theme.shortcut_line("[←/→] / [Space] choose multiplexer"),
                 theme.shortcut_line("[Space] toggle capability • [h/l] select • [r]tui / [p]antsui"),
                 theme.shortcut_line("Layout changes apply when you start a new session."),
@@ -131,7 +140,7 @@ impl CreateProjectState {
             theme.shortcut_line(""),
             theme.shortcut_line("[Enter/Tab] next field; review from Layout"),
             theme.shortcut_line("[Shift+Tab] previous field"),
-            theme.shortcut_line("[Ctrl+F] in Path: browse and search folders"),
+            theme.shortcut_line("[Ctrl+F] in Path / Base branch: browse and search • [→] accept suggestion"),
             theme.shortcut_line("[Esc] cancel / finish editing"),
             theme.shortcut_line("[?] toggle help"),
             theme.shortcut_line("[←/→] / [Space] choose installed multiplexer"),
