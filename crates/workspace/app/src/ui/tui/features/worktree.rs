@@ -1,13 +1,16 @@
 use crate::ui::tui::{
     app::Effect,
-    shared::{selection::PickerSearch, ui::theme::UiTheme},
+    shared::{
+        finder::{Finder, FinderStep},
+        ui::theme::UiTheme,
+    },
 };
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     text::Line,
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
 };
 use std::path::PathBuf;
 use workspace_core::worktree::{list_branches, open_command, valid_branch_name};
@@ -24,37 +27,48 @@ pub struct WorktreeState {
     slug: String,
     path: PathBuf,
     branches: Vec<String>,
-    selection: ListState,
+    finder: Finder,
     new: bool,
     step: Step,
     name: String,
     message: String,
-    pending_g: bool,
-    search: PickerSearch,
 }
 
 impl WorktreeState {
     pub fn load(slug: String, path: String, base: Option<String>, new: bool) -> Result<Self> {
         let branches = list_branches(std::path::Path::new(&path))?;
-        let selected = base
-            .and_then(|base| branches.iter().position(|item| item == &base))
-            .unwrap_or(0);
-        Ok(Self {
+        Ok(Self::new(
             slug,
-            path: path.into(),
+            path.into(),
             branches,
-            selection: ListState::default().with_selected(Some(selected)),
+            base.as_deref().unwrap_or(""),
+            new,
+        ))
+    }
+
+    fn new(slug: String, path: PathBuf, branches: Vec<String>, base: &str, new: bool) -> Self {
+        let title = format!(
+            " {slug} / {} ",
+            if new {
+                "New worktree • select source branch"
+            } else {
+                "Open branch"
+            }
+        );
+        Self {
+            finder: Finder::branches(&branches, base).titled(title),
+            slug,
+            path,
+            branches,
             new,
             step: Step::Branch,
             name: String::new(),
             message: String::new(),
-            pending_g: false,
-            search: PickerSearch::default(),
-        })
+        }
     }
 
     fn branch(&self) -> &str {
-        &self.branches[self.selection.selected().unwrap_or(0)]
+        self.finder.highlighted().unwrap_or_default()
     }
     fn open(&self) -> Effect {
         Effect::Suspend(open_command(
@@ -65,64 +79,19 @@ impl WorktreeState {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<Effect> {
-        if self.step == Step::Branch {
-            let mut selected = self.selection.selected().unwrap_or(0);
-            if self
-                .search
-                .handle_key(key.code, &mut selected, &self.branches)
-            {
-                self.selection.select(Some(selected));
-                self.pending_g = false;
-                return Ok(Effect::None);
-            }
-        }
-        if self.step == Step::Branch && self.pending_g {
-            self.pending_g = false;
-            if key.code == KeyCode::Char('g') {
-                self.selection.select(Some(0));
-                return Ok(Effect::None);
-            }
-        }
-        if key.code == KeyCode::Char('?') && self.step != Step::Name {
+        if key.code == KeyCode::Char('?') && self.step == Step::Confirm {
             return Ok(Effect::ToggleHelp);
         }
         Ok(match self.step {
-            Step::Branch => match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => Effect::CloseCreateProject,
-                KeyCode::Down | KeyCode::Char('j') => {
-                    let index =
-                        (self.selection.selected().unwrap_or(0) + 1).min(self.branches.len() - 1);
-                    self.selection.select(Some(index));
-                    Effect::None
-                }
-                KeyCode::Up | KeyCode::Char('k') => {
-                    self.selection.select(Some(
-                        self.selection.selected().unwrap_or(0).saturating_sub(1),
-                    ));
-                    Effect::None
-                }
-                KeyCode::Home => {
-                    self.selection.select(Some(0));
-                    Effect::None
-                }
-                KeyCode::End => {
-                    self.selection.select(Some(self.branches.len() - 1));
-                    Effect::None
-                }
-                KeyCode::Char('g') => {
-                    self.pending_g = true;
-                    Effect::None
-                }
-                KeyCode::Char('G') => {
-                    self.selection.select(Some(self.branches.len() - 1));
-                    Effect::None
-                }
-                KeyCode::Enter if self.new => {
+            Step::Branch => match self.finder.handle_key(key.code) {
+                FinderStep::Stay => Effect::None,
+                FinderStep::Help => Effect::ToggleHelp,
+                FinderStep::Close => Effect::CloseCreateProject,
+                FinderStep::Pick(_) if self.new => {
                     self.step = Step::Name;
                     Effect::None
                 }
-                KeyCode::Enter => self.open(),
-                _ => Effect::None,
+                FinderStep::Pick(_) => self.open(),
             },
             Step::Name => match key.code {
                 KeyCode::Esc => {
@@ -166,7 +135,7 @@ impl WorktreeState {
     }
 
     pub fn status_label(&self) -> &'static str {
-        if self.step == Step::Branch && self.search.input().is_some() {
+        if self.step == Step::Branch && self.finder.searching() {
             return "SEARCH";
         }
         match self.step {
@@ -177,13 +146,8 @@ impl WorktreeState {
     }
 
     fn shortcuts(&self) -> &'static str {
-        if self.step == Step::Branch && self.search.input().is_some() {
-            return "Type search • [Enter] find • [Esc] cancel search";
-        }
         match self.step {
-            Step::Branch => {
-                "[j/k/↑/↓] select • [gg/G] first/last • [/] search • [n/N] matches • [Enter] continue • [Esc] cancel • [?] help"
-            }
+            Step::Branch => self.finder.footer_help(),
             Step::Name => "Type branch name • [Enter] review • [Esc] back",
             Step::Confirm => "Create and open worktree? [y]es / [n]o • [?] help",
         }
@@ -209,6 +173,10 @@ pub fn render(
     cursor: bool,
 ) -> Rect {
     frame.render_widget(Clear, area);
+    if state.step == Step::Branch {
+        state.finder.render(frame, area, theme, cursor);
+        return Block::bordered().inner(area);
+    }
     let [content, footer] = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(5)])
@@ -226,51 +194,30 @@ pub fn render(
         .borders(Borders::ALL)
         .title(title)
         .border_style(theme.focused_border());
-    if state.step == Step::Branch {
-        let items = state
-            .branches
-            .iter()
-            .map(|branch| ListItem::new(branch.clone()))
-            .collect::<Vec<_>>();
-        let title = if state.new {
-            " Select source branch "
+    let lines = vec![
+        Line::from(format!("Source branch: {}", state.branch())),
+        Line::from(""),
+        Line::from("New branch name:"),
+        Line::from(state.name.clone()),
+        Line::from(""),
+        theme.shortcut_line(if state.step == Step::Confirm {
+            "Review the source and name, then confirm below."
         } else {
-            " Select branch to open "
-        };
-        frame.render_stateful_widget(
-            List::new(items)
-                .block(block.title(title))
-                .highlight_style(theme.selected())
-                .highlight_symbol("> "),
-            content,
-            &mut state.selection,
-        );
-    } else {
-        let lines = vec![
-            Line::from(format!("Source branch: {}", state.branch())),
-            Line::from(""),
-            Line::from("New branch name:"),
-            Line::from(state.name.clone()),
-            Line::from(""),
-            theme.shortcut_line(if state.step == Step::Confirm {
-                "Review the source and name, then confirm below."
-            } else {
-                "A separate working directory will be created for this branch."
-            }),
-        ];
-        let inner = block.inner(content);
-        frame.render_widget(
-            Paragraph::new(lines)
-                .block(block)
-                .wrap(Wrap { trim: false }),
-            content,
-        );
-        if cursor && state.step == Step::Name && inner.height > 3 && inner.width > 0 {
-            frame.set_cursor_position((
-                inner.x + (state.name.chars().count() as u16).min(inner.width - 1),
-                inner.y + 3,
-            ));
-        }
+            "A separate working directory will be created for this branch."
+        }),
+    ];
+    let inner = block.inner(content);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        content,
+    );
+    if cursor && state.step == Step::Name && inner.height > 3 && inner.width > 0 {
+        frame.set_cursor_position((
+            inner.x + (state.name.chars().count() as u16).min(inner.width - 1),
+            inner.y + 3,
+        ));
     }
     let block = Block::default()
         .borders(Borders::ALL)
@@ -279,13 +226,7 @@ pub fn render(
     let [status, shortcuts] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(block.inner(footer));
     frame.render_widget(block, footer);
-    if state.step == Step::Branch {
-        state
-            .search
-            .render(frame, status, theme.help_title(), cursor);
-    } else {
-        frame.render_widget(Paragraph::new(state.message.as_str()), status);
-    }
+    frame.render_widget(Paragraph::new(state.message.as_str()), status);
     frame.render_widget(
         Paragraph::new(theme.shortcut_line(state.shortcuts())).wrap(Wrap { trim: true }),
         shortcuts,
@@ -296,18 +237,16 @@ pub fn render(
 #[cfg(test)]
 impl WorktreeState {
     pub(crate) fn fixture(new: bool) -> Self {
-        Self {
-            slug: "project".into(),
-            path: ".".into(),
-            branches: vec!["main".into(), "feature/one".into(), "Feature/Two".into()],
-            selection: ListState::default().with_selected(Some(0)),
-            new,
-            step: if new { Step::Confirm } else { Step::Branch },
-            name: "feature/new".into(),
-            message: String::new(),
-            pending_g: false,
-            search: PickerSearch::default(),
-        }
+        let branches = ["main", "feature/one", "Feature/Two"];
+        let mut state = Self::with(&branches, "main", new);
+        state.step = if new { Step::Confirm } else { Step::Branch };
+        state.name = "feature/new".into();
+        state
+    }
+
+    fn with(branches: &[&str], base: &str, new: bool) -> Self {
+        let branches = branches.iter().map(|branch| branch.to_string()).collect();
+        Self::new("project".into(), ".".into(), branches, base, new)
     }
 }
 
@@ -366,18 +305,19 @@ mod tests {
     fn search_keys_do_not_close_the_picker_or_toggle_help_and_esc_stays_local() {
         let mut state = WorktreeState::fixture(false);
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-        state.pending_g = true;
+        state.handle_key(key(KeyCode::Char('j'))).unwrap();
+        state.handle_key(key(KeyCode::Char('g'))).unwrap();
         for character in "/q?j/n".chars() {
             assert_eq!(
                 state.handle_key(key(KeyCode::Char(character))).unwrap(),
                 Effect::None
             );
         }
-        assert_eq!(state.search.input(), Some("q?j/n"));
-        assert!(!state.pending_g);
+        assert_eq!(state.status_label(), "SEARCH");
         assert_eq!(state.handle_key(key(KeyCode::Esc)).unwrap(), Effect::None);
         assert_eq!(state.status_label(), "NORMAL");
-        assert_eq!(state.selection.selected(), Some(0));
+        state.handle_key(key(KeyCode::Char('g'))).unwrap();
+        assert_eq!(state.branch(), "feature/one", "search cancels a pending g");
         assert_eq!(
             state.handle_key(key(KeyCode::Esc)).unwrap(),
             Effect::CloseCreateProject
@@ -430,17 +370,11 @@ mod tests {
 
     #[test]
     fn confirmation_uses_source_and_new_name_and_can_go_back() {
-        let mut state = WorktreeState {
-            slug: "project".into(),
-            path: ".".into(),
-            branches: vec!["main".into()],
-            selection: ListState::default().with_selected(Some(0)),
-            new: true,
-            step: Step::Confirm,
-            name: "feature/new".into(),
-            message: String::new(),
-            pending_g: false,
-            search: PickerSearch::default(),
+        let mut state = {
+            let mut state = WorktreeState::with(&["main"], "main", true);
+            state.step = Step::Confirm;
+            state.name = "feature/new".into();
+            state
         };
         assert_eq!(
             state
@@ -462,17 +396,11 @@ mod tests {
     }
     #[test]
     fn popup_keeps_name_source_and_shortcuts_inside_terminal() {
-        let mut state = WorktreeState {
-            slug: "project".into(),
-            path: ".".into(),
-            branches: vec!["main".into()],
-            selection: ListState::default().with_selected(Some(0)),
-            new: true,
-            step: Step::Name,
-            name: "feature/new".into(),
-            message: String::new(),
-            pending_g: false,
-            search: PickerSearch::default(),
+        let mut state = {
+            let mut state = WorktreeState::with(&["main"], "main", true);
+            state.step = Step::Name;
+            state.name = "feature/new".into();
+            state
         };
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -495,28 +423,22 @@ mod tests {
     }
     #[test]
     fn vim_first_last_require_two_lowercase_g_presses() {
-        let mut state = WorktreeState {
-            slug: "project".into(),
-            path: ".".into(),
-            branches: vec!["a".into(), "b".into(), "c".into()],
-            selection: ListState::default().with_selected(Some(1)),
-            new: true,
-            step: Step::Branch,
-            name: String::new(),
-            message: String::new(),
-            pending_g: false,
-            search: PickerSearch::default(),
+        let mut state = {
+            let mut state = WorktreeState::with(&["a", "b", "c"], "b", true);
+            state.step = Step::Branch;
+            state.name = String::new();
+            state
         };
         let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
         state.handle_key(key('g')).unwrap();
-        assert_eq!(state.selection.selected(), Some(1));
+        assert_eq!(state.branch(), "b");
         state.handle_key(key('g')).unwrap();
-        assert_eq!(state.selection.selected(), Some(0));
+        assert_eq!(state.branch(), "a");
         state.handle_key(key('G')).unwrap();
-        assert_eq!(state.selection.selected(), Some(2));
+        assert_eq!(state.branch(), "c");
         state.handle_key(key('g')).unwrap();
         state.handle_key(key('k')).unwrap();
         state.handle_key(key('g')).unwrap();
-        assert_eq!(state.selection.selected(), Some(1));
+        assert_eq!(state.branch(), "b");
     }
 }
