@@ -348,7 +348,7 @@ mod tests {
                 "factory",
                 "rtui",
                 "pantsui",
-                "sentui │ lazydocker",
+                "sentui │ lazydocker │ k9s",
                 "network-ports / htop",
             ]
         );
@@ -494,7 +494,7 @@ mod tests {
             );
             assert_eq!(tabs[2].1, ["gtui", "lazygit"]);
             assert_eq!(tabs[3].1, ["factory"]);
-            assert_eq!(tabs[6].1, ["sentui", "lazydocker"]);
+            assert_eq!(tabs[6].1, ["sentui", "lazydocker", "k9s"]);
             assert!(tabs.iter().all(|(_, commands)| !commands.contains(&"ntui")));
             assert_ne!(state.draft(), state.baseline);
             press(&mut state, KeyCode::Char('o'));
