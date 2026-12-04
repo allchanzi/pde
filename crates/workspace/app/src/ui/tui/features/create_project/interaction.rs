@@ -33,6 +33,7 @@ impl CreateProjectState {
             pending_n: false,
             pending_delete: false,
             new_pane_picker: None,
+            path_picker: None,
             layout_mode: LayoutEditMode::Navigate,
             confirm: ConfirmState::Editing,
             baseline: FormDraft::default(),
@@ -61,9 +62,13 @@ impl CreateProjectState {
         if self.confirm != ConfirmState::Editing {
             "CONFIRM"
         } else if self.new_pane_picker.as_ref()
-            .is_some_and(|picker| picker.search.input().is_some())
+            .map(|picker| &picker.search)
+            .or(self.path_picker.as_ref().map(|picker| &picker.search))
+            .is_some_and(|search| search.input().is_some())
         {
             "SEARCH"
+        } else if self.path_picker.is_some() {
+            "NORMAL"
         } else if self.in_text_field()
             || (self.field == Field::Layout && self.layout_mode == LayoutEditMode::EditCommand)
         {
@@ -82,6 +87,14 @@ impl CreateProjectState {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<Effect> {
+        // Ctrl+F is the only control key the app forwards here; it must never act as a plain 'f'.
+        if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
+            let ready = self.field == Field::Path
+                && self.confirm == ConfirmState::Editing
+                && self.new_pane_picker.is_none()
+                && self.path_picker.is_none();
+            return Ok(if ready { self.open_path_picker() } else { Effect::None });
+        }
         if self.confirm == ConfirmState::ConfirmCreate {
             return Ok(self.handle_confirm_key(key.code));
         }
@@ -97,6 +110,9 @@ impl CreateProjectState {
         }
         if self.new_pane_picker.is_some() {
             return Ok(self.handle_new_pane_picker_key(key.code));
+        }
+        if self.path_picker.is_some() {
+            return Ok(self.handle_path_picker_key(key.code));
         }
         if self.field == Field::Layout && self.layout_mode == LayoutEditMode::EditCommand {
             return Ok(self.handle_layout_edit_key(key.code));

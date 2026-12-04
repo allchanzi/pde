@@ -117,6 +117,7 @@ pub struct CreateProjectState {
     pending_n: bool,
     pending_delete: bool,
     new_pane_picker: Option<NewPanePickerState>,
+    path_picker: Option<Box<PathPickerState>>,
     layout_mode: LayoutEditMode,
     confirm: ConfirmState,
     baseline: FormDraft,
@@ -128,6 +129,7 @@ include!("actions.rs");
 include!("navigation.rs");
 include!("presets.rs");
 include!("ui.rs");
+include!("path_picker.rs");
 
 #[cfg(test)]
 mod tests {
@@ -248,6 +250,44 @@ mod tests {
             .collect::<String>();
         assert!(text.contains("No match for \"missing-preset\""), "{text}");
         assert_eq!(state.new_pane_picker.as_ref().unwrap().selected, selected);
+    }
+
+    #[test]
+    fn path_picker_browses_searches_and_picks_a_folder() {
+        let root = env::temp_dir().join(format!("pde-path-picker-{}", std::process::id()));
+        for dir in ["alpha", "beta/inner", ".hidden"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("file.txt"), "").unwrap();
+        let mut state = CreateProjectState::new();
+        state.field = Field::Path;
+        state.path = root.join("beta").display().to_string();
+        let ctrl_f = KeyEvent::new(KeyCode::Char('f'), crossterm::event::KeyModifiers::CONTROL);
+        state.handle_key(ctrl_f).unwrap();
+        let picker = state.path_picker.as_ref().unwrap();
+        assert_eq!(picker.entries, ["alpha", "beta", ".hidden"]);
+        assert_eq!(picker.selected, 1);
+        assert_eq!(state.status_label(), "NORMAL");
+        for character in "/alp".chars() {
+            state.handle_path_picker_key(KeyCode::Char(character));
+        }
+        assert_eq!(state.status_label(), "SEARCH");
+        state.handle_path_picker_key(KeyCode::Enter);
+        assert_eq!(state.path_picker.as_ref().unwrap().selected, 0);
+        state.handle_path_picker_key(KeyCode::Char('j'));
+        state.handle_path_picker_key(KeyCode::Char('l'));
+        assert_eq!(state.path_picker.as_ref().unwrap().entries, ["inner"]);
+        state.handle_path_picker_key(KeyCode::Char('h'));
+        assert_eq!(state.path_picker.as_ref().unwrap().selected, 1);
+        state.handle_path_picker_key(KeyCode::Esc);
+        assert!(state.path_picker.is_none());
+        assert_eq!(state.path, root.join("beta").display().to_string());
+        state.open_path_picker();
+        state.handle_path_picker_key(KeyCode::Char('k'));
+        state.handle_path_picker_key(KeyCode::Enter);
+        assert!(state.path_picker.is_none());
+        assert_eq!(state.path, root.join("alpha").display().to_string());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

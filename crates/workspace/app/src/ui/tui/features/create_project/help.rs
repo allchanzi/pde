@@ -66,6 +66,16 @@ impl CreateProjectState {
                 "[Enter] add preset • [j/k/↑/↓] select • [/] search • [n/N] matches • [Esc] back • [?] help"
             };
         }
+        if let Some(picker) = &self.path_picker {
+            return if picker.search.input().is_some() {
+                "Type search • [Enter] find • [Esc] cancel search"
+            } else {
+                "[Enter] pick folder • [.] pick current • [l/→] open • [h/←] up • [j/k] select • [/] search • [n/N] matches • [Esc] back"
+            };
+        }
+        if self.field == Field::Path {
+            return "Type path • [Ctrl+F] browse folders • [Enter/Tab] next • [Shift+Tab] previous • [Esc] cancel";
+        }
         if self.field == Field::Layout {
             return match self.layout_mode {
                 LayoutEditMode::Navigate => "[Tab] next • [Shift+Tab] back • [Enter] review • [?] help • [Esc] cancel",
@@ -79,6 +89,14 @@ impl CreateProjectState {
     }
 
     pub fn active_help_lines(&self, theme: &UiTheme) -> Vec<Line<'static>> {
+        if self.path_picker.is_some() {
+            return vec![
+                Line::from(Span::styled("Project folder picker", theme.help_title())),
+                theme.shortcut_line(self.footer_help()),
+                theme.shortcut_line("[/] search folder names; [n/N] visits matches and wraps."),
+                theme.shortcut_line("[Esc] leaves search first, then closes the picker unchanged."),
+            ];
+        }
         if self.new_pane_picker.is_some() {
             return vec![
                 Line::from(Span::styled("Tab preset picker", theme.help_title())),
@@ -102,6 +120,7 @@ impl CreateProjectState {
                 Line::from(Span::styled("Edit project shortcuts", theme.help_title())),
                 theme.shortcut_line("[Enter/Tab] next field; review from Layout"),
                 theme.shortcut_line("[Shift+Tab] previous field • [Esc] cancel • [?] help"),
+                theme.shortcut_line("[Ctrl+F] in Path: browse and search folders"),
                 theme.shortcut_line("[←/→] / [Space] choose multiplexer"),
                 theme.shortcut_line("[Space] toggle capability • [h/l] select • [r]tui / [p]antsui"),
                 theme.shortcut_line("Layout changes apply when you start a new session."),
@@ -112,6 +131,7 @@ impl CreateProjectState {
             theme.shortcut_line(""),
             theme.shortcut_line("[Enter/Tab] next field; review from Layout"),
             theme.shortcut_line("[Shift+Tab] previous field"),
+            theme.shortcut_line("[Ctrl+F] in Path: browse and search folders"),
             theme.shortcut_line("[Esc] cancel / finish editing"),
             theme.shortcut_line("[?] toggle help"),
             theme.shortcut_line("[←/→] / [Space] choose installed multiplexer"),
