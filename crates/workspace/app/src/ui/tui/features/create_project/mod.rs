@@ -17,7 +17,11 @@ use workspace_core::create_project::{
 
 use crate::ui::tui::{
     app::Effect,
-    shared::{selection::PickerSearch, ui::theme::UiTheme},
+    shared::{
+        finder::{BranchCache, Finder, FinderStep, complete, complete_folder},
+        selection::PickerSearch,
+        ui::theme::UiTheme,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +121,10 @@ pub struct CreateProjectState {
     pending_n: bool,
     pending_delete: bool,
     new_pane_picker: Option<NewPanePickerState>,
-    path_picker: Option<Box<PathPickerState>>,
+    finder: Option<Box<Finder>>,
+    /// Ghost completion of the Path or Base branch field, accepted with [→].
+    suggestion: Option<String>,
+    branches: BranchCache,
     layout_mode: LayoutEditMode,
     confirm: ConfirmState,
     baseline: FormDraft,
@@ -129,7 +136,6 @@ include!("actions.rs");
 include!("navigation.rs");
 include!("presets.rs");
 include!("ui.rs");
-include!("path_picker.rs");
 
 #[cfg(test)]
 mod tests {
@@ -253,40 +259,41 @@ mod tests {
     }
 
     #[test]
-    fn path_picker_browses_searches_and_picks_a_folder() {
-        let root = env::temp_dir().join(format!("pde-path-picker-{}", std::process::id()));
-        for dir in ["alpha", "beta/inner", ".hidden"] {
-            std::fs::create_dir_all(root.join(dir)).unwrap();
-        }
-        std::fs::write(root.join("file.txt"), "").unwrap();
+    fn path_and_branch_fields_suggest_and_open_the_finder() {
+        let root = env::temp_dir().join(format!("pde-form-finder-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("alpha")).unwrap();
         let mut state = CreateProjectState::new();
-        state.field = Field::Path;
-        state.path = root.join("beta").display().to_string();
+        let press = |state: &mut CreateProjectState, code| {
+            state
+                .handle_key(KeyEvent::new(code, crossterm::event::KeyModifiers::NONE))
+                .unwrap()
+        };
         let ctrl_f = KeyEvent::new(KeyCode::Char('f'), crossterm::event::KeyModifiers::CONTROL);
+        state.field = Field::Path;
+        state.path = format!("{}/al", root.display());
+        press(&mut state, KeyCode::Char('p'));
+        assert_eq!(state.suggestion, Some(format!("{}/alpha", root.display())));
+        press(&mut state, KeyCode::Right);
+        assert_eq!(state.path, format!("{}/alpha", root.display()));
+        assert_eq!(state.suggestion, None);
         state.handle_key(ctrl_f).unwrap();
-        let picker = state.path_picker.as_ref().unwrap();
-        assert_eq!(picker.entries, ["alpha", "beta", ".hidden"]);
-        assert_eq!(picker.selected, 1);
         assert_eq!(state.status_label(), "NORMAL");
-        for character in "/alp".chars() {
-            state.handle_path_picker_key(KeyCode::Char(character));
-        }
-        assert_eq!(state.status_label(), "SEARCH");
-        state.handle_path_picker_key(KeyCode::Enter);
-        assert_eq!(state.path_picker.as_ref().unwrap().selected, 0);
-        state.handle_path_picker_key(KeyCode::Char('j'));
-        state.handle_path_picker_key(KeyCode::Char('l'));
-        assert_eq!(state.path_picker.as_ref().unwrap().entries, ["inner"]);
-        state.handle_path_picker_key(KeyCode::Char('h'));
-        assert_eq!(state.path_picker.as_ref().unwrap().selected, 1);
-        state.handle_path_picker_key(KeyCode::Esc);
-        assert!(state.path_picker.is_none());
-        assert_eq!(state.path, root.join("beta").display().to_string());
-        state.open_path_picker();
-        state.handle_path_picker_key(KeyCode::Char('k'));
-        state.handle_path_picker_key(KeyCode::Enter);
-        assert!(state.path_picker.is_none());
-        assert_eq!(state.path, root.join("alpha").display().to_string());
+        press(&mut state, KeyCode::Enter);
+        assert!(state.finder.is_none());
+        assert_eq!(state.path, format!("{}/alpha", root.display()));
+        press(&mut state, KeyCode::Tab);
+        assert_eq!(state.field, Field::BaseBranch);
+        state.handle_key(ctrl_f).unwrap();
+        assert!(
+            state.finder.is_some(),
+            "branch finder opens even outside a repository"
+        );
+        press(&mut state, KeyCode::Enter);
+        assert!(state.finder.is_none());
+        assert_eq!(
+            state.base_branch, "main",
+            "an empty branch list keeps the value"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

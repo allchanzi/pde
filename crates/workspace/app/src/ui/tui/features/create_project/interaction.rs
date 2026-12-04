@@ -33,7 +33,9 @@ impl CreateProjectState {
             pending_n: false,
             pending_delete: false,
             new_pane_picker: None,
-            path_picker: None,
+            finder: None,
+            suggestion: None,
+            branches: BranchCache::default(),
             layout_mode: LayoutEditMode::Navigate,
             confirm: ConfirmState::Editing,
             baseline: FormDraft::default(),
@@ -63,11 +65,11 @@ impl CreateProjectState {
             "CONFIRM"
         } else if self.new_pane_picker.as_ref()
             .map(|picker| &picker.search)
-            .or(self.path_picker.as_ref().map(|picker| &picker.search))
             .is_some_and(|search| search.input().is_some())
+            || self.finder.as_ref().is_some_and(|finder| finder.searching())
         {
             "SEARCH"
-        } else if self.path_picker.is_some() {
+        } else if self.finder.is_some() {
             "NORMAL"
         } else if self.in_text_field()
             || (self.field == Field::Layout && self.layout_mode == LayoutEditMode::EditCommand)
@@ -87,13 +89,19 @@ impl CreateProjectState {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<Effect> {
+        let effect = self.handle_form_key(key);
+        self.refresh_suggestion();
+        effect
+    }
+
+    fn handle_form_key(&mut self, key: KeyEvent) -> Result<Effect> {
         // Ctrl+F is the only control key the app forwards here; it must never act as a plain 'f'.
         if key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) {
-            let ready = self.field == Field::Path
+            let ready = matches!(self.field, Field::Path | Field::BaseBranch)
                 && self.confirm == ConfirmState::Editing
                 && self.new_pane_picker.is_none()
-                && self.path_picker.is_none();
-            return Ok(if ready { self.open_path_picker() } else { Effect::None });
+                && self.finder.is_none();
+            return Ok(if ready { self.open_finder() } else { Effect::None });
         }
         if self.confirm == ConfirmState::ConfirmCreate {
             return Ok(self.handle_confirm_key(key.code));
@@ -111,8 +119,8 @@ impl CreateProjectState {
         if self.new_pane_picker.is_some() {
             return Ok(self.handle_new_pane_picker_key(key.code));
         }
-        if self.path_picker.is_some() {
-            return Ok(self.handle_path_picker_key(key.code));
+        if self.finder.is_some() {
+            return Ok(self.handle_finder_key(key.code));
         }
         if self.field == Field::Layout && self.layout_mode == LayoutEditMode::EditCommand {
             return Ok(self.handle_layout_edit_key(key.code));
@@ -127,6 +135,10 @@ impl CreateProjectState {
         }
 
         Ok(match key.code {
+            KeyCode::Right if self.suggestion.is_some() => {
+                *self.finder_value_mut() = self.suggestion.take().unwrap_or_default();
+                Effect::None
+            }
             KeyCode::Left | KeyCode::Char('h') if self.field == Field::Multiplexer => {
                 self.selected_multiplexer = self.selected_multiplexer.saturating_sub(1);
                 Effect::None
@@ -257,5 +269,46 @@ impl CreateProjectState {
         state.extra_capabilities = capabilities.into_iter().filter(|item| !matches!(item.as_str(), "rtui" | "pantsui")).collect();
         state.baseline = state.draft();
         Ok(state)
+    }
+}
+
+impl CreateProjectState {
+    /// The Path or Base branch value the finder and suggestions edit.
+    fn finder_value_mut(&mut self) -> &mut String {
+        if self.field == Field::Path { &mut self.path } else { &mut self.base_branch }
+    }
+
+    fn open_finder(&mut self) -> Effect {
+        let finder = if self.field == Field::Path {
+            Finder::folders(&self.path)
+        } else {
+            Finder::branches(self.branches.get(&self.path), &self.base_branch)
+        };
+        self.finder = Some(Box::new(finder));
+        Effect::None
+    }
+
+    fn handle_finder_key(&mut self, key: KeyCode) -> Effect {
+        let Some(finder) = &mut self.finder else {
+            return Effect::None;
+        };
+        match finder.handle_key(key) {
+            FinderStep::Stay => {}
+            FinderStep::Help => return Effect::ToggleHelp,
+            FinderStep::Close => self.finder = None,
+            FinderStep::Pick(value) => {
+                *self.finder_value_mut() = value;
+                self.finder = None;
+            }
+        }
+        Effect::None
+    }
+
+    fn refresh_suggestion(&mut self) {
+        self.suggestion = match self.field {
+            Field::Path => complete_folder(&self.path),
+            Field::BaseBranch => complete(self.branches.get(&self.path), &self.base_branch),
+            _ => None,
+        };
     }
 }

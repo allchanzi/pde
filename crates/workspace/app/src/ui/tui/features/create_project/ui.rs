@@ -42,9 +42,10 @@ pub fn render(
         render_new_pane_picker(frame, area, picker, state, theme, cursor_enabled);
         return Block::bordered().inner(centered_rect(84, 80, area));
     }
-    if let Some(picker) = &state.path_picker {
-        render_path_picker(frame, area, picker, state, theme, cursor_enabled);
-        return Block::bordered().inner(centered_rect(84, 80, area));
+    if let Some(finder) = &state.finder {
+        let popup = centered_rect(84, 80, area);
+        finder.render(frame, popup, theme, cursor_enabled);
+        return Block::bordered().inner(popup);
     }
     if state.field == Field::Layout {
         layout_text_area
@@ -60,7 +61,7 @@ fn render_text_field_cursor(
 ) {
     if state.confirm != ConfirmState::Editing
         || state.new_pane_picker.is_some()
-        || state.path_picker.is_some()
+        || state.finder.is_some()
         || state.layout_mode == LayoutEditMode::EditCommand
     {
         return;
