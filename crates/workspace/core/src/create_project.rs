@@ -1042,8 +1042,15 @@ mod tests {
         assert!(layout.ends_with("    }\n}"), "{layout}");
         assert_eq!(layout.matches("swap_tiled_layout").count(), 2);
         assert_eq!(layout.matches("ui exact_panes=4").count(), 2);
-        assert_eq!(layout.matches("\n        pane stacked=true {").count(), 2, "forge and observation start stacked");
-        assert_eq!(layout.matches("pane expanded=true command=\"zsh\"").count(), 2);
+        assert_eq!(
+            layout.matches("\n        pane stacked=true {").count(),
+            2,
+            "forge and observation start stacked"
+        );
+        assert_eq!(
+            layout.matches("pane expanded=true command=\"zsh\"").count(),
+            2
+        );
         assert!(
             layout.find("name=\"side-by-side\"") < layout.find("name=\"stacked\""),
             "the first Alt z leaves the stacked start"
