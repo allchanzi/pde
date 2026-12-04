@@ -119,7 +119,11 @@ impl App {
             }
             return Ok(Effect::None);
         }
+        let browse_path = matches!(self.mode, Mode::CreateProject(_))
+            && key.code == KeyCode::Char('f')
+            && key.modifiers == KeyModifiers::CONTROL;
         if !matches!(self.mode, Mode::Workspace)
+            && !browse_path
             && matches!(key.code, KeyCode::Char(_))
             && key
                 .modifiers
@@ -394,6 +398,27 @@ mod tests {
             "Ctrl+c on a clean form closes it through Esc"
         );
         assert!(matches!(app.mode, Mode::Workspace));
+        app.mode = Mode::CreateProject(CreateProjectState::new());
+        let control_f = KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL);
+        app.handle_key(control_f).unwrap();
+        let Mode::CreateProject(form) = &app.mode else {
+            panic!("form closed")
+        };
+        assert_eq!(
+            form.status_label(),
+            "INSERT",
+            "Ctrl+F outside Path neither types nor opens"
+        );
+        app.handle_key(key(KeyCode::Tab)).unwrap();
+        app.handle_key(control_f).unwrap();
+        let Mode::CreateProject(form) = &app.mode else {
+            panic!("form closed")
+        };
+        assert_eq!(
+            form.status_label(),
+            "NORMAL",
+            "Ctrl+F in Path opens the folder picker"
+        );
     }
 
     #[test]
