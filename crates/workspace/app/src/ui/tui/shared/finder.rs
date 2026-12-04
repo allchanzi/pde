@@ -150,6 +150,9 @@ pub struct Finder {
     index: Option<Vec<PathBuf>>,
     /// Deep search matches shown instead of the browsed folder.
     results: Option<Vec<PathBuf>>,
+    /// The first `g` of `gg` (jump to the first entry).
+    pending_g: bool,
+    title: Option<String>,
 }
 
 impl Finder {
@@ -181,6 +184,17 @@ impl Finder {
             selected,
             ..Self::default()
         }
+    }
+
+    /// Replaces the default " Choose folder " / " Choose branch " popup title.
+    pub fn titled(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// The highlighted entry as shown: a folder name or match, or a branch.
+    pub fn highlighted(&self) -> Option<&str> {
+        self.entries.get(self.selected).map(String::as_str)
     }
 
     pub fn searching(&self) -> bool {
@@ -233,6 +247,7 @@ impl Finder {
 
     pub fn handle_key(&mut self, key: KeyCode) -> FinderStep {
         let typing = self.searching();
+        let pending_g = std::mem::take(&mut self.pending_g);
         if self
             .search
             .handle_key(key, &mut self.selected, &self.entries)
@@ -246,7 +261,19 @@ impl Finder {
                 self.load(None);
                 return FinderStep::Stay;
             }
-            KeyCode::Esc => return FinderStep::Close,
+            KeyCode::Esc | KeyCode::Char('q') => return FinderStep::Close,
+            KeyCode::Char('g') if !pending_g => {
+                self.pending_g = true;
+                return FinderStep::Stay;
+            }
+            KeyCode::Char('g') | KeyCode::Home => {
+                self.selected = 0;
+                return FinderStep::Stay;
+            }
+            KeyCode::Char('G') | KeyCode::End => {
+                self.selected = self.entries.len().saturating_sub(1);
+                return FinderStep::Stay;
+            }
             KeyCode::Char('j') | KeyCode::Down => {
                 self.selected = (self.selected + 1).min(self.entries.len().saturating_sub(1));
                 return FinderStep::Stay;
@@ -308,7 +335,7 @@ impl Finder {
                 "[Enter] pick folder • [.] pick current • [l/→] open • [h/←] up • [j/k] select • [/] search all folders • [Esc] back"
             }
             (false, None) => {
-                "[Enter] pick branch • [j/k] select • [/] search • [n/N] matches • [Esc] back"
+                "[Enter] pick branch • [j/k/↑/↓] select • [gg/G] first/last • [/] search • [n/N] matches • [Esc] back • [?] help"
             }
         }
     }
@@ -323,10 +350,10 @@ impl Finder {
         frame.render_widget(Clear, popup);
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(if self.dir.is_some() {
-                " Choose folder "
-            } else {
-                " Choose branch "
+            .title(match (&self.title, &self.dir) {
+                (Some(title), _) => title.as_str(),
+                (None, Some(_)) => " Choose folder ",
+                (None, None) => " Choose branch ",
             })
             .border_style(theme.focused_border());
         let [info, list, search, shortcuts] = Layout::vertical([
