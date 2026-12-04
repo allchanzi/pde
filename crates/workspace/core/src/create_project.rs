@@ -268,11 +268,17 @@ fn parse_zellij_layout(text: &str) -> Option<Vec<LayoutTab>> {
         .children
         .iter()
         .filter(|node| node.header.starts_with("tab name="))
-        .map(|tab| {
+        .enumerate()
+        .map(|(index, tab)| {
             let [top] = tab.children.as_slice() else {
                 return None;
             };
             let name = tab.attr("name")?;
+            // Layouts written before tabs were numbered have no prefix.
+            let name = name
+                .strip_prefix(&format!("{} ", index + 1))
+                .map(str::to_string)
+                .unwrap_or(name);
             if top.attr("split_direction").as_deref() == Some("vertical")
                 && top
                     .children
@@ -442,7 +448,8 @@ fn zellij_layout(tabs: &[LayoutTab]) -> Vec<String> {
     for (idx, tab) in tabs.iter().enumerate() {
         lines.push(format!(
             "    tab name=\"{}\"{} {{",
-            escape_kdl(&tab.name),
+            // The tab bar shows names only, so the number says which Alt+N jumps here.
+            escape_kdl(&format!("{} {}", idx + 1, tab.name)),
             if idx == 0 { " focus=true" } else { "" }
         ));
         if tab.preset == Some(LayoutPreset::Ide) {
@@ -1086,6 +1093,10 @@ mod tests {
             "the first Alt z leaves the stacked start"
         );
         assert_eq!(layout.matches("tab name=").count(), 7);
+        assert!(
+            layout.contains("tab name=\"7 observation\""),
+            "tabs are numbered for Alt+N"
+        );
         assert!(
             layout.contains("pane expanded=true name=\"gtui\" command=\"zsh\""),
             "stacked title lines name the program"
