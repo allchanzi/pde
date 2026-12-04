@@ -1,6 +1,6 @@
 //! Conversations the provider CLIs store themselves, so Home offers the same
 //! history as their own resume pickers (`claude /resume`, `codex resume`),
-//! including conversations started outside Fleetui. Each client reads its own store.
+//! including conversations started outside Factory. Each client reads its own store.
 pub use crate::clients::Conversation;
 use crate::contracts::provider::Provider;
 use std::path::PathBuf;

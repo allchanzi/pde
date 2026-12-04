@@ -41,7 +41,7 @@ pub fn recover(directory: &std::path::Path) -> Result<usize> {
     Journal::recover(directory)
 }
 pub use journal::{Listed, Recent, list, socket};
-/// Sessions to offer on Home, newest first: Fleetui's own plus the
+/// Sessions to offer on Home, newest first: Factory's own plus the
 /// conversations the provider CLIs list in their resume pickers. External
 /// rows launch with `base` settings in the conversation's project.
 pub fn recent(limit: usize, base: &crate::contracts::config::JournalConfig) -> Vec<Recent> {
@@ -137,7 +137,7 @@ impl Session {
             detached: false,
         })
     }
-    /// Attach to a session that a supervisor runs, started by this or another Fleetui.
+    /// Attach to a session that a supervisor runs, started by this or another Factory.
     pub fn attach(id: &str) -> Result<Self> {
         let journal = Journal::open(&Journal::directory()?, id)?;
         let mut stream = UnixStream::connect(journal.path().with_extension("sock"))
@@ -162,7 +162,7 @@ impl Session {
         };
         if protocol != PROTOCOL {
             return Err(format!(
-                "this session runs under fleetui {version}, which this Fleetui cannot attach to"
+                "this session runs under factory {version}, which this Factory cannot attach to"
             )
             .into());
         }
@@ -265,7 +265,7 @@ impl Session {
             match event {
                 Event::Welcome { protocol, .. } if protocol != PROTOCOL => {
                     let error =
-                        format!("supervisor speaks protocol {protocol}, this Fleetui {PROTOCOL}");
+                        format!("supervisor speaks protocol {protocol}, this Factory {PROTOCOL}");
                     self.finish_interrupted(&error)?;
                 }
                 Event::Welcome { .. } => {}

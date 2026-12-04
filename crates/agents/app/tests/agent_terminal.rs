@@ -37,7 +37,7 @@ struct Harness {
 }
 impl Harness {
     fn start(script: &str) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_factory"))
             .arg("--internal-supervisor")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -244,7 +244,7 @@ fn stop_is_responsive_while_pty_writer_is_blocked() {
 
 #[test]
 fn stop_is_responsive_when_host_stops_reading_output() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_factory"))
         .arg("--internal-supervisor")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -275,19 +275,19 @@ fn stop_is_responsive_when_host_stops_reading_output() {
 }
 #[test]
 fn missing_cli_and_invalid_arguments_are_diagnostic() {
-    let output = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+    let output = Command::new(env!("CARGO_BIN_EXE_factory"))
         .args(["--workflow", "test"])
         .output()
         .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("M1"));
-    let output = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+    let output = Command::new(env!("CARGO_BIN_EXE_factory"))
         .arg("--help")
         .output()
         .unwrap();
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("Alt+e"));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_factory"))
         .arg("--internal-supervisor")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -334,7 +334,7 @@ impl UiHarness {
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
         Self::spawn(directory, profile, fail_observation)
     }
-    /// Run Fleetui again in the same project and state directory.
+    /// Run Factory again in the same project and state directory.
     fn reopen(mut self, profile: &str) -> Self {
         let directory = self.directory.take().unwrap();
         drop(self);
@@ -350,7 +350,7 @@ impl UiHarness {
                 pixel_height: 0,
             })
             .unwrap();
-        let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_fleetui"));
+        let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_factory"));
         command.args([
             "--cwd",
             cwd.to_str().unwrap(),
@@ -489,7 +489,7 @@ fn vim_terminal_prefixes_snapshot_counts_and_resize_preserve_the_session() {
     ui.until("View frozen");
     ui.keys(b"srRn\r");
     ui.keys(b":help\r");
-    ui.until("Fleetui help / Terminal history");
+    ui.until("Factory help / Terminal history");
     ui.keys(b"\x1b");
     ui.until_absent("Help · scrollable");
     ui.keys(b"i");
@@ -590,7 +590,7 @@ fn journal_write_failure_restores_host_and_closes_supervisor_control() {
     fs::rename(&state, &backup).unwrap();
     fs::write(&state, "simulate an unavailable journal directory").unwrap();
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     ui.until("Confirmation");
     ui.keys(b"\t\r");
@@ -705,7 +705,7 @@ fn vim_agent_details_history_and_80_by_24_remain_read_only() {
 
 #[test]
 fn malformed_or_disconnected_hook_is_successful_and_silent() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_factory"))
         .arg("--internal-observe-hook")
         .env("FLEETUI_OBSERVE_SOCKET", "/no/such/fleetui-observer")
         .stdin(Stdio::piped())
@@ -751,7 +751,7 @@ fn mcp_capture_helper_emits_sanitized_wire_frame_without_provider_output() {
     socket
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_factory"))
         .arg("--internal-observe-mcp")
         .env("FLEETUI_OBSERVE_SOCKET", &path)
         .stdin(Stdio::piped())
@@ -800,7 +800,7 @@ fn pane_copy_mode_keeps_background_output_live_without_forwarding_input() {
     ui.keys(b"z");
     ui.until("INPUT:7a");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     ui.until("Confirmation");
     ui.keys(b"\t\r");
@@ -839,7 +839,7 @@ fn direct_mouse_selection_highlights_and_emits_clipboard_request_without_agent_i
     ui.keys(b"\x1b");
     ui.until_absent("Clipboard request sent");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     ui.until("Confirmation");
     ui.keys(b"\t\r");
@@ -868,12 +868,12 @@ fn direct_input_menu_confirmation_and_small_screen_details_are_consistent() {
     ui.until("INPUT:03");
     let id = ui.journal()["id"].clone();
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b");
     ui.until(" TERMINAL ");
     // Mouse menu button and Activity entry route through the same actions.
     ui.keys(b"\x1b[<0;115;1M");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[<0;40;10M");
     ui.until("Activity · active pane");
     ui.master
@@ -891,7 +891,7 @@ fn direct_input_menu_confirmation_and_small_screen_details_are_consistent() {
     ui.until(" TERMINAL ");
     // A confirmation defaults to continuing, including Enter.
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     ui.until("Confirmation");
     ui.keys(b"\r");
@@ -899,7 +899,7 @@ fn direct_input_menu_confirmation_and_small_screen_details_are_consistent() {
     assert!(ui.child.try_wait().unwrap().is_none());
     assert_eq!(ui.journal()["id"], id);
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     ui.until("Confirmation");
     ui.keys(b"\t\r");
@@ -917,7 +917,7 @@ fn startup_project_form_scrollable_help_and_stop_keep_host_session_consistent() 
     let mut ui = UiHarness::with_profile("direct");
     ui.until("Workspace / Home");
     ui.keys(b"\x1bi");
-    ui.until("Fleetui help");
+    ui.until("Factory help");
     ui.keys(b"\x1b[F");
     ui.until("Scrolling:");
     ui.keys(b"\x1b");
@@ -931,20 +931,20 @@ fn startup_project_form_scrollable_help_and_stop_keep_host_session_consistent() 
     ui.until("Could not open the directory");
     ui.keys(b"\x1b");
     ui.until_absent("Existing project directory:");
-    assert!(!ui.parser.screen().contents().contains("Fleetui menu"));
+    assert!(!ui.parser.screen().contents().contains("Factory menu"));
     ui.until("Workspace / Home");
     // Use the primary start button directly.
     ui.keys(b"\x1b[<0;70;4M"); // Start in the right-hand Actions panel
     ui.until("FAKE_READY");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"jjjjjjjjjjj\r"); // End session
     ui.until("End the session?");
     ui.keys(b"\r");
     ui.until(" TERMINAL ");
     assert!(ui.child.try_wait().unwrap().is_none());
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"jjjjjjjjjjj\r"); // End session
     ui.until("End the session?");
     ui.keys(b"\t\r");
@@ -952,7 +952,7 @@ fn startup_project_form_scrollable_help_and_stop_keep_host_session_consistent() 
     assert!(ui.child.try_wait().unwrap().is_none());
     assert_eq!(ui.journal()["state"], "cancelled");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     let start = Instant::now();
     while ui.child.try_wait().unwrap().is_none() {
@@ -966,7 +966,7 @@ fn open_first_recorded_agent(ui: &mut UiHarness) {
     ui.keys(b"e");
     ui.until("EVENTS_SENT");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[B\x1b[B\r");
     ui.until("Collaborating agents");
     ui.until("child-1");
@@ -978,7 +978,7 @@ fn open_first_recorded_agent(ui: &mut UiHarness) {
 }
 fn quit_direct(ui: &mut UiHarness) {
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     ui.until("Confirmation");
     ui.keys(b"\t\r");
@@ -997,7 +997,7 @@ fn interrupt_from_recorded_agent_returns_visibly_to_live_terminal_before_typing(
     ui.until("FAKE_READY");
     open_first_recorded_agent(&mut ui);
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[H");
     for _ in 0..10 {
         ui.keys(b"\x1b[B");
@@ -1021,7 +1021,7 @@ fn activity_before_start_can_return_and_launch_from_startup() {
     let mut ui = UiHarness::with_profile("direct");
     ui.until("Workspace / Home");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[B\r");
     ui.until("Activity · active pane");
     ui.keys(b"\x1b");
@@ -1146,7 +1146,7 @@ fn contextual_help_at_80_columns_preserves_project_form_and_settings() {
     ui.keys(b"/tmp/unfinished-project");
     ui.until("/tmp/unfinished-project");
     ui.keys(b"\x1bi");
-    ui.until("Fleetui help / Change project");
+    ui.until("Factory help / Change project");
     ui.keys(b"\x1b[200~DO_NOT_EDIT_FORM\x1b[201~");
     ui.keys(b"\x1b");
     ui.until_absent("Help · scrollable");
@@ -1155,11 +1155,11 @@ fn contextual_help_at_80_columns_preserves_project_form_and_settings() {
     ui.keys(b"\x1b");
     ui.until_absent("Existing project directory:");
     ui.keys(b"\x1be");
-    ui.until_absent("Fleetui menu");
+    ui.until_absent("Factory menu");
     ui.keys(b"\x1bejjjjj\r"); // Session settings
     ui.until("Session settings");
     ui.keys(b"\x1bi");
-    ui.until("Fleetui help / Session settings");
+    ui.until("Factory help / Session settings");
     ui.keys(b"\t");
     ui.until("Navigation and input");
     ui.keys(b"\x1b");
@@ -1168,7 +1168,7 @@ fn contextual_help_at_80_columns_preserves_project_form_and_settings() {
     ui.keys(b"\x1b");
     ui.until_absent("Codex files");
     ui.keys(b"\x1be");
-    ui.until_absent("Fleetui menu");
+    ui.until_absent("Factory menu");
     ui.keys(b"\r");
     ui.until("FAKE_READY");
     ui.keys(b"x");
@@ -1184,9 +1184,9 @@ fn vim_help_and_filtered_actions_do_not_leak_input_to_the_assistant() {
     ui.until("[i] Type to assistant");
     ui.keys(b"i");
     ui.until("FAKE_READY");
-    ui.until("[Ctrl+w N] Fleetui controls");
+    ui.until("[Ctrl+w N] Factory controls");
     ui.keys(b"\x1bi");
-    ui.until("Fleetui help / Assistant input");
+    ui.until("Factory help / Assistant input");
     ui.keys(b"\x1b[200~SHOULD_NOT_REACH_PTY\x1b[201~");
     ui.keys(b"\t\t\t\t\t");
     ui.until("Vim command:");
@@ -1194,7 +1194,7 @@ fn vim_help_and_filtered_actions_do_not_leak_input_to_the_assistant() {
     ui.until("Resume conversation");
     ui.keys(b"\x1b");
     ui.until_absent("Help · scrollable");
-    ui.until("[Ctrl+w N] Fleetui controls");
+    ui.until("[Ctrl+w N] Factory controls");
     assert!(!ui.parser.screen().contents().contains("INPUT:"));
     ui.keys(b"x");
     ui.until("INPUT:78");
@@ -1202,10 +1202,10 @@ fn vim_help_and_filtered_actions_do_not_leak_input_to_the_assistant() {
     ui.until("Communication map · captured activity");
     ui.until("[Enter] Details");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1be");
-    ui.until_absent("Fleetui menu");
-    ui.keys(b"\x1be\x1b[F\r"); // End selects Exit Fleetui
+    ui.until_absent("Factory menu");
+    ui.keys(b"\x1be\x1b[F\r"); // End selects Exit Factory
     ui.until("Confirmation");
     ui.keys(b"\t\r");
     let start = Instant::now();
@@ -1229,11 +1229,11 @@ fn vim_space_shows_which_key_popup_and_question_mark_opens_help() {
     ui.until_absent("Esc cancel");
     // Typing the whole sequence quickly works without waiting for the popup.
     ui.keys(b" ?");
-    ui.until("Fleetui help");
+    ui.until("Factory help");
     ui.keys(b"\x1b");
-    ui.until_absent("Fleetui help");
+    ui.until_absent("Factory help");
     ui.keys(b"?");
-    ui.until("Fleetui help");
+    ui.until("Factory help");
 }
 
 #[test]
@@ -1243,7 +1243,7 @@ fn settings_apply_and_discard_are_consistent_across_profiles_and_permissions_loc
         ui.until("Workspace / Home");
         ui.keys(b"\t\t\r"); // Start -> Change project -> Settings in visual order.
         ui.until("Session settings · draft");
-        assert!(!ui.parser.screen().contents().contains("Fleetui menu"));
+        assert!(!ui.parser.screen().contents().contains("Factory menu"));
         ui.keys(b"\r");
         ui.until("‹ workspace-write ›");
         ui.keys(b"\t\t\t\r");
@@ -1286,7 +1286,7 @@ fn settings_apply_and_discard_are_consistent_across_profiles_and_permissions_loc
         ui.keys(b"\x1b");
         ui.until_absent("Codex files");
         ui.keys(b"\x1be");
-        ui.until_absent("Fleetui menu");
+        ui.until_absent("Factory menu");
         assert_eq!(ui.journal()["config"]["codex_sandbox"], "workspace-write");
         quit_direct(&mut ui);
     }
@@ -1317,10 +1317,10 @@ fn project_path_errors_preserve_mid_field_cursor_and_help_in_both_profiles() {
         ui.until("Could not open the directory");
         ui.until("t▏Xarget-project");
         ui.keys(b"\x1bi");
-        ui.until("Fleetui help / Change project");
+        ui.until("Factory help / Change project");
         ui.keys(b"\x1b[200~NOT_A_PATH_EDIT\x1b[201~");
         ui.keys(b"\x1b");
-        ui.until_absent("Fleetui help / Change project");
+        ui.until_absent("Factory help / Change project");
         ui.until("t▏Xarget-project");
         ui.until("Could not open the directory");
         assert!(!ui.parser.screen().contents().contains("NOT_A_PATH_EDIT"));
@@ -1331,7 +1331,7 @@ fn project_path_errors_preserve_mid_field_cursor_and_help_in_both_profiles() {
         ui.until("t▏arget-project");
         ui.keys(if profile == "vim" { b"\r\r" } else { b"\r" });
         ui.until_absent("Existing project directory:");
-        assert!(!ui.parser.screen().contents().contains("Fleetui menu"));
+        assert!(!ui.parser.screen().contents().contains("Factory menu"));
         ui.until("❯ ▣ Change project");
         ui.keys(b"\x1b[A\r");
         if profile == "vim" {
@@ -1381,7 +1381,7 @@ fn short_startup_scrolls_to_focus_and_tiny_terminal_blocks_start() {
         ui.keys(b"\x1b");
         ui.until_absent("Codex files");
         ui.until("❯ ⚙ Session settings");
-        assert!(!ui.parser.screen().contents().contains("Fleetui menu"));
+        assert!(!ui.parser.screen().contents().contains("Factory menu"));
         ui.keys(b"\x1b[A\x1b[A");
         ui.until("❯ ▶ Start assistant");
         ui.master
@@ -1459,7 +1459,7 @@ fn observation_listener_failure_keeps_session_interactive_with_inventory() {
     ui.until("SIZE:");
     assert_eq!(ui.journal()["state"], "running");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"jjj\r"); // Tools and resources
     ui.until("Detailed activity is unavailable.");
     ui.until("docs · 0 calls");
@@ -1508,7 +1508,7 @@ fn design_workflow_opens_from_actions_saves_a_brief_and_keeps_help_and_home() {
     let mut ui = UiHarness::with_profile("direct");
     ui.until("Workspace / Home");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     // Design workflow sits just above Exit.
     ui.keys(b"\x1b[F\x1b[A\r");
     ui.until("Start or continue a design workflow");
@@ -1522,9 +1522,9 @@ fn design_workflow_opens_from_actions_saves_a_brief_and_keeps_help_and_home() {
     ui.keys(b"\t\t\t\r");
     ui.until("BRIEF SAVED");
     ui.keys(b"\x1bi");
-    ui.until("Fleetui help / Design workflow");
+    ui.until("Factory help / Design workflow");
     ui.keys(b"\x1b");
-    ui.until_absent("Fleetui help");
+    ui.until_absent("Factory help");
     ui.until("BRIEF SAVED");
     ui.keys(b"\x1b");
     ui.until("Workspace / Home");
@@ -1537,7 +1537,7 @@ fn design_workflow_opens_from_actions_saves_a_brief_and_keeps_help_and_home() {
         "saving a brief starts no provider job"
     );
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     wait_ui_exit(&mut ui);
 }
@@ -1582,7 +1582,7 @@ fn design_workflow_accepts_mouse_clicks_in_the_real_terminal() {
     ui.until("Save creates docs/design/clicked-brief.md as a skeleton");
 }
 
-/// The journal fixture's session ID: files are named after it, as Fleetui names them.
+/// The journal fixture's session ID: files are named after it, as Factory names them.
 const DETACHED: &str = "f7789621-8fd8-409e-af29-8caef3e4be9f";
 /// A supervisor that outlives its clients, on a socket next to its journal.
 struct Detached {
@@ -1597,7 +1597,7 @@ impl Detached {
             include_str!("../../core/tests/fixtures/legacy-journal.json"),
         )
         .unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_fleetui"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_factory"))
             .arg("--internal-supervisor")
             .arg("--socket")
             .arg(directory.0.join(format!("{DETACHED}.sock")))
@@ -1845,7 +1845,7 @@ fn leaving_with_d_keeps_the_agent_and_home_attaches_to_it_again() {
         .parse()
         .unwrap();
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     ui.until("keep the agent running");
     ui.keys(b"d");
@@ -1853,7 +1853,7 @@ fn leaving_with_d_keeps_the_agent_and_home_attaches_to_it_again() {
     while ui.child.try_wait().unwrap().is_none() {
         assert!(
             start.elapsed() < Duration::from_secs(8),
-            "Fleetui did not exit"
+            "Factory did not exit"
         );
         while ui.output.try_recv().is_ok() {}
         std::thread::sleep(Duration::from_millis(20));
@@ -1868,12 +1868,12 @@ fn leaving_with_d_keeps_the_agent_and_home_attaches_to_it_again() {
     ui.until("Workspace / Home");
     ui.until("Running");
     ui.keys(b"3\r");
-    // The snapshot redraws the agent's screen in the new Fleetui.
+    // The snapshot redraws the agent's screen in the new Factory.
     ui.until("FAKE_READY");
     ui.keys(b"z");
     ui.until("SIZE:");
     ui.keys(b"\x1be");
-    ui.until("Fleetui menu");
+    ui.until("Factory menu");
     ui.keys(b"\x1b[F\r");
     ui.until("Confirmation");
     ui.keys(b"\t\r");

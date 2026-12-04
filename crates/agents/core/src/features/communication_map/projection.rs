@@ -290,7 +290,7 @@ pub fn project(snapshot: &Snapshot) -> Graph {
                     call.tool.clone()
                 },
                 channel: if workflow_call(&call.observation_id) {
-                    "FleetUI design workflow"
+                    "Factory design workflow"
                 } else {
                     "Unavailable (hook)"
                 }
@@ -328,7 +328,7 @@ pub fn project(snapshot: &Snapshot) -> Graph {
                         call.tool.clone()
                     },
                     channel: if workflow_call(&call.observation_id) {
-                        "FleetUI design workflow"
+                        "Factory design workflow"
                     } else {
                         "Unavailable (hook)"
                     }
@@ -451,7 +451,7 @@ pub fn project(snapshot: &Snapshot) -> Graph {
                 call.tool.clone()
             },
             channel: if workflow_call(&call.observation_id) {
-                "FleetUI design workflow"
+                "Factory design workflow"
             } else {
                 "Unavailable (hook)"
             }
@@ -690,7 +690,7 @@ mod tests {
             edge.events[0].title,
             "Reviewer: Architecture (Review 1, v1)"
         );
-        assert_eq!(edge.events[0].channel, "FleetUI design workflow");
+        assert_eq!(edge.events[0].channel, "Factory design workflow");
     }
     #[test]
     fn shared_resource_parallel_calls_errors_and_parent_are_distinct_evidence() {

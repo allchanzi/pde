@@ -35,7 +35,7 @@ local function draft(snapshot_path, anchor, label)
         end
         vim.bo[buf].modified = false
         vim.api.nvim_buf_delete(buf, {})
-        vim.notify("Inline comment posted. FleetUI feedback refresh will pick it up.")
+        vim.notify("Inline comment posted. factory feedback refresh will pick it up.")
       end)
     end)
   end, {})

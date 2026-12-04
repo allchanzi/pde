@@ -52,7 +52,7 @@ pub fn discover(config: &Config, cancel: &AtomicBool, mut result: Inventory) -> 
             let mut unknown = entry(
                 category,
                 "No inventory evidence".into(),
-                "fleetui discovery".into(),
+                "factory discovery".into(),
                 "UNKNOWN, not proof of absence. Usage requires provider hooks or an explicit integration mapping.",
             );
             unknown.evidence = Evidence::Unknown;

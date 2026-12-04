@@ -1,4 +1,4 @@
-# fleetui
+# factory
 
 Agent terminal workspace (Linux and macOS): PTY agent sessions, agent details,
 a communication map and a design workflow (author and reviewer jobs, then
@@ -6,7 +6,7 @@ implementation tasks in git worktrees).
 
 ```sh
 ./install.sh agents   # from the PDE checkout
-fleetui            # the TUI, exactly as before; `fleetui --help` lists its options
+factory            # the TUI, exactly as before; `factory --help` lists its options
 ```
 
 ## Layout
@@ -27,23 +27,23 @@ workflow is open in one process at a time; jobs belong to the process that
 started them, and Ctrl+C stops them.
 
 ```sh
-fleetui show [--project DIR] [--json]     # revisions, findings, approvals, jobs, tasks
-fleetui revision 2                        # text of a saved revision
-fleetui roles                             # role templates
-fleetui brief --brief "..." [--document docs/x.md] [--evidence "$(printf 'a.rs\nb.rs')"] --yes
-fleetui import --document docs/x.md [--evidence "..."]
-fleetui draft --yes                       # author writes the draft, streams progress
-fleetui answer "first answer" "second" --yes
-fleetui review --yes
-fleetui retry ATTEMPT --yes
-fleetui finding F1 --decision accept|reject|defer|undecided [--resolution resolved] [--include false] [--reason ...] [--comment ...]
-fleetui revise --request "..." --yes
-fleetui export-feedback --request "..."
-fleetui write --yes                       # latest revision -> working document
-fleetui accept-risks --yes
-fleetui approve --yes
-fleetui plan --yes                        # split the approved revision into tasks
-fleetui task run|merge|discard N --yes
+factory show [--project DIR] [--json]     # revisions, findings, approvals, jobs, tasks
+factory revision 2                        # text of a saved revision
+factory roles                             # role templates
+factory brief --brief "..." [--document docs/x.md] [--evidence "$(printf 'a.rs\nb.rs')"] --yes
+factory import --document docs/x.md [--evidence "..."]
+factory draft --yes                       # author writes the draft, streams progress
+factory answer "first answer" "second" --yes
+factory review --yes
+factory retry ATTEMPT --yes
+factory finding F1 --decision accept|reject|defer|undecided [--resolution resolved] [--include false] [--reason ...] [--comment ...]
+factory revise --request "..." --yes
+factory export-feedback --request "..."
+factory write --yes                       # latest revision -> working document
+factory accept-risks --yes
+factory approve --yes
+factory plan --yes                        # split the approved revision into tasks
+factory task run|merge|discard N --yes
 ```
 
 Steps that use provider allowance or change files need `--yes`, as the TUI asks
@@ -51,7 +51,7 @@ first. Streaming commands print job events as they arrive (JSON lines with `--js
 
 ## Team and templates
 
-A workflow's jobs never use the model of the FleetUI session. The **Team**
+A workflow's jobs never use the model of the factory session. The **Team**
 view (`6`) of an open workflow picks who runs them, and saves that into the
 workflow:
 

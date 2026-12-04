@@ -1626,7 +1626,7 @@ fn leader_popup(
                     "connections" => "List connections for the selected map object",
                     "theme reload" => "Reload the current theme",
                     "agentbar" => "Show or hide the agent list beside the terminal",
-                    _ => "Fleetui command",
+                    _ => "Factory command",
                 });
                 format!(":{command}  {description}")
             }).collect::<Vec<_>>();

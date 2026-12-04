@@ -10,7 +10,7 @@ use std::{
 pub trait JobClient: Sync {
     /// Arguments that print the help listing `required_flags`.
     fn help_args(&self) -> &'static [&'static str];
-    /// Flags the help must list before Fleetui starts a job.
+    /// Flags the help must list before Factory starts a job.
     fn required_flags(&self) -> &'static [&'static str];
     /// Command that signs the user in.
     fn login(&self) -> &'static str;

@@ -39,7 +39,7 @@ pub struct FindingChange {
 }
 
 impl Runner {
-    /// Open the project's workflow in FleetUI's state directory. Jobs run the
+    /// Open the project's workflow in Factory's state directory. Jobs run the
     /// default client unless the project's role templates choose another.
     pub fn open(project: &Path) -> Result<Self> {
         let state = agent_session::state_directory().map_err(|e| e.to_string())?;

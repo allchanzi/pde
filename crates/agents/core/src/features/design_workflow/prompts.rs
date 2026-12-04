@@ -77,8 +77,8 @@ fn block(out: &mut String, label: &str, text: &str) {
 
 pub fn author(input: &AuthorInput<'_>) -> String {
     let mut out = String::from(
-        "You are the AUTHOR of a software design document inside FleetUI's design workflow.\n\
-         Work read-only: do not modify files; FleetUI saves your output itself.\n\
+        "You are the AUTHOR of a software design document inside Factory's design workflow.\n\
+         Work read-only: do not modify files; Factory saves your output itself.\n\
          Respond only with the JSON required by the output schema.\n\
          - If essential information is missing, return kind=\"questions\" with at most 8 concise questions and markdown=\"\".\n\
          - Otherwise return kind=\"draft\", questions=[] and the complete Markdown document in `markdown`.\n\
@@ -322,7 +322,7 @@ pub fn implementer_schema() -> Value {
 
 pub fn planner(path: &str, document: &str, merged: &[&str]) -> String {
     let mut out = format!(
-        "You split an APPROVED design document into implementation tasks inside FleetUI.\n\
+        "You split an APPROVED design document into implementation tasks inside Factory.\n\
          Work read-only. You may read the project to find the right files. Respond only with the JSON required by the output schema.\n\
          - Between 1 and {MAX_TASKS} tasks, numbered by their position starting at 1. Prefer few, cohesive tasks.\n\
          - Each task is done by a separate agent that sees only the document and its own task, in its own copy of the repository. \
@@ -357,8 +357,8 @@ pub fn implementer(path: &str, document: &str, approval: &Approval, task: &Task)
         "You implement ONE task of an approved design document, in your own git worktree.\n\
          - Change only what this task needs; other tasks are done by other agents.\n\
          - Do not edit `{path}`. If the task or the document is wrong or contradicts the code, change nothing more and explain it in `blocked`; otherwise leave `blocked` empty.\n\
-         - Do not commit, switch branches or use git to change history; FleetUI commits your files after the verification passes.\n\
-         - FleetUI runs these commands afterwards; they must pass: {}\n\
+         - Do not commit, switch branches or use git to change history; Factory commits your files after the verification passes.\n\
+         - Factory runs these commands afterwards; they must pass: {}\n\
          - Accepted risks: {}. Findings left open at approval: {}.\n\
          - Respond only with the JSON required by the output schema; `summary` says what changed and what is not done.\n\
          \nTASK {}: {}\nExpected files: {}\n",

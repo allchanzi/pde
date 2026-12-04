@@ -36,7 +36,7 @@ impl DesignWorkflow {
             name: "Design workflow".into(),
             parent: String::new(),
             assignment: format!(
-                "FleetUI design workflow for {}. {}",
+                "Factory design workflow for {}. {}",
                 workflow.document,
                 match &workflow.origin {
                     Origin::Brief => format!("Brief: {}", excerpt(&workflow.brief, 600)),

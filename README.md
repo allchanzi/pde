@@ -66,9 +66,9 @@ The repo is split into the PDE app and install presets. On Linux, the root insta
 
 The create-project form offers installed `tmux`/`zellij` backends and saves the choice per project. Older projects use the global multiplexer preference. Tool presets are filtered by installed commands; missing `rtui`/`pantsui` capabilities are disabled.
 
-In both Create project and Edit project, select Layout and press `o`, then `f` to apply `full-development`. This replaces the draft layout with ten tabs in order: terminal, Neovim (`nvim .`), `fleetui`, `gtui`, `lazygit`, `rtui .`, `lazydocker`, `sentui`, `ntui`, and `pantsui`. The preset appears when all nine tools are installed. Press `o`, then `w` for `full-dev-workflow`, which uses the same tabs with the workflow, editor, agent, and API tabs connected. Save the project and start a new session to use the layout with tmux or Zellij.
+In both Create project and Edit project, select Layout and press `o`, then `f` to apply `full-development`. This replaces the draft layout with ten tabs in order: terminal, Neovim (`nvim .`), `factory`, `gtui`, `lazygit`, `rtui .`, `lazydocker`, `sentui`, `ntui`, and `pantsui`. The preset appears when all nine tools are installed. Press `o`, then `w` for `full-dev-workflow`, which uses the same tabs with the workflow, editor, agent, and API tabs connected. Save the project and start a new session to use the layout with tmux or Zellij.
 
-Full-development releases include PDE, `fleetui`, `gtui`, `lazygit`, `rtui`, `pantsui`, `sentui`, `ntui`, the official Neovim distribution (including its runtime), and `lazydocker` in one Linux archive. Extract it to a permanent location and add its `bin` directory to `PATH`. Bash, Python 3, Git, Zsh, and tmux or Zellij must already be installed; the tools use your existing Docker daemon and service logins.
+Full-development releases include PDE, `factory`, `gtui`, `lazygit`, `rtui`, `pantsui`, `sentui`, `ntui`, the official Neovim distribution (including its runtime), and `lazydocker` in one Linux archive. Extract it to a permanent location and add its `bin` directory to `PATH`. Bash, Python 3, Git, Zsh, and tmux or Zellij must already be installed; the tools use your existing Docker daemon and service logins.
 
 Each release also includes a source archive of this repository; every integration is a crate of its Cargo workspace. To rebuild it, extract that archive and run `bash pde/scripts/build-full-development-release.sh "$PWD/pde" "$PWD/dist"` from its root. The builder requires Rust, Git, GitHub CLI, tar, and sha256sum; it builds the whole workspace with `--release --locked` and packages pinned Neovim, lazygit, and lazydocker releases. All binaries share the PDE version from the workspace `Cargo.toml`. Publishing the release triggers Linux x86_64 and ARM64 builds from that same source archive.
 
@@ -84,7 +84,7 @@ pde/
 ├── crates/             Every integration has core (no UI) and app
 │   │                   (binary: TUI without arguments, CLI subcommands)
 │   ├── workspace/      Projects, layouts, sessions, worktrees     → `pde-tui`
-│   ├── agents/         Agent terminal workspace, design workflow  → `fleetui`
+│   ├── agents/         Agent terminal workspace, design workflow  → `factory`
 │   ├── forge/          GitHub and GitLab through gh and glab      → `gtui`
 │   ├── build/pants/    Pants build system                         → `pantsui`
 │   ├── http/bruno/     HTTP client for Bruno collections          → `rtui`

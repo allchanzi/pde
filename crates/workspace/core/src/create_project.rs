@@ -422,7 +422,7 @@ pub fn full_development_layout() -> Vec<LayoutTab> {
     [
         ("terminal", ""),
         ("nvim", "nvim ."),
-        ("fleetui", "fleetui"),
+        ("factory", "factory"),
         ("gtui", "gtui"),
         ("lazygit", "lazygit"),
         ("rtui", "rtui ."),
@@ -442,7 +442,7 @@ pub fn full_dev_workflow_layout() -> Vec<LayoutTab> {
         tab.rows[0].panes[0].command = match tab.name.as_str() {
             "terminal" => "pde workflow",
             "nvim" => "pde workflow editor",
-            "fleetui" => "pde workflow agent",
+            "factory" => "pde workflow agent",
             "rtui" => "pde workflow api",
             _ => continue,
         }
@@ -612,7 +612,7 @@ pub fn available_multiplexers() -> Vec<String> {
 pub fn full_development_available() -> bool {
     [
         "nvim",
-        "fleetui",
+        "factory",
         "gtui",
         "lazygit",
         "rtui",

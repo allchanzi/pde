@@ -99,7 +99,7 @@ impl Engine {
         engine.refresh_live();
         Ok(engine)
     }
-    /// `role` with its client made explicit. The FleetUI session's own model
+    /// `role` with its client made explicit. The Factory session's own model
     /// is never used: a workflow runs with its team, whatever the session runs.
     pub fn resolve_role(&self, role: &Role) -> Role {
         Role {
@@ -152,12 +152,12 @@ impl Engine {
         let workflow = self.wf()?;
         self.store.save(workflow)
     }
-    /// Jobs from an earlier FleetUI that never finished become Interrupted.
+    /// Jobs from an earlier Factory that never finished become Interrupted.
     fn recover(&mut self) -> Result<()> {
         let Some(workflow) = self.workflow.as_mut() else {
             return Ok(());
         };
-        let note = "FleetUI ended while this job was active. Artifacts were kept; no new provider call was made.";
+        let note = "Factory ended while this job was active. Artifacts were kept; no new provider call was made.";
         let mut changed = false;
         for job in &mut workflow.author_jobs {
             if job.state.active() {
@@ -348,7 +348,7 @@ impl Engine {
     pub fn skeleton_text(&self) -> Result<String> {
         let workflow = self.wf()?;
         let mut text = format!(
-            "# {}\n\n> Skeleton created by FleetUI from the brief. Edit it yourself, or use Draft to let the author write it.\n\n## Brief\n\n{}\n",
+            "# {}\n\n> Skeleton created by Factory from the brief. Edit it yourself, or use Draft to let the author write it.\n\n## Brief\n\n{}\n",
             workflow.title.trim(),
             workflow.brief.trim()
         );
@@ -391,7 +391,7 @@ impl Engine {
         self.wf_mut()?.skeleton = Some(sha256(text.as_bytes()));
         Ok(())
     }
-    /// The working document is still FleetUI's untouched skeleton.
+    /// The working document is still Factory's untouched skeleton.
     pub fn is_skeleton(&self) -> bool {
         let Some(workflow) = self.workflow.as_ref() else {
             return false;
@@ -1022,7 +1022,7 @@ impl Engine {
         Ok(())
     }
     /// Save a new immutable revision; write the working file only when that
-    /// cannot overwrite content FleetUI did not produce.
+    /// cannot overwrite content Factory did not produce.
     fn save_draft(&mut self, job: &str, markdown: &str) -> Result<String> {
         let current = self.read_document()?;
         let latest = self.wf()?.latest_revision().cloned();
@@ -1083,7 +1083,7 @@ impl Engine {
                 Err("The latest revision is already in the working document.".into())
             }
             Some(_) => Err(
-                "The working document has other edits; FleetUI does not overwrite them. Review them (they become a new revision) or move the file away first."
+                "The working document has other edits; Factory does not overwrite them. Review them (they become a new revision) or move the file away first."
                     .into(),
             ),
             None => Err("There is no revision.".into()),

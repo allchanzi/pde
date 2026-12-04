@@ -11,7 +11,7 @@ The design workflow jobs and tasks are a separate step and are not covered here.
 
 ## What exists today
 
-- `Session::start` (`core/src/features/agent_session/mod.rs`) spawns `fleetui --internal-supervisor` with piped stdio.
+- `Session::start` (`core/src/features/agent_session/mod.rs`) spawns `factory --internal-supervisor` with piped stdio.
 - The supervisor (`supervisor.rs`) owns the PTY and the agent's whole process tree.
   It speaks newline-delimited JSON: `Control` in (`Start`, `Input`, `Resize`, `Stop`), `Event` out (`Started`, `Output`, `End`, `Error`).
 - When its stdin closes (the TUI quits or crashes), the supervisor kills the agent tree. That is the only reason agents die with the TUI.
@@ -54,7 +54,7 @@ Supervisor → client:
 
 | Message | Meaning |
 |---|---|
-| `Welcome { protocol, version, session, pid }` | handshake answer; `version` is the fleetui version that runs the supervisor |
+| `Welcome { protocol, version, session, pid }` | handshake answer; `version` is the factory version that runs the supervisor |
 | `Snapshot { rows, cols, screen }` | sent once after `Welcome`: the current screen as bytes that redraw it (`vt100` `contents_formatted` plus input modes and cursor) |
 | `Output(bytes)` | the PTY output after the snapshot, in order |
 | `Size(rows, cols)` | the PTY size changed |
@@ -86,7 +86,7 @@ Attention alerts stay in the client: each client decides whether to alert, based
 
 After an upgrade, sessions started by the old binary keep running old code.
 `Hello` / `Welcome` carry a protocol number. If the protocol differs, the client shows the session as
-"started by fleetui <version>" and offers only Stop. Nothing is killed automatically.
+"started by factory <version>" and offers only Stop. Nothing is killed automatically.
 
 ### What happens where
 
@@ -94,7 +94,7 @@ After an upgrade, sessions started by the old binary keep running old code.
 |---|---|---|
 | Quit the TUI | asks, then all agents stop | asks: keep the agents running (detach) or stop them |
 | TUI crashes | agents stop | agents keep running |
-| Open fleetui again | running sessions are gone; resume starts a new process | Home lists the running sessions; Enter attaches and shows the current screen |
+| Open factory again | running sessions are gone; resume starts a new process | Home lists the running sessions; Enter attaches and shows the current screen |
 | Two TUIs | the second cannot see the first's sessions | both attach; typing in either one reaches the agent |
 | Stop | stops | stops (unchanged) |
 | Reboot | journal says Interrupted; resume by conversation id | unchanged |

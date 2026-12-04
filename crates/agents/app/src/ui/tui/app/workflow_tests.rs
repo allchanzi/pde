@@ -497,7 +497,7 @@ fn workflow_jobs_appear_as_agents_with_assignments_on_the_map() {
         .unwrap();
     let screen = format!("{:?}", terminal.backend().buffer());
     assert!(screen.contains("Design workflow"), "{screen}");
-    // FleetUI's own jobs are shown without pressing x (the map rebuilds
+    // Factory's own jobs are shown without pressing x (the map rebuilds
     // its graph on the next draw, so draw twice like the live loop).
     let mut shown = String::new();
     for _ in 0..2 {

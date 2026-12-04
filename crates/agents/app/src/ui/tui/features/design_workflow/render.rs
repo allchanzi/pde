@@ -211,7 +211,7 @@ impl DesignWorkflow {
         lines.push(Line::from(""));
         lines
     }
-    /// Everything FleetUI sent to the model for one job, and what came back to it, unshortened.
+    /// Everything Factory sent to the model for one job, and what came back to it, unshortened.
     pub(super) fn job_input(
         &self,
         job: &str,
@@ -1773,7 +1773,7 @@ impl DesignWorkflow {
                     lines.push(Line::styled("WHERE IT GOES", heading));
                     if self.assistant {
                         lines.push(Line::from(
-                            "  Pasted into the running assistant session and NOT sent. FleetUI switches to the assistant; read the prompt there and press Enter to start.",
+                            "  Pasted into the running assistant session and NOT sent. Factory switches to the assistant; read the prompt there and press Enter to start.",
                         ));
                     } else {
                         lines.push(Line::from(

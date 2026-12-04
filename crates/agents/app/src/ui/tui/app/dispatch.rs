@@ -78,7 +78,7 @@ impl Session {
         let id = recent
             .id
             .as_deref()
-            .ok_or("this conversation was not started by Fleetui")?;
+            .ok_or("this conversation was not started by Factory")?;
         let mut process = agent_session::Session::attach(id)?;
         process.resize(rows, cols)?;
         let launch = Config::from(recent.config.clone()).launch;
@@ -92,7 +92,7 @@ impl Session {
             diagnostic: String::new(),
         })
     }
-    /// Leave the agent running for the next Fleetui to attach to.
+    /// Leave the agent running for the next Factory to attach to.
     pub fn detach(self) {
         self.process.detach();
     }
@@ -211,7 +211,7 @@ pub(super) fn run(
         let mut host_focused = true;
         let mut quitting = false;
         // Set when the host terminal closes; the session then gets a bounded
-        // time to stop because nobody can see or answer Fleetui any more.
+        // time to stop because nobody can see or answer Factory any more.
         let mut hung_up: Option<std::time::Instant> = None;
         let mut message = if recovered == 0 {
             String::new()
@@ -272,7 +272,7 @@ pub(super) fn run(
             }
             if let Some(s) = session.as_mut() {
                 s.tick()?;
-                // The user sees the agent when its terminal has focus in Fleetui.
+                // The user sees the agent when its terminal has focus in Factory.
                 let watching = s.state().active()
                     && !nav.help
                     && !nav.workflow_visible
@@ -345,7 +345,7 @@ pub(super) fn run(
                         if !host_focused
                             && let Some(delivery) = notify::Delivery::parse(&config.ui.notify)
                             && let Err(error) =
-                                notify::send(delivery, "FleetUI design workflow", &text)
+                                notify::send(delivery, "Factory design workflow", &text)
                         {
                             message = format!("Notification failed: {error}");
                         }

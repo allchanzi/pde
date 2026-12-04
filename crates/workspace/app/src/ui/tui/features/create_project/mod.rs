@@ -373,7 +373,7 @@ mod tests {
                 [
                     ("terminal", ""),
                     ("nvim", "nvim ."),
-                    ("fleetui", "fleetui"),
+                    ("factory", "factory"),
                     ("gtui", "gtui"),
                     ("lazygit", "lazygit"),
                     ("rtui", "rtui ."),
@@ -411,7 +411,7 @@ mod tests {
             assert_eq!(commands[5], "pde workflow api");
             assert_eq!(
                 full_development_layout()[2].rows[0].panes[0].command,
-                "fleetui"
+                "factory"
             );
         }
     }

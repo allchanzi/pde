@@ -162,7 +162,7 @@ fn recent_state(recent: &Recent, theme: &Theme) -> (&'static str, ratatui::style
         return (texts::RECENT_RUNNING, theme.green);
     }
     if recent.external {
-        // Started outside Fleetui; only the provider's transcript is known.
+        // Started outside Factory; only the provider's transcript is known.
         return (texts::RECENT_SAVED, theme.subtle);
     }
     match recent.state {
@@ -411,7 +411,7 @@ pub(crate) fn draw(
     frame.render_widget(Block::default().style(Style::new().fg(theme.text)), area);
     let provider = config.launch.provider.unwrap_or_default();
     let header = format!(
-        " Fleetui · {} · {}",
+        " Factory · {} · {}",
         provider.name(),
         config
             .launch
@@ -681,7 +681,7 @@ pub(crate) fn controls(
         let rect = modal(area, 76, 17);
         frame.render_widget(Clear, rect);
         let matches = super::super::ux::menu_matches(&controls.menu_query);
-        let block = theme.block(" Fleetui menu ", true);
+        let block = theme.block(" Factory menu ", true);
         let inner = block.inner(rect);
         text_area = Some(inner);
         frame.render_widget(block, rect);

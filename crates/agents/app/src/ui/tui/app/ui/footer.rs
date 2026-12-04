@@ -1,4 +1,4 @@
-//! Fleetui data for the shared status line; no input or session side effects.
+//! Factory data for the shared status line; no input or session side effects.
 use super::{Mode, State, Theme};
 use crate::app::config::Config;
 use crate::contracts::attention::{AgentState, Rollup};
@@ -149,7 +149,7 @@ mod tests {
                         accent: theme.blue,
                         state,
                         attention: None,
-                        context: "Fleetui controls",
+                        context: "Factory controls",
                         message,
                     },
                     &theme,
