@@ -542,7 +542,8 @@ def zellij_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-# Cycled with Alt z: two-pane tabs (4 panes with the bars) can stack on narrow terminals.
+# Cycled with Alt z: two-pane tabs (4 panes with the bars) switch between side by side and
+# stacked; side by side comes first because such tabs start stacked.
 ZELLIJ_SWAP_LAYOUTS = [
     '    tab_template name="ui" {',
     "        pane size=1 borderless=true {",
@@ -553,16 +554,16 @@ ZELLIJ_SWAP_LAYOUTS = [
     '            plugin location="status-bar"',
     "        }",
     "    }",
-    '    swap_tiled_layout name="stacked" {',
+    '    swap_tiled_layout name="side-by-side" {',
     "        ui exact_panes=4 {",
-    "            pane stacked=true {",
+    '            pane split_direction="vertical" {',
     "                children",
     "            }",
     "        }",
     "    }",
-    '    swap_tiled_layout name="side-by-side" {',
+    '    swap_tiled_layout name="stacked" {',
     "        ui exact_panes=4 {",
-    '            pane split_direction="vertical" {',
+    "            pane stacked=true {",
     "                children",
     "            }",
     "        }",
@@ -592,12 +593,15 @@ def write_zellij_layout(tabs: list[TabSpec], session_name: str) -> Path:
         focus_suffix = " focus=true" if tab.focus else ""
         lines.append(f'    tab name="{tab.name}"{focus_suffix} {{')
         if tab.split_commands:
-            lines.append('        pane split_direction="vertical" {')
-            for command in tab.split_commands:
+            # Two panes start stacked so they stay usable on a narrow terminal.
+            stacked = len(tab.split_commands) == 2
+            lines.append("        pane stacked=true {" if stacked else '        pane split_direction="vertical" {')
+            for index, command in enumerate(tab.split_commands):
                 wrapped = zellij_escape(shell_wrap(command))
+                expanded = " expanded=true" if stacked and index == 0 else ""
                 lines.extend(
                     [
-                        '            pane command="zsh" {',
+                        f'            pane{expanded} command="zsh" {{',
                         f'                args "-lc" "{wrapped}"',
                         "            }",
                     ]
