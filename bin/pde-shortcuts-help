@@ -119,6 +119,7 @@ Most used
   Alt-1..7         Jump to tab by number
   Alt-[ / Alt-]    Previous / next tab
   Alt-Left/Right   Previous / next tab
+  Alt-z            Stack / unstack a two-pane tab (narrow terminal)
   Esc / Ctrl-c     Return to Normal from helper modes
 
 Global
@@ -129,6 +130,7 @@ Global
   Alt-1..7         Jump to tab by number
   Alt-[ / Alt-]    Previous / next tab
   Alt-Left/Right   Previous / next tab
+  Alt-z            Stack / unstack a two-pane tab (narrow terminal)
   Esc / Ctrl-c     Return to Normal from helper modes
 
 Tmux mode (Ctrl-a ...)
@@ -139,6 +141,7 @@ Tmux mode (Ctrl-a ...)
   c                New tab
   x                Close tab
   q                Close pane
+  Space            Stack / unstack a two-pane tab (next swap layout)
   Tab              Open floating session manager
   s                Enter Session mode; w opens the manager
   d                Detach session

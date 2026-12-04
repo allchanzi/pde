@@ -30,6 +30,8 @@ keybinds clear-defaults=true {
         bind "Alt ]" { GoToNextTab; }
         bind "Alt Left"  { GoToPreviousTab; }
         bind "Alt Right" { GoToNextTab; }
+        // Stack / unstack two-pane tabs (swap layouts written by pde) on narrow terminals.
+        bind "Alt z" { NextSwapLayout; }
 
         bind "Ctrl a" { SwitchToMode "Tmux"; }
     }
@@ -37,6 +39,8 @@ keybinds clear-defaults=true {
     tmux {
         // ── Send Ctrl-a to the running app ──
         bind "Ctrl a" { Write 1; SwitchToMode "Normal"; }
+        // Mirrors tmux's prefix Space (next layout).
+        bind "Space" { NextSwapLayout; SwitchToMode "Normal"; }
 
         // ── Splits — C-a | and C-a - ──
         bind "|" { NewPane "Right"; SwitchToMode "Normal"; }
