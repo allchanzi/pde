@@ -44,6 +44,10 @@ impl CreateProjectState {
         if self.path.trim().is_empty() {
             return Effect::Message("Project path is required".into());
         }
+        // Registering creates a missing folder; editing refuses one, so say it before review.
+        if self.edit_slug.is_some() && !expand_home(self.path.trim()).is_dir() {
+            return Effect::Message(format!("Project folder does not exist: {}", self.path.trim()));
+        }
         self.confirm = ConfirmState::ConfirmCreate;
         Effect::None
     }

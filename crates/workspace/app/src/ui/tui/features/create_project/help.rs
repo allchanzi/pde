@@ -33,7 +33,7 @@ impl CreateProjectState {
             ),
             theme.shortcut_line(""),
         ];
-        if self.edit_slug.is_none() { lines.extend(self.layout_lines(theme)); }
+        lines.extend(self.layout_lines(theme));
         if self.confirm == ConfirmState::ConfirmCreate {
             lines.extend([
                 theme.shortcut_line(""),
@@ -171,7 +171,15 @@ impl CreateProjectState {
     }
 
     fn layout_lines(&self, theme: &UiTheme) -> Vec<Line<'static>> {
-        let mut lines = vec![
+        let mut lines = vec![];
+        if self.layout_unknown {
+            lines.extend([
+                Line::from(Span::styled("The current layout file could not be read.", theme.help_title())),
+                theme.shortcut_line("It is kept unless you change the layout here."),
+                theme.shortcut_line(""),
+            ]);
+        }
+        lines.extend([
             Line::from(Span::styled("Layout: tab → row → pane", theme.title())),
             theme.shortcut_line("Tab: a separate screen (tmux window)."),
             theme.shortcut_line("Row: a horizontal band inside a tab."),
@@ -182,7 +190,7 @@ impl CreateProjectState {
                 self.selected_tab + 1, self.selected_row + 1, self.selected_pane + 1
             ), theme.help_title())),
             theme.shortcut_line(""),
-        ];
+        ]);
         lines.push(Line::from(format!(
             "Tab {}/{}: {}", self.selected_tab + 1, self.layout.len(), self.current_tab().name
         )));

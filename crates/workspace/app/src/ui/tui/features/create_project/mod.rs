@@ -12,13 +12,13 @@ use workspace_core::create_project::{
     CreateProjectSpec, LayoutPane, LayoutPreset, LayoutRow, LayoutTab, ai_command,
     available_multiplexers, command_available, command_tab, default_capabilities_enabled,
     default_path, editor_tab, full_development_available, full_development_layout, ide_tab,
-    load_project, monitor_tab, percentages,
+    load_layout, load_project, monitor_tab, percentages,
 };
 
 use crate::ui::tui::{
     app::Effect,
     shared::{
-        finder::{BranchCache, Finder, FinderStep, complete, complete_folder},
+        finder::{BranchCache, Finder, FinderStep, complete, complete_folder, expand_home},
         selection::PickerSearch,
         ui::theme::UiTheme,
     },
@@ -122,6 +122,8 @@ pub struct CreateProjectState {
     pending_delete: bool,
     new_pane_picker: Option<NewPanePickerState>,
     finder: Option<Box<Finder>>,
+    /// Editing a project whose layout file pde cannot read; saving keeps it unless changed.
+    layout_unknown: bool,
     /// Ghost completion of the Path or Base branch field, accepted with [→].
     suggestion: Option<String>,
     branches: BranchCache,
@@ -298,6 +300,39 @@ mod tests {
     }
 
     #[test]
+    fn editing_requires_an_existing_folder_and_warns_about_an_unreadable_layout() {
+        let mut state = CreateProjectState::new();
+        state.edit_slug = Some("project".into());
+        state.name = "Project".into();
+        state.multiplexers = vec!["zellij".into()];
+        state.path = "/nonexistent/pde-project".into();
+        assert_eq!(
+            state.request_confirmation(),
+            Effect::Message("Project folder does not exist: /nonexistent/pde-project".into())
+        );
+        assert_eq!(state.confirm, ConfirmState::Editing);
+        state.path = env::temp_dir().display().to_string();
+        state.request_confirmation();
+        assert_eq!(state.confirm, ConfirmState::ConfirmCreate);
+        let theme = UiTheme::load(Path::new("/nonexistent-theme"));
+        let text = |state: &CreateProjectState| {
+            state
+                .lines(&theme)
+                .iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(
+            text(&state).contains("Layout: tab"),
+            "edit shows the layout too"
+        );
+        assert!(!text(&state).contains("could not be read"));
+        state.layout_unknown = true;
+        assert!(text(&state).contains("could not be read"));
+    }
+
+    #[test]
     fn multiplexer_choice_is_submitted_and_required() {
         let mut state = CreateProjectState::new();
         state.name = "Example".into();
@@ -323,6 +358,7 @@ mod tests {
         let mut state = CreateProjectState::new();
         state.edit_slug = Some("original-slug".into());
         state.name = "Renamed".into();
+        state.path = env::temp_dir().display().to_string();
         state.multiplexers = vec!["tmux".into()];
         state.extra_capabilities = vec!["requests".into()];
         state.field = Field::Capabilities;

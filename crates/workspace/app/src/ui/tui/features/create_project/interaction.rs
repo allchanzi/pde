@@ -34,6 +34,7 @@ impl CreateProjectState {
             pending_delete: false,
             new_pane_picker: None,
             finder: None,
+            layout_unknown: false,
             suggestion: None,
             branches: BranchCache::default(),
             layout_mode: LayoutEditMode::Navigate,
@@ -266,6 +267,10 @@ impl CreateProjectState {
         let capabilities = project.capabilities;
         state.enable_rtui = capabilities.iter().any(|item| item == "rtui");
         state.enable_pantsui = capabilities.iter().any(|item| item == "pantsui");
+        match load_layout(slug) {
+            Some(layout) => state.layout = layout,
+            None => state.layout_unknown = true,
+        }
         state.extra_capabilities = capabilities.into_iter().filter(|item| !matches!(item.as_str(), "rtui" | "pantsui")).collect();
         state.baseline = state.draft();
         Ok(state)
