@@ -26,6 +26,8 @@ keybinds clear-defaults=true {
         bind "Alt 5" { GoToTab 5; }
         bind "Alt 6" { GoToTab 6; }
         bind "Alt 7" { GoToTab 7; }
+        bind "Alt 8" { GoToTab 8; }
+        bind "Alt 9" { GoToTab 9; }
         bind "Alt [" { GoToPreviousTab; }
         bind "Alt ]" { GoToNextTab; }
         bind "Alt Left"  { GoToPreviousTab; }
@@ -199,6 +201,8 @@ keybinds clear-defaults=true {
         bind "5" { GoToTab 5; SwitchToMode "Normal"; }
         bind "6" { GoToTab 6; SwitchToMode "Normal"; }
         bind "7" { GoToTab 7; SwitchToMode "Normal"; }
+        bind "8" { GoToTab 8; SwitchToMode "Normal"; }
+        bind "9" { GoToTab 9; SwitchToMode "Normal"; }
     }
 
     resize {

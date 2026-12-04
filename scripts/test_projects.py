@@ -35,4 +35,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
 assert projects.program_name("eval \"${AI_COMMAND_1:-codex}\"") == "codex"
 assert projects.program_name("if command -v htop >/dev/null; then htop; fi") == "htop"
+with tempfile.TemporaryDirectory() as tmp:
+    projects.LAYOUT_DIR = Path(tmp)
+    text = projects.write_zellij_layout([projects.TabSpec(name="code", command="nvim"), projects.TabSpec(name="git", command="lazygit")], "x").read_text()
+    assert 'tab name="1 code"' in text and 'tab name="2 git"' in text, "tabs are numbered for Alt+N"
 print("ok")
