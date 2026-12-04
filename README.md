@@ -66,7 +66,7 @@ The repo is split into the PDE app and install presets. On Linux, the root insta
 
 The create-project form offers installed `tmux`/`zellij` backends and saves the choice per project. Older projects use the global multiplexer preference. Tool presets are filtered by installed commands; missing `rtui`/`pantsui` capabilities are disabled.
 
-In both Create project and Edit project, select Layout and press `o`, then `f` to apply `full-development`. This replaces the draft layout with ten tabs in order: terminal, Neovim (`nvim .`), `factory`, `gtui`, `lazygit`, `rtui .`, `lazydocker`, `sentui`, `ntui`, and `pantsui`. The preset appears when all nine tools are installed. Press `o`, then `w` for `full-dev-workflow`, which uses the same tabs with the workflow, editor, agent, and API tabs connected. Save the project and start a new session to use the layout with tmux or Zellij.
+In both Create project and Edit project, select Layout and press `o`, then `f` to apply `full-development`. This replaces the draft layout with seven tabs named by role: `terminal`, `ide` (Neovim, AI and a shell), `forge` (`gtui` and `lazygit`), `factory`, `api` (`rtui .`), `package-manager` (`pantsui`), and `observation` (`sentui` and `lazydocker`). The preset appears when all these tools are installed. `full-dev-workflow` is an old name for the same preset. Save the project and start a new session to use the layout with tmux or Zellij.
 
 Full-development releases include PDE, `factory`, `gtui`, `lazygit`, `rtui`, `pantsui`, `sentui`, `ntui`, the official Neovim distribution (including its runtime), and `lazydocker` in one Linux archive. Extract it to a permanent location and add its `bin` directory to `PATH`. Bash, Python 3, Git, Zsh, and tmux or Zellij must already be installed; the tools use your existing Docker daemon and service logins.
 
@@ -115,7 +115,7 @@ pde-tui projects                      # registered projects
 pde-tui show <slug>                   # project, workspaces and sessions
 pde-tui sessions                      # active tmux/zellij sessions
 pde-tui branches <slug>               # branches of the project's repository
-pde-tui presets                       # layout presets: terminal, full-development, full-dev-workflow
+pde-tui presets                       # layout presets: terminal, full-development
 pde-tui create --name Demo [--path P] [--base-branch main] [--multiplexer tmux] \
                [--capability rtui] [--preset full-development]
 pde-tui open <slug> [-b <branch>] [--new <new-branch>]   # takes over the terminal

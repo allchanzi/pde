@@ -11,8 +11,8 @@ use ratatui::{
 use workspace_core::create_project::{
     CreateProjectSpec, LayoutPane, LayoutPreset, LayoutRow, LayoutTab, ai_command,
     available_multiplexers, command_available, command_tab, default_capabilities_enabled,
-    default_path, editor_tab, full_dev_workflow_layout, full_development_available,
-    full_development_layout, ide_tab, load_project, monitor_tab, percentages,
+    default_path, editor_tab, full_development_available, full_development_layout, ide_tab,
+    load_project, monitor_tab, percentages,
 };
 
 use crate::ui::tui::{
@@ -65,7 +65,6 @@ enum CapabilityChoice {
 enum NewPaneChoice {
     EmptyPane,
     FullDevelopment,
-    FullDevWorkflow,
     EditorTab,
     IdeTab,
     GitTab,
@@ -82,10 +81,9 @@ struct NewPanePickerState {
     search: PickerSearch,
 }
 
-const NEW_PANE_CHOICES: [NewPaneChoice; 11] = [
+const NEW_PANE_CHOICES: [NewPaneChoice; 10] = [
     NewPaneChoice::EmptyPane,
     NewPaneChoice::FullDevelopment,
-    NewPaneChoice::FullDevWorkflow,
     NewPaneChoice::EditorTab,
     NewPaneChoice::IdeTab,
     NewPaneChoice::GitTab,
@@ -188,7 +186,7 @@ mod tests {
         );
         assert_eq!(state.handle_new_pane_picker_key(KeyCode::Esc), Effect::None);
         assert!(state.new_pane_picker.is_some());
-        for character in "/10 development".chars() {
+        for character in "/tabs by role".chars() {
             state.handle_new_pane_picker_key(KeyCode::Char(character));
         }
         state.handle_new_pane_picker_key(KeyCode::Enter);
@@ -363,56 +361,36 @@ mod tests {
                 .layout
                 .iter()
                 .map(|tab| {
-                    assert_eq!(tab.rows.len(), 1);
-                    assert_eq!(tab.rows[0].panes.len(), 1);
-                    (tab.name.as_str(), tab.rows[0].panes[0].command.as_str())
+                    let commands: Vec<_> = tab
+                        .rows
+                        .iter()
+                        .flat_map(|row| &row.panes)
+                        .map(|pane| pane.command.as_str())
+                        .collect();
+                    (tab.name.as_str(), commands)
                 })
                 .collect();
+            let names: Vec<_> = tabs.iter().map(|(name, _)| *name).collect();
             assert_eq!(
-                tabs,
+                names,
                 [
-                    ("terminal", ""),
-                    ("nvim", "nvim ."),
-                    ("factory", "factory"),
-                    ("gtui", "gtui"),
-                    ("lazygit", "lazygit"),
-                    ("rtui", "rtui ."),
-                    ("lazydocker", "lazydocker"),
-                    ("sentui", "sentui"),
-                    ("ntui", "ntui"),
-                    ("pantsui", "pantsui"),
+                    "terminal",
+                    "ide",
+                    "forge",
+                    "factory",
+                    "api",
+                    "package-manager",
+                    "observation",
                 ]
             );
+            assert_eq!(tabs[2].1, ["gtui", "lazygit"]);
+            assert_eq!(tabs[3].1, ["factory"]);
+            assert_eq!(tabs[6].1, ["sentui", "lazydocker"]);
+            assert!(tabs.iter().all(|(_, commands)| !commands.contains(&"ntui")));
             assert_ne!(state.draft(), state.baseline);
             press(&mut state, KeyCode::Char('o'));
             press(&mut state, KeyCode::Char('f'));
             assert_eq!(state.layout, spec.layout);
-        }
-    }
-
-    #[test]
-    fn workflow_layout_is_opt_in_and_available_in_create_and_edit() {
-        for edit in [None, Some("project".into())] {
-            let mut state = CreateProjectState::new();
-            state.edit_slug = edit;
-            state.available_full_development = true;
-            state.field = Field::Layout;
-            state.open_new_pane_picker();
-            state.handle_new_pane_picker_key(KeyCode::Char('w'));
-            assert_eq!(state.layout, full_dev_workflow_layout());
-            let commands: Vec<_> = state
-                .layout
-                .iter()
-                .map(|tab| tab.rows[0].panes[0].command.as_str())
-                .collect();
-            assert_eq!(commands[0], "pde workflow");
-            assert_eq!(commands[1], "pde workflow editor");
-            assert_eq!(commands[2], "pde workflow agent");
-            assert_eq!(commands[5], "pde workflow api");
-            assert_eq!(
-                full_development_layout()[2].rows[0].panes[0].command,
-                "factory"
-            );
         }
     }
 

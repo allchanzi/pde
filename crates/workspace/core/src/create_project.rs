@@ -418,38 +418,29 @@ pub fn editor_tab() -> LayoutTab {
     command_tab("editor", "${EDITOR:-nvim} .")
 }
 
+/// Tabs named by role, so the tool behind a role can change without renaming the tab.
 pub fn full_development_layout() -> Vec<LayoutTab> {
-    [
-        ("terminal", ""),
-        ("nvim", "nvim ."),
-        ("factory", "factory"),
-        ("gtui", "gtui"),
-        ("lazygit", "lazygit"),
-        ("rtui", "rtui ."),
-        ("lazydocker", "lazydocker"),
-        ("sentui", "sentui"),
-        ("ntui", "ntui"),
-        ("pantsui", "pantsui"),
+    vec![
+        command_tab("terminal", ""),
+        ide_tab(),
+        split_tab("forge", &["gtui", "lazygit"]),
+        command_tab("factory", "factory"),
+        command_tab("api", "rtui ."),
+        command_tab("package-manager", "pantsui"),
+        split_tab("observation", &["sentui", "lazydocker"]),
     ]
-    .into_iter()
-    .map(|(name, command)| command_tab(name, command))
-    .collect()
 }
 
-pub fn full_dev_workflow_layout() -> Vec<LayoutTab> {
-    let mut tabs = full_development_layout();
-    for tab in &mut tabs {
-        tab.rows[0].panes[0].command = match tab.name.as_str() {
-            "terminal" => "pde workflow",
-            "nvim" => "pde workflow editor",
-            "factory" => "pde workflow agent",
-            "rtui" => "pde workflow api",
-            _ => continue,
-        }
-        .into();
+/// One row of side-by-side panes.
+fn split_tab(name: &str, commands: &[&str]) -> LayoutTab {
+    let mut tab = command_tab(name, commands[0]);
+    for command in &commands[1..] {
+        tab.rows[0].panes.push(LayoutPane {
+            ratio: 1,
+            command: (*command).into(),
+        });
     }
-    tabs[0].name = "workflow".into();
-    tabs
+    tab
 }
 
 pub fn ide_tab() -> LayoutTab {
@@ -619,7 +610,6 @@ pub fn full_development_available() -> bool {
         "pantsui",
         "lazydocker",
         "sentui",
-        "ntui",
     ]
     .into_iter()
     .all(command_available)
@@ -659,13 +649,13 @@ pub fn percentages(ratios: impl Iterator<Item = u16>) -> Vec<u16> {
 }
 
 /// Whole-layout presets a project can be created from (the create form's layout picker).
-pub const PRESETS: [&str; 3] = ["terminal", "full-development", "full-dev-workflow"];
+pub const PRESETS: [&str; 2] = ["terminal", "full-development"];
 
 pub fn preset_layout(preset: &str) -> Option<Vec<LayoutTab>> {
     match preset {
         "terminal" => Some(default_layout()),
-        "full-development" => Some(full_development_layout()),
-        "full-dev-workflow" => Some(full_dev_workflow_layout()),
+        // full-dev-workflow: the old name, kept for saved projects and scripts.
+        "full-development" | "full-dev-workflow" => Some(full_development_layout()),
         _ => None,
     }
 }
@@ -763,5 +753,9 @@ mod tests {
             assert!(preset_layout(preset).is_some(), "{preset}");
         }
         assert!(preset_layout("missing").is_none());
+        assert_eq!(
+            preset_layout("full-dev-workflow"),
+            Some(full_development_layout())
+        );
     }
 }
