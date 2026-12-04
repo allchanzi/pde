@@ -18,7 +18,7 @@ Most used in tmux and Zellij
   Ctrl-a s         Enter Session mode (Zellij); press w for the manager
   Alt-h/j/k/l      Focus pane left/down/up/right
   Alt-a/s/w/d      Focus pane left/down/up/right
-  Alt-1..9         Jump to tab/window by number
+  Alt-1..9, Alt-0  Jump to tab/window by number
   Alt-[ / Alt-]    Previous / next tab/window
   Alt-Left/Right   Previous / next tab/window
 EOF
@@ -46,7 +46,7 @@ Most used
   Ctrl-a X         Save all nvim panes, then kill session
   Alt-h/j/k/l      Focus pane left/down/up/right
   Alt-a/s/w/d      Focus pane left/down/up/right
-  Alt-1..9         Jump to window by number
+  Alt-1..9, Alt-0  Jump to window by number
   Alt-[ / Alt-]    Previous / next window
   Alt-Left/Right   Previous / next window
   Ctrl-left-click  Open the file path under the cursor in the session's nvim
@@ -58,7 +58,7 @@ Global
   Ctrl-a Ctrl-a    Send literal Ctrl-a to the running app
   Alt-h/j/k/l      Focus pane left/down/up/right
   Alt-a/s/w/d      Focus pane left/down/up/right
-  Alt-1..9         Jump to window by number
+  Alt-1..9, Alt-0  Jump to window by number
   Alt-[ / Alt-]    Previous / next window
   Alt-Left/Right   Previous / next window
 
@@ -116,7 +116,7 @@ Most used
   Ctrl-a d         Detach session
   Alt-h/j/k/l      Focus pane left/down/up/right
   Alt-a/s/w/d      Focus pane left/down/up/right
-  Alt-1..9         Jump to tab by number
+  Alt-1..9, Alt-0  Jump to tab by number
   Alt-[ / Alt-]    Previous / next tab
   Alt-Left/Right   Previous / next tab
   Alt-z            Stack / unstack a two-pane tab (narrow terminal)
@@ -127,7 +127,7 @@ Global
   Ctrl-a           Enter tmux mode / prefix layer
   Alt-h/j/k/l      Focus pane left/down/up/right
   Alt-a/s/w/d      Focus pane left/down/up/right
-  Alt-1..9         Jump to tab by number
+  Alt-1..9, Alt-0  Jump to tab by number
   Alt-[ / Alt-]    Previous / next tab
   Alt-Left/Right   Previous / next tab
   Alt-z            Stack / unstack a two-pane tab (narrow terminal)
@@ -189,7 +189,7 @@ Tab mode
   [ / ]            Previous / next tab
   r                Rename tab
   s                Toggle sync tab
-  1..9             Jump to tab
+  1..9, 0          Jump to tab (0 = tab 10)
 
 Resize mode
 -----------
