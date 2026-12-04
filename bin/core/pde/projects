@@ -604,8 +604,8 @@ def write_zellij_layout(tabs: list[TabSpec], session_name: str) -> Path:
         # The tab bar shows names only, so the number says which Alt+N jumps here.
         lines.append(f'    tab name="{number} {zellij_escape(tab.name)}"{focus_suffix} {{')
         if tab.split_commands:
-            # Two panes start stacked so they stay usable on a narrow terminal.
-            stacked = len(tab.split_commands) == 2
+            # Side-by-side panes start stacked so they stay usable on a narrow terminal.
+            stacked = len(tab.split_commands) > 1
             lines.append("        pane stacked=true {" if stacked else '        pane split_direction="vertical" {')
             for index, command in enumerate(tab.split_commands):
                 wrapped = zellij_escape(shell_wrap(command))

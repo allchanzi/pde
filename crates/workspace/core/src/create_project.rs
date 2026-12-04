@@ -386,13 +386,19 @@ fn size(node: &KdlNode) -> Option<u16> {
     node.attr("size")?.strip_suffix('%')?.parse().ok()
 }
 
-/// Percentages back to the smallest equal ratios, e.g. 50/50 -> 1/1.
-fn reduce(ratios: Vec<u16>) -> Vec<u16> {
-    fn gcd(a: u16, b: u16) -> u16 {
-        if b == 0 { a } else { gcd(b, a % b) }
-    }
-    let divisor = ratios.iter().copied().fold(0, gcd).max(1);
-    ratios.into_iter().map(|ratio| ratio / divisor).collect()
+/// Percentages back to the smallest ratios `percentages` turns into them again,
+/// e.g. 50/50 -> 1/1, 33/33/34 -> 1/1/1, 65/35 -> 13/7.
+fn reduce(percents: Vec<u16>) -> Vec<u16> {
+    let min = u32::from(percents.iter().copied().min().unwrap_or(1).max(1));
+    (1..=20)
+        .map(|scale| {
+            percents
+                .iter()
+                .map(|percent| ((2 * u32::from(*percent) * scale + min) / (2 * min)).max(1) as u16)
+                .collect::<Vec<_>>()
+        })
+        .find(|ratios| percentages(ratios.iter().copied()) == percents)
+        .unwrap_or(percents)
 }
 
 /// Swap layouts cycled with [Alt z]: two-pane tabs (4 panes counting the bars) switch between
@@ -454,7 +460,7 @@ fn zellij_layout(tabs: &[LayoutTab]) -> Vec<String> {
         ));
         if tab.preset == Some(LayoutPreset::Ide) {
             lines.extend(zellij_ide_tab(tab));
-        } else if tab.rows.len() == 1 && tab.rows[0].panes.len() == 2 {
+        } else if tab.rows.len() == 1 && tab.rows[0].panes.len() > 1 {
             lines.extend(zellij_stacked(&tab.rows[0]));
         } else if tab.rows.len() > 1 {
             lines.push("        pane split_direction=\"horizontal\" {".into());
@@ -533,8 +539,8 @@ fn zellij_ide_tab(tab: &LayoutTab) -> Vec<String> {
     lines
 }
 
-/// Two panes side by side start stacked (the first open, the second a title line) so they
-/// stay usable in a narrow terminal; [Alt z] puts them side by side.
+/// Panes side by side start stacked (the first open, the others title lines) so they stay
+/// usable in a narrow terminal; [Alt z] puts two of them side by side.
 fn zellij_stacked(row: &LayoutRow) -> Vec<String> {
     let mut lines = vec!["        pane stacked=true {".to_string()];
     let pane_percentages = percentages(row.panes.iter().map(|pane| pane.ratio));
@@ -704,7 +710,7 @@ pub fn full_development_layout() -> Vec<LayoutTab> {
         command_tab("factory", "factory"),
         command_tab("api", "rtui ."),
         command_tab("package-manager", "pantsui"),
-        split_tab("observation", &["sentui", "lazydocker"]),
+        split_tab("observation", &["sentui", "lazydocker", "k9s"]),
     ]
 }
 
@@ -908,6 +914,7 @@ pub fn full_development_available() -> bool {
         "pantsui",
         "lazydocker",
         "sentui",
+        "k9s",
     ]
     .into_iter()
     .all(command_available)
@@ -1066,6 +1073,9 @@ mod tests {
         tabs[1].rows[1].panes[1].command = "make watch".into();
         let text = zellij_layout(&tabs).join("\n");
         assert_eq!(parse_zellij_layout(&text), Some(tabs));
+        assert_eq!(reduce(vec![33, 33, 34]), [1, 1, 1]);
+        assert_eq!(reduce(vec![33, 67]), [1, 2]);
+        assert_eq!(reduce(vec![65, 35]), [13, 7]);
         assert_eq!(
             parse_zellij_layout(
                 "layout {\n    tab name=\"x\" {\n        pane command=\"htop\"\n    }\n}"
