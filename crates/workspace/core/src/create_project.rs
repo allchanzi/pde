@@ -89,7 +89,8 @@ pub fn create_project(
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        if spec.layout != default_layout() {
+        // An unreadable layout is only replaced when the form changed it from the default.
+        if spec.layout != load_layout(slug).unwrap_or_else(default_layout) {
             progress(step("Writing tmux and zellij layouts".into()));
             write_custom_layouts(slug, &spec.layout)?;
         }
@@ -178,7 +179,210 @@ fn slugify(value: &str) -> String {
 fn write_custom_layouts(slug: &str, tabs: &[LayoutTab]) -> Result<()> {
     write_zellij_layout(slug, tabs)?;
     write_tmux_layout(slug, tabs)?;
+    let path = layout_json_path(slug);
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(path, serde_json::to_string_pretty(tabs)? + "\n")?;
     Ok(())
+}
+
+/// The editable layout of a project: saved by pde since layouts are stored, otherwise read back
+/// from the zellij layout pde generated. `None` when neither exists or the file was hand-made.
+pub fn load_layout(slug: &str) -> Option<Vec<LayoutTab>> {
+    if let Ok(json) = fs::read_to_string(layout_json_path(slug)) {
+        return serde_json::from_str(&json).ok();
+    }
+    let kdl = fs::read_to_string(
+        home()
+            .join(".config/zellij/layouts")
+            .join(format!("{slug}.kdl")),
+    );
+    parse_zellij_layout(&kdl.ok()?)
+}
+
+fn layout_json_path(slug: &str) -> PathBuf {
+    home()
+        .join(".config/pde/layouts")
+        .join(format!("{slug}.json"))
+}
+
+/// One KDL node of a layout pde wrote: its header line and the nodes inside its braces.
+#[derive(Debug, Default)]
+struct KdlNode {
+    header: String,
+    children: Vec<KdlNode>,
+}
+
+impl KdlNode {
+    fn attr(&self, key: &str) -> Option<String> {
+        let start = self.header.find(&format!("{key}=\""))? + key.len() + 1;
+        kdl_string(&self.header[start..])
+    }
+}
+
+/// Reads a quoted KDL string at the start of `text`, undoing `escape_kdl`.
+fn kdl_string(text: &str) -> Option<String> {
+    let mut chars = text.strip_prefix('"')?.chars();
+    let mut value = String::new();
+    while let Some(character) = chars.next() {
+        match character {
+            '"' => return Some(value),
+            '\\' => value.push(chars.next()?),
+            _ => value.push(character),
+        }
+    }
+    None
+}
+
+fn kdl_tree(text: &str) -> KdlNode {
+    let mut stack = vec![KdlNode::default()];
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line == "}" {
+            if stack.len() > 1 {
+                let node = stack.pop().unwrap();
+                stack.last_mut().unwrap().children.push(node);
+            }
+        } else if let Some(header) = line.strip_suffix('{') {
+            stack.push(KdlNode {
+                header: header.trim().into(),
+                children: vec![],
+            });
+        } else {
+            stack.last_mut().unwrap().children.push(KdlNode {
+                header: line.into(),
+                children: vec![],
+            });
+        }
+    }
+    while stack.len() > 1 {
+        let node = stack.pop().unwrap();
+        stack.last_mut().unwrap().children.push(node);
+    }
+    stack.pop().unwrap()
+}
+
+/// Inverse of `zellij_layout` for the shapes it writes; anything else yields `None`.
+fn parse_zellij_layout(text: &str) -> Option<Vec<LayoutTab>> {
+    let root = kdl_tree(text);
+    let layout = root.children.iter().find(|node| node.header == "layout")?;
+    let tabs = layout
+        .children
+        .iter()
+        .filter(|node| node.header.starts_with("tab name="))
+        .map(|tab| {
+            let [top] = tab.children.as_slice() else {
+                return None;
+            };
+            let name = tab.attr("name")?;
+            if top.attr("split_direction").as_deref() == Some("vertical")
+                && top
+                    .children
+                    .iter()
+                    .any(|child| child.attr("split_direction").is_some())
+            {
+                return parse_ide_tab(name, top);
+            }
+            let rows = match top.attr("split_direction").as_deref() {
+                Some("horizontal") => top
+                    .children
+                    .iter()
+                    .map(parse_row)
+                    .collect::<Option<Vec<_>>>()?,
+                Some("vertical") => vec![LayoutRow {
+                    ratio: 1,
+                    panes: parse_panes(&top.children)?,
+                }],
+                _ => vec![LayoutRow {
+                    ratio: 1,
+                    panes: vec![LayoutPane {
+                        ratio: 1,
+                        ..parse_pane(top)?
+                    }],
+                }],
+            };
+            let ratios = reduce(rows.iter().map(|row| row.ratio).collect());
+            let rows = rows
+                .into_iter()
+                .zip(ratios)
+                .map(|(row, ratio)| LayoutRow { ratio, ..row })
+                .collect();
+            Some(LayoutTab {
+                name,
+                rows,
+                preset: None,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!tabs.is_empty()).then_some(tabs)
+}
+
+fn parse_ide_tab(name: String, top: &KdlNode) -> Option<LayoutTab> {
+    let [editor, side] = top.children.as_slice() else {
+        return None;
+    };
+    let [ai, terminal] = side.children.as_slice() else {
+        return None;
+    };
+    let mut tab = ide_tab();
+    tab.name = name;
+    tab.rows[0].panes[0].command = parse_pane(editor)?.command;
+    tab.rows[0].panes[1].command = parse_pane(ai)?.command;
+    tab.rows[1].panes[1].command = parse_pane(terminal)?.command;
+    Some(tab)
+}
+
+fn parse_row(node: &KdlNode) -> Option<LayoutRow> {
+    let ratio = size(node)?;
+    let panes = if node.attr("split_direction").as_deref() == Some("vertical") {
+        parse_panes(&node.children)?
+    } else {
+        vec![LayoutPane {
+            ratio: 1,
+            ..parse_pane(node)?
+        }]
+    };
+    Some(LayoutRow { ratio, panes })
+}
+
+fn parse_panes(nodes: &[KdlNode]) -> Option<Vec<LayoutPane>> {
+    let panes = nodes.iter().map(parse_pane).collect::<Option<Vec<_>>>()?;
+    let ratios = reduce(panes.iter().map(|pane| pane.ratio).collect());
+    Some(
+        panes
+            .into_iter()
+            .zip(ratios)
+            .map(|(pane, ratio)| LayoutPane { ratio, ..pane })
+            .collect(),
+    )
+}
+
+fn parse_pane(node: &KdlNode) -> Option<LayoutPane> {
+    if !node.header.starts_with("pane") || node.attr("split_direction").is_some() {
+        return None;
+    }
+    let command = match (node.attr("command").as_deref(), node.children.as_slice()) {
+        (None, []) => String::new(),
+        (Some("zsh"), [args]) => kdl_string(args.header.strip_prefix("args \"-lc\" ")?)?
+            .strip_suffix("; exec \"$SHELL\" -l")?
+            .into(),
+        _ => return None,
+    };
+    Some(LayoutPane {
+        ratio: size(node).unwrap_or(1),
+        command,
+    })
+}
+
+fn size(node: &KdlNode) -> Option<u16> {
+    node.attr("size")?.strip_suffix('%')?.parse().ok()
+}
+
+/// Percentages back to the smallest equal ratios, e.g. 50/50 -> 1/1.
+fn reduce(ratios: Vec<u16>) -> Vec<u16> {
+    fn gcd(a: u16, b: u16) -> u16 {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    let divisor = ratios.iter().copied().fold(0, gcd).max(1);
+    ratios.into_iter().map(|ratio| ratio / divisor).collect()
 }
 
 /// Swap layouts cycled with [Alt z]: two-pane tabs (4 panes counting the bars) can stack,
@@ -777,6 +981,37 @@ mod tests {
         );
         assert_eq!(script.matches("split-window").count(), 2 + 3);
         assert!(script.contains("tmux select-window -t \"$first\""));
+    }
+
+    #[test]
+    fn written_zellij_layouts_parse_back_to_the_same_tabs() {
+        let mut grid = command_tab("grid \"quoted\"", "echo 'a\\b'");
+        grid.rows[0].panes.push(LayoutPane {
+            ratio: 1,
+            command: String::new(),
+        });
+        grid.rows[0].ratio = 3;
+        grid.rows.push(LayoutRow {
+            ratio: 1,
+            panes: vec![LayoutPane {
+                ratio: 1,
+                command: "htop".into(),
+            }],
+        });
+        let mut tabs = full_development_layout();
+        tabs.push(grid);
+        tabs.push(monitor_tab());
+        tabs[1].rows[1].panes[1].command = "make watch".into();
+        let text = zellij_layout(&tabs).join("\n");
+        assert_eq!(parse_zellij_layout(&text), Some(tabs));
+        assert_eq!(
+            parse_zellij_layout(
+                "layout {\n    tab name=\"x\" {\n        pane command=\"htop\"\n    }\n}"
+            ),
+            None,
+            "hand-made"
+        );
+        assert_eq!(parse_zellij_layout("not kdl"), None);
     }
 
     #[test]
