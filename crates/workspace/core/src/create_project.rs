@@ -181,11 +181,43 @@ fn write_custom_layouts(slug: &str, tabs: &[LayoutTab]) -> Result<()> {
     Ok(())
 }
 
+/// Swap layouts cycled with [Alt z]: two-pane tabs (4 panes counting the bars) can stack,
+/// one pane open and the other a title line, when the terminal is too narrow to split.
+const ZELLIJ_SWAP_LAYOUTS: &str = r#"
+    tab_template name="ui" {
+        pane size=1 borderless=true {
+            plugin location="tab-bar"
+        }
+        children
+        pane size=2 borderless=true {
+            plugin location="status-bar"
+        }
+    }
+    swap_tiled_layout name="stacked" {
+        ui exact_panes=4 {
+            pane stacked=true {
+                children
+            }
+        }
+    }
+    swap_tiled_layout name="side-by-side" {
+        ui exact_panes=4 {
+            pane split_direction="vertical" {
+                children
+            }
+        }
+    }"#;
+
 fn write_zellij_layout(slug: &str, tabs: &[LayoutTab]) -> Result<()> {
     let path = home()
         .join(".config/zellij/layouts")
         .join(format!("{slug}.kdl"));
     fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(path, zellij_layout(tabs).join("\n") + "\n")?;
+    Ok(())
+}
+
+fn zellij_layout(tabs: &[LayoutTab]) -> Vec<String> {
     let mut lines = vec![
         "layout {".to_string(),
         "    default_tab_template {".into(),
@@ -219,9 +251,9 @@ fn write_zellij_layout(slug: &str, tabs: &[LayoutTab]) -> Result<()> {
         }
         lines.push("    }".into());
     }
+    lines.extend(ZELLIJ_SWAP_LAYOUTS.lines().map(String::from));
     lines.push("}".into());
-    fs::write(path, lines.join("\n") + "\n")?;
-    Ok(())
+    lines
 }
 
 fn zellij_ide_tab(tab: &LayoutTab) -> Vec<String> {
@@ -745,6 +777,16 @@ mod tests {
         );
         assert_eq!(script.matches("split-window").count(), 2 + 3);
         assert!(script.contains("tmux select-window -t \"$first\""));
+    }
+
+    #[test]
+    fn zellij_layout_lets_two_pane_tabs_stack() {
+        let layout = zellij_layout(&full_development_layout()).join("\n");
+        assert!(layout.ends_with("    }\n}"), "{layout}");
+        assert_eq!(layout.matches("swap_tiled_layout").count(), 2);
+        assert_eq!(layout.matches("ui exact_panes=4").count(), 2);
+        assert!(layout.contains("pane stacked=true {"));
+        assert_eq!(layout.matches("tab name=").count(), 7);
     }
 
     #[test]
