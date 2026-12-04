@@ -111,14 +111,14 @@ fn render_command_cursor(
         return;
     }
     let inner = inner_rect(area);
-    if inner.width == 0 || inner.height < 2 {
+    if inner.width == 0 || inner.height == 0 {
         return;
     }
     let command_len = command.chars().count() as u16;
     let cursor_offset = command_len.min(inner.width.saturating_sub(1));
     frame.set_cursor_position(Position {
         x: inner.x + cursor_offset,
-        y: inner.y + 1,
+        y: inner.y,
     });
 }
 
@@ -201,7 +201,9 @@ fn render_layout_preview(
     let block = Block::default()
         .borders(Borders::ALL)
         .title(format!(
-            " Tab: {} • {mode} ",
+            " Tab {}/{}: {} • {mode} ",
+            state.selected_tab + 1,
+            state.layout.len(),
             state.current_tab().name
         ))
         .border_style(if state.field == Field::Layout {
@@ -254,24 +256,19 @@ fn render_layout_preview(
             } else {
                 pane.command.clone()
             };
-            let title = format!(
-                " Row {}: {}% height / Pane {}: {}% width ",
-                row_index + 1,
-                row_percentages[row_index],
-                pane_index + 1,
-                pane_percentages[pane_index]
-            );
-            let content = vec![
-                Line::from(Span::styled(
-                    if selected { "selected" } else { "pane" },
-                    if selected {
-                        theme.help_title()
-                    } else {
-                        theme.muted()
-                    },
-                )),
-                Line::from(command),
-            ];
+            let marker = if selected { "▶ " } else { "" };
+            let title = if tab.rows.len() > 1 {
+                format!(
+                    " {marker}row {} {}% · pane {} {}% ",
+                    row_index + 1,
+                    row_percentages[row_index],
+                    pane_index + 1,
+                    pane_percentages[pane_index]
+                )
+            } else {
+                format!(" {marker}pane {} · {}% ", pane_index + 1, pane_percentages[pane_index])
+            };
+            let content = vec![Line::from(command)];
             let pane_block = Block::default()
                 .borders(Borders::ALL)
                 .title(title)

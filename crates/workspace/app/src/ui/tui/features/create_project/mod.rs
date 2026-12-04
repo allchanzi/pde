@@ -324,12 +324,38 @@ mod tests {
                 .join("\n")
         };
         assert!(
-            text(&state).contains("Layout: tab"),
+            text(&state).contains("Layout · 1 tab"),
             "edit shows the layout too"
         );
         assert!(!text(&state).contains("could not be read"));
         state.layout_unknown = true;
         assert!(text(&state).contains("could not be read"));
+    }
+
+    #[test]
+    fn layout_overview_names_each_tab_and_its_programs() {
+        let summaries: Vec<_> = full_development_layout()
+            .iter()
+            .chain([&monitor_tab()])
+            .map(tab_summary)
+            .collect();
+        assert_eq!(
+            summaries,
+            [
+                "shell",
+                "nvim │ codex / shell",
+                "gtui │ lazygit",
+                "factory",
+                "rtui",
+                "pantsui",
+                "sentui │ lazydocker",
+                "network-ports / htop",
+            ]
+        );
+        assert_eq!(
+            program("a-very-long-program-name --flag"),
+            "a-very-long-progr…"
+        );
     }
 
     #[test]
