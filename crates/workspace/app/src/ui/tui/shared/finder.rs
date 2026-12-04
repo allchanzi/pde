@@ -1,6 +1,9 @@
 //! Finder: autocomplete and a searchable picker for text fields holding a folder or a git branch.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+};
 
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -9,6 +12,7 @@ use ratatui::{
     text::Span,
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
+use tuikit::smart_contains;
 use workspace_core::worktree::list_branches;
 
 use super::{selection::PickerSearch, ui::theme::UiTheme};
@@ -37,6 +41,58 @@ pub fn folder_names(dir: &Path) -> Vec<String> {
         .unwrap_or_default();
     names.sort_by_key(|name| (name.starts_with('.'), name.to_lowercase()));
     names
+}
+
+/// Shows `path` with the home folder as `~`.
+fn display_path(path: &Path) -> String {
+    let home = expand_home("~");
+    match path.strip_prefix(&home) {
+        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    }
+}
+
+/// Deep search covers the home folder, or the browsed folder when it lies outside home.
+fn search_root(dir: &Path) -> PathBuf {
+    let home = expand_home("~");
+    if !home.as_os_str().is_empty() && dir.starts_with(&home) {
+        home
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+/// Every folder under `root`, shallowest first. Skips hidden and build folders and does not
+/// descend into git repositories (the repository itself is listed).
+// shortcut: depth 6 and 20k folders, walked synchronously once per finder; index in the background if it lags.
+fn folder_index(root: &Path) -> Vec<PathBuf> {
+    const SKIP: [&str; 5] = ["node_modules", "target", "vendor", "venv", "__pycache__"];
+    let mut found = Vec::new();
+    let mut queue = VecDeque::from([(root.to_path_buf(), 0)]);
+    while let Some((dir, depth)) = queue.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with('.')
+                || SKIP.contains(&name)
+                || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+            {
+                continue;
+            }
+            let path = entry.path();
+            if depth < 5 && !path.join(".git").exists() {
+                queue.push_back((path.clone(), depth + 1));
+            }
+            found.push(path);
+            if found.len() >= 20_000 {
+                return found;
+            }
+        }
+    }
+    found
 }
 
 /// The first candidate that extends `value`, for fish-style ghost text.
@@ -90,6 +146,10 @@ pub struct Finder {
     entries: Vec<String>,
     selected: usize,
     search: PickerSearch,
+    /// All folders under the search root, built on the first search.
+    index: Option<Vec<PathBuf>>,
+    /// Deep search matches shown instead of the browsed folder.
+    results: Option<Vec<PathBuf>>,
 }
 
 impl Finder {
@@ -133,46 +193,101 @@ impl Finder {
             .and_then(|name| self.entries.iter().position(|entry| entry == name))
             .unwrap_or(0);
         self.search = PickerSearch::default();
+        self.results = None;
+    }
+
+    /// Filters the whole folder index by the typed query, or returns to browsing.
+    fn deep_search(&mut self, cancelled: bool) {
+        let Some(dir) = self.dir.clone() else { return };
+        match self.search.input() {
+            Some(query) if !query.is_empty() => {
+                let query = query.to_string();
+                let index = self
+                    .index
+                    .get_or_insert_with(|| folder_index(&search_root(&dir)));
+                let results: Vec<PathBuf> = index
+                    .iter()
+                    .filter(|path| {
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| smart_contains(name, &query))
+                    })
+                    .cloned()
+                    .collect();
+                self.entries = results.iter().map(|path| display_path(path)).collect();
+                self.results = Some(results);
+                self.selected = 0;
+            }
+            Some(_) => self.show_folder(&dir),
+            None if cancelled => self.show_folder(&dir),
+            // Submitting keeps the matches; [Enter] in search jumped past the first one.
+            None => self.selected = 0,
+        }
+    }
+
+    fn show_folder(&mut self, dir: &Path) {
+        self.results = None;
+        self.entries = folder_names(dir);
+        self.selected = 0;
     }
 
     pub fn handle_key(&mut self, key: KeyCode) -> FinderStep {
+        let typing = self.searching();
         if self
             .search
             .handle_key(key, &mut self.selected, &self.entries)
         {
+            self.deep_search(typing && key == KeyCode::Esc);
             return FinderStep::Stay;
         }
-        let picked = self.entries.get(self.selected);
-        match (key, &mut self.dir) {
-            (KeyCode::Char('?'), _) => return FinderStep::Help,
-            (KeyCode::Esc, _) => return FinderStep::Close,
-            (KeyCode::Char('j') | KeyCode::Down, _) => {
+        match key {
+            KeyCode::Char('?') => return FinderStep::Help,
+            KeyCode::Esc if self.results.is_some() => {
+                self.load(None);
+                return FinderStep::Stay;
+            }
+            KeyCode::Esc => return FinderStep::Close,
+            KeyCode::Char('j') | KeyCode::Down => {
                 self.selected = (self.selected + 1).min(self.entries.len().saturating_sub(1));
+                return FinderStep::Stay;
             }
-            (KeyCode::Char('k') | KeyCode::Up, _) => {
-                self.selected = self.selected.saturating_sub(1)
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.selected = self.selected.saturating_sub(1);
+                return FinderStep::Stay;
             }
-            (KeyCode::Enter, None) => {
-                return picked.map_or(FinderStep::Close, |branch| FinderStep::Pick(branch.clone()));
+            _ => {}
+        }
+        let Some(dir) = self.dir.clone() else {
+            return match key {
+                KeyCode::Enter => self
+                    .entries
+                    .get(self.selected)
+                    .map_or(FinderStep::Close, |branch| FinderStep::Pick(branch.clone())),
+                _ => FinderStep::Stay,
+            };
+        };
+        let highlighted = match &self.results {
+            Some(results) => results.get(self.selected).cloned(),
+            None => self.entries.get(self.selected).map(|name| dir.join(name)),
+        };
+        match key {
+            KeyCode::Enter => {
+                return FinderStep::Pick(highlighted.unwrap_or(dir).display().to_string());
             }
-            (KeyCode::Enter, Some(dir)) => {
-                let path = picked.map_or_else(|| dir.clone(), |name| dir.join(name));
-                return FinderStep::Pick(path.display().to_string());
-            }
-            (KeyCode::Char('.'), Some(dir)) => return FinderStep::Pick(dir.display().to_string()),
-            (KeyCode::Char('l') | KeyCode::Right, Some(dir)) => {
-                if let Some(name) = picked {
-                    dir.push(name);
+            KeyCode::Char('.') => return FinderStep::Pick(dir.display().to_string()),
+            KeyCode::Char('l') | KeyCode::Right => {
+                if let Some(path) = highlighted {
+                    self.dir = Some(path);
                     self.load(None);
                 }
             }
-            (KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace, Some(dir)) => {
-                let child = dir
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(String::from);
-                if dir.pop() {
-                    self.load(child.as_deref());
+            KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace if self.results.is_some() => {
+                self.load(None);
+            }
+            KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace => {
+                if let Some(parent) = dir.parent() {
+                    self.dir = Some(parent.to_path_buf());
+                    self.load(dir.file_name().and_then(|name| name.to_str()));
                 }
             }
             _ => {}
@@ -182,9 +297,15 @@ impl Finder {
 
     pub fn footer_help(&self) -> &'static str {
         match (self.searching(), &self.dir) {
-            (true, _) => "Type search • [Enter] find • [Esc] cancel search",
+            (true, Some(_)) => {
+                "Type to search all folders • [Enter] keep matches • [Esc] cancel search"
+            }
+            (true, None) => "Type search • [Enter] find • [Esc] cancel search",
+            (false, Some(_)) if self.results.is_some() => {
+                "[Enter] pick folder • [l/→] open • [h/←/Esc] back to browsing • [j/k] select • [/] search again"
+            }
             (false, Some(_)) => {
-                "[Enter] pick folder • [.] pick current • [l/→] open • [h/←] up • [j/k] select • [/] search • [n/N] matches • [Esc] back"
+                "[Enter] pick folder • [.] pick current • [l/→] open • [h/←] up • [j/k] select • [/] search all folders • [Esc] back"
             }
             (false, None) => {
                 "[Enter] pick branch • [j/k] select • [/] search • [n/N] matches • [Esc] back"
@@ -216,9 +337,17 @@ impl Finder {
         ])
         .areas(block.inner(popup));
         frame.render_widget(block, popup);
-        let (heading, empty) = match &self.dir {
-            Some(dir) => (dir.display().to_string(), "(no subfolders)"),
-            None => (
+        let (heading, empty) = match (&self.dir, &self.results) {
+            (Some(dir), Some(results)) => (
+                format!(
+                    "{} folders found under {}",
+                    results.len(),
+                    display_path(&search_root(dir))
+                ),
+                "(no matching folders)",
+            ),
+            (Some(dir), None) => (dir.display().to_string(), "(no subfolders)"),
+            (None, _) => (
                 "Local and origin branches".into(),
                 "(no branches: is the path a git repository?)",
             ),
@@ -273,7 +402,12 @@ mod tests {
         }
         assert!(finder.searching());
         finder.handle_key(KeyCode::Enter);
-        assert_eq!(finder.selected, 0);
+        assert_eq!(finder.results, Some(vec![root.join("alpha")]));
+        finder.handle_key(KeyCode::Char('h'));
+        assert_eq!(
+            finder.results, None,
+            "[h] leaves results for the browsed folder"
+        );
         finder.handle_key(KeyCode::Char('j'));
         finder.handle_key(KeyCode::Char('l'));
         assert_eq!(finder.entries, ["inner"]);
@@ -288,6 +422,73 @@ mod tests {
             FinderStep::Pick(root.display().to_string())
         );
         assert_eq!(finder.handle_key(KeyCode::Esc), FinderStep::Close);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn folder_search_covers_nested_folders_but_skips_repo_internals_hidden_and_builds() {
+        let root = fixture("deep");
+        for dir in [
+            "beta/wiki-sure",
+            "repo/.git",
+            "repo/wiki-inside",
+            ".hidden/wiki-hidden",
+            "node_modules/wiki-module",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let mut finder = Finder::folders(&root.join("alpha").display().to_string());
+        for character in "/wiki".chars() {
+            finder.handle_key(KeyCode::Char(character));
+        }
+        assert_eq!(finder.results, Some(vec![root.join("beta/wiki-sure")]));
+        assert_eq!(
+            finder.entries,
+            [root.join("beta/wiki-sure").display().to_string()]
+        );
+        for _ in 0..4 {
+            finder.handle_key(KeyCode::Backspace);
+        }
+        assert_eq!(
+            finder.results, None,
+            "an emptied query shows the folder again"
+        );
+        assert_eq!(
+            finder.entries,
+            ["alpha", "beta", "node_modules", "repo", ".hidden"]
+        );
+        for character in "WIKI".chars() {
+            finder.handle_key(KeyCode::Char(character));
+        }
+        assert_eq!(finder.results, Some(vec![]), "smartcase");
+        finder.handle_key(KeyCode::Esc);
+        assert_eq!(
+            finder.results, None,
+            "cancelled search shows the folder again"
+        );
+        for character in "/wiki".chars() {
+            finder.handle_key(KeyCode::Char(character));
+        }
+        finder.handle_key(KeyCode::Enter);
+        assert!(!finder.searching());
+        assert_eq!(finder.selected, 0);
+        assert_eq!(
+            finder.handle_key(KeyCode::Esc),
+            FinderStep::Stay,
+            "Esc leaves results first"
+        );
+        assert_eq!(finder.entries.len(), 5);
+        for character in "/wiki".chars() {
+            finder.handle_key(KeyCode::Char(character));
+        }
+        finder.handle_key(KeyCode::Enter);
+        assert_eq!(
+            finder.handle_key(KeyCode::Enter),
+            FinderStep::Pick(root.join("beta/wiki-sure").display().to_string())
+        );
+        finder.handle_key(KeyCode::Char('l'));
+        assert_eq!(finder.dir, Some(root.join("beta/wiki-sure")));
+        assert_eq!(finder.results, None);
         std::fs::remove_dir_all(root).unwrap();
     }
 
