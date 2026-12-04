@@ -179,21 +179,22 @@ impl CreateProjectState {
                 theme.shortcut_line(""),
             ]);
         }
-        lines.extend([
-            Line::from(Span::styled("Layout: tab → row → pane", theme.title())),
-            theme.shortcut_line("Tab: a separate screen (tmux window)."),
-            theme.shortcut_line("Row: a horizontal band inside a tab."),
-            theme.shortcut_line("Pane: one terminal inside a row."),
-            theme.shortcut_line(""),
-            Line::from(Span::styled(format!(
-                "Selected: tab {} / row {} / pane {}",
-                self.selected_tab + 1, self.selected_row + 1, self.selected_pane + 1
-            ), theme.help_title())),
-            theme.shortcut_line(""),
-        ]);
-        lines.push(Line::from(format!(
-            "Tab {}/{}: {}", self.selected_tab + 1, self.layout.len(), self.current_tab().name
+        let count = self.layout.len();
+        lines.push(Line::from(Span::styled(
+            format!("Layout · {count} tab{}", if count == 1 { "" } else { "s" }),
+            theme.title(),
         )));
+        for (index, tab) in self.layout.iter().enumerate() {
+            let selected = index == self.selected_tab;
+            let text = format!(
+                "{} {:>2} {:<16} {}",
+                if selected { ">" } else { " " },
+                index + 1,
+                tab.name,
+                tab_summary(tab)
+            );
+            lines.push(if selected { Line::from(Span::styled(text, theme.selected())) } else { Line::from(text) });
+        }
         if self.field == Field::Layout && self.confirm == ConfirmState::Editing {
             lines.push(theme.shortcut_line(""));
             let hints: &[&str] = if self.layout_mode == LayoutEditMode::EditCommand {
@@ -218,6 +219,37 @@ impl CreateProjectState {
         lines
     }
 
+}
+
+/// A tab's programs in one line: `│` between side-by-side panes, `/` between rows.
+fn tab_summary(tab: &LayoutTab) -> String {
+    if tab.preset == Some(LayoutPreset::Ide) {
+        // The IDE preset has three panes; its fourth layout slot is unused.
+        let command = |row: usize, pane: usize| program(&tab.rows[row].panes[pane].command);
+        return format!("{} │ {} / {}", command(0, 0), command(0, 1), command(1, 1));
+    }
+    tab.rows
+        .iter()
+        .map(|row| row.panes.iter().map(|pane| program(&pane.command)).collect::<Vec<_>>().join(" │ "))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+/// The program a pane command starts, for summaries: `${EDITOR:-nvim} .` -> `nvim`,
+/// `if command -v htop ...` -> `htop`, blank -> `shell`.
+fn program(command: &str) -> String {
+    if let Some(default) = command.split(":-").nth(1).and_then(|rest| rest.split('}').next()) {
+        return default.to_string();
+    }
+    let name = command
+        .split_whitespace()
+        .find(|word| !matches!(*word, "if" | "command" | "-v" | "eval" | "exec"))
+        .unwrap_or("shell")
+        .trim_matches(['"', '\'', ';']);
+    match name.chars().count() {
+        length if length > 18 => name.chars().take(17).chain(['…']).collect(),
+        _ => name.to_string(),
+    }
 }
 
 fn capability_line(state: &CreateProjectState, theme: &UiTheme) -> Line<'static> {
