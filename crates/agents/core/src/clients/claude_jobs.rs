@@ -19,7 +19,7 @@ use std::{
 /// outside the working directory. Verified live: without it such reads, and an
 /// implementer's writes outside its worktree or to `.git`, are denied.
 const AUTHOR_TOOLS: &str = "--tools=Read,Glob,Grep";
-/// No shell: Claude Code does not sandbox it, and Fleetui runs the verification.
+/// No shell: Claude Code does not sandbox it, and Factory runs the verification.
 const IMPLEMENTER_TOOLS: &str = "--tools=Read,Glob,Grep,Edit,Write";
 
 impl JobClient for Claude {

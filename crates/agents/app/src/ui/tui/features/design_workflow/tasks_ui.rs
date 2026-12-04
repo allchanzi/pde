@@ -281,7 +281,7 @@ impl DesignWorkflow {
         };
         // First, so it is on screen while Run and Merge ask.
         section(
-            "Checks FleetUI runs, unsandboxed, with your permissions",
+            "Checks Factory runs, unsandboxed, with your permissions",
             &task
                 .verify
                 .iter()

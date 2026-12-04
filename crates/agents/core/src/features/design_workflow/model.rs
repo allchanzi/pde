@@ -52,7 +52,7 @@ pub enum RevisionSource {
     Draft,
     Revision,
     Imported,
-    /// The working document was edited outside FleetUI before a review froze it.
+    /// The working document was edited outside Factory before a review froze it.
     WorkingCopy,
 }
 
@@ -331,7 +331,7 @@ pub struct Approval {
     pub remaining: Vec<String>,
 }
 
-/// An approved revision handed over for implementation. FleetUI never runs the
+/// An approved revision handed over for implementation. Factory never runs the
 /// implementation itself: the prompt goes to the assistant session (pasted,
 /// not sent) or to the clipboard, and the user decides when it starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -461,7 +461,7 @@ pub struct Workflow {
     /// Unsent free-text revision request, kept across navigation and restarts.
     pub request_draft: String,
     pub next_finding: u32,
-    /// Digest of the skeleton FleetUI created at the document path when the
+    /// Digest of the skeleton Factory created at the document path when the
     /// brief was saved; unchanged, it may be replaced by the first draft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skeleton: Option<String>,

@@ -1,4 +1,4 @@
-//! Fleetui shortcuts use Alt letters; function keys belong to the embedded CLI.
+//! Factory shortcuts use Alt letters; function keys belong to the embedded CLI.
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(crate) fn matches(event: KeyEvent, letter: char) -> bool {

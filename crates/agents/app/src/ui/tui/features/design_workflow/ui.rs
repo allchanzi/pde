@@ -1,6 +1,6 @@
 //! Workflow view state and keyboard handling.
 //!
-//! Interaction model, shared with the other FleetUI views:
+//! Interaction model, shared with the other Factory views:
 //! - Five views as tabs: `1` Findings, `2` Document, `3` Brief, `4` Jobs, `5` Tasks
 //!   (`[`/`]` cycle). Digits only navigate; they never start a job.
 //! - Workflow steps are capital letters available in every view:
@@ -27,7 +27,7 @@ pub(crate) enum Outcome {
     None,
     /// Leave the workflow view; jobs continue.
     Close,
-    /// Show FleetUI help for the workflow context.
+    /// Show Factory help for the workflow context.
     Help,
 }
 
@@ -1819,7 +1819,7 @@ impl DesignWorkflow {
             "Review and author jobs use your Codex allowance. They only start after an explicit confirmation or Submit/Continue. Jobs (4): s stops the selected job, t retries the checks that did not succeed, w writes the latest revision to the working document; each asks first where it matters.".into(),
             "Approval is blocked until every major/blocker finding on that revision is decided, and accepted ones are Resolved or recorded as accepted risks. Approve records the exact revision and content digest; changing the document afterwards shows that the approval no longer applies.".into(),
             "Implement (I) starts the realization of the approved plan: it shows the exact prompt, then pastes it into the running assistant session without sending it, so you read it and press Enter there. Without an assistant it copies the prompt to the clipboard. The handoff is recorded with the approved revision.".into(),
-            "Tasks (5) splits the approved plan instead: p plans the tasks, r runs the selected one (or tries again), s stops it, m merges it, d deletes its worktree. Each task's agent works in its own git worktree and branch, started from your current commit; uncommitted changes are not included. FleetUI then runs the task's checks shown in its detail, unsandboxed, gives a failure back to the agent once, and commits what passed. Your checkout changes only when you merge, and only to a commit that was verified on top of your current branch.".into(),
+            "Tasks (5) splits the approved plan instead: p plans the tasks, r runs the selected one (or tries again), s stops it, m merges it, d deletes its worktree. Each task's agent works in its own git worktree and branch, started from your current commit; uncommitted changes are not included. Factory then runs the task's checks shown in its detail, unsandboxed, gives a failure back to the agent once, and commits what passed. Your checkout changes only when you merge, and only to a commit that was verified on top of your current branch.".into(),
             "Esc goes back: editing → detail → list → close. q closes from any view; ? shows this help. Closing the workflow leaves jobs running.".into(),
         ]
     }

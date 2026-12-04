@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Flags `exec --help` must list before FleetUI starts a job.
+/// Flags `exec --help` must list before Factory starts a job.
 const REQUIRED_FLAGS: [&str; 6] = [
     "--json",
     "--output-schema",

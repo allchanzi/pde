@@ -44,7 +44,7 @@ pub(crate) fn message(provider: &str, alert: &Rollup) -> (String, String) {
         _ => format!("{who} finished"),
     };
     let body = if alert.reason.is_empty() {
-        "Open Fleetui to continue".to_owned()
+        "Open Factory to continue".to_owned()
     } else {
         alert.reason.clone()
     };
@@ -84,7 +84,7 @@ pub(crate) fn send(delivery: Delivery, title: &str, body: &str) -> io::Result<()
         }
         Delivery::System => {
             let mut child = std::process::Command::new("notify-send")
-                .args(["--app-name=fleetui", "--", title, body])
+                .args(["--app-name=factory", "--", title, body])
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())

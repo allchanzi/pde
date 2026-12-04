@@ -304,7 +304,7 @@ impl Map {
             self.selected = id;
         }
         self.graph = graph;
-        // Workflow jobs are FleetUI's own agents: show them without `x`, once.
+        // Workflow jobs are Factory's own agents: show them without `x`, once.
         let coordinator = format!("agent:{}", crate::contracts::workflow::MAP_COORDINATOR);
         if !self.workflow_expanded && self.graph.nodes.iter().any(|n| n.id == coordinator) {
             self.expanded.insert(coordinator);
@@ -918,7 +918,7 @@ pub(crate) fn draw(
     ])
     .areas(area);
     frame.render_widget(
-        Paragraph::new(" Fleetui / Communication map · captured activity")
+        Paragraph::new(" Factory / Communication map · captured activity")
             .style(Style::new().fg(theme.blue)),
         header,
     );

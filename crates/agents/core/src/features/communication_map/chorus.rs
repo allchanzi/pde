@@ -162,7 +162,7 @@ fn peer_node(nodes: &mut BTreeMap<String, Node>, name: &str, swarm: &str) -> Str
         ),
         details: format!(
             "Chorus peer {name}\nAnother agent session on the same Chorus server.\n\
-             Its process, provider and state are not observed by Fleetui."
+             Its process, provider and state are not observed by Factory."
         ),
         observed: true,
         parent: String::new(),

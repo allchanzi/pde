@@ -29,17 +29,17 @@ pub struct Record {
 /// A past or running session as listed on Home.
 #[derive(Clone, Debug)]
 pub struct Recent {
-    /// Fleetui's journal ID; none for conversations found only in provider history.
+    /// Factory's journal ID; none for conversations found only in provider history.
     pub id: Option<String>,
     pub config: Config,
     pub updated: u64,
     pub state: State,
-    /// Another Fleetui still holds this session's lock.
+    /// Another Factory still holds this session's lock.
     pub running: bool,
     resume: Option<String>,
     /// The provider's name for the conversation, when known.
     pub title: Option<String>,
-    /// Found in the provider's own history rather than started by Fleetui.
+    /// Found in the provider's own history rather than started by Factory.
     pub external: bool,
 }
 impl Recent {
@@ -116,7 +116,7 @@ impl Recent {
     }
 }
 
-/// A Fleetui session as an API lists it.
+/// A Factory session as an API lists it.
 #[derive(Debug, Serialize)]
 pub struct Listed {
     pub id: String,
@@ -129,7 +129,7 @@ pub struct Listed {
     pub updated: u64,
     pub conversation: Option<String>,
 }
-/// Fleetui's own sessions in `directory`, most recently updated first.
+/// Factory's own sessions in `directory`, most recently updated first.
 pub fn list(directory: &Path, limit: usize) -> Vec<Listed> {
     let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
@@ -192,7 +192,7 @@ pub fn recent(directory: &Path, limit: usize) -> Vec<Recent> {
         if result.len() == limit {
             break;
         }
-        // A lock we cannot take belongs to a live Fleetui (possibly this one).
+        // A lock we cannot take belongs to a live Factory (possibly this one).
         let running = record.state.active()
             && lock_file(&path.with_extension("lock"))
                 .and_then(|lock| try_lock(&lock))

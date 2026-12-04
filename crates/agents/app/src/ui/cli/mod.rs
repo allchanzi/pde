@@ -20,9 +20,9 @@ use std::{
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "fleetui",
+    name = "factory",
     version,
-    about = "FleetUI design workflow without the TUI"
+    about = "Factory design workflow without the TUI"
 )]
 pub(crate) struct Cli {
     /// Project directory (default: the current directory).
@@ -203,7 +203,7 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
             show(
                 serde_json::to_value(&engine.workflow)?,
                 engine.workflow.as_ref().map_or(
-                    "No design workflow. Start one with `fleetui brief` or `fleetui import`."
+                    "No design workflow. Start one with `factory brief` or `factory import`."
                         .into(),
                     summary,
                 ),
@@ -394,7 +394,7 @@ fn follow(mut runner: Runner, json: bool) -> crate::Result<()> {
             return Err("Stopped; the jobs were cancelled.".into());
         }
         if let Err(error) = runner.step(print) {
-            eprintln!("fleetui: {error}");
+            eprintln!("factory: {error}");
         }
         if !runner.active() {
             break;
@@ -495,7 +495,7 @@ mod tests {
     #[test]
     fn subcommands_parse_and_tui_options_do_not() {
         let cli =
-            Cli::try_parse_from(["fleetui", "task", "merge", "2", "--yes", "--json"]).unwrap();
+            Cli::try_parse_from(["factory", "task", "merge", "2", "--yes", "--json"]).unwrap();
         assert!(cli.json);
         assert!(matches!(
             cli.command,

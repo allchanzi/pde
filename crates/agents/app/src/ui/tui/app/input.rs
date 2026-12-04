@@ -250,7 +250,7 @@ impl Navigation {
         }
         let pending_g = std::mem::take(&mut self.pending_g);
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            // Ctrl+c cancels; only `q` and the menu leave Fleetui.
+            // Ctrl+c cancels; only `q` and the menu leave Factory.
             if key.code == KeyCode::Char('c') {
                 return Action::None;
             }

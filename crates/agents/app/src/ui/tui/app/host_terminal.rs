@@ -36,7 +36,7 @@ pub(super) enum HostInput {
 /// Wait up to `timeout` for input on the terminal crossterm reads.
 ///
 /// crossterm 0.29 retries a read that returns EOF or EIO forever, so after a
-/// hang-up `event::poll` never returns and Fleetui spins at full CPU. Checking
+/// hang-up `event::poll` never returns and Factory spins at full CPU. Checking
 /// readiness here first keeps a closed terminal from reaching crossterm.
 pub(super) fn host_input(timeout: std::time::Duration) -> HostInput {
     use std::os::fd::AsRawFd;

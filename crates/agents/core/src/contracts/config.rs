@@ -141,7 +141,7 @@ impl From<&Config> for JournalConfig {
     }
 }
 
-/// How Fleetui alerts when the agent needs you: terminal, system, bell or off.
+/// How Factory alerts when the agent needs you: terminal, system, bell or off.
 pub fn default_notify() -> String {
     "terminal".into()
 }

@@ -13,7 +13,7 @@ fn main() {
         app::run()
     };
     if let Err(error) = result {
-        eprintln!("fleetui: {error}");
+        eprintln!("factory: {error}");
         std::process::exit(1);
     }
 }

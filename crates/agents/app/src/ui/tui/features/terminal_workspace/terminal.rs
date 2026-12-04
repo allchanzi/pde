@@ -52,7 +52,7 @@ impl Terminal {
     /// Full-screen programs (Claude Code, Codex) draw on the alternate screen,
     /// which has no history of its own, so the wheel goes to the program:
     /// as mouse reports when it asked for them, otherwise as arrow keys, like
-    /// xterm's alternateScroll. Plain output scrolls Fleetui's history and
+    /// xterm's alternateScroll. Plain output scrolls Factory's history and
     /// returns nothing to send.
     /// Full-screen programs (alternate screen or mouse reporting) scroll
     /// themselves, so the wheel must reach them instead of local history.

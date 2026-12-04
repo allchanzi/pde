@@ -1,5 +1,5 @@
-//! FleetUI core: domain types and operations with no UI. The TUI and CLI
-//! in the `fleetui` crate are thin front ends over it.
+//! Factory core: domain types and operations with no UI. The TUI and CLI
+//! in the `factory` binary are thin front ends over it.
 pub mod clients;
 pub mod contracts;
 pub mod features;

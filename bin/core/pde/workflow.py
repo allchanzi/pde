@@ -209,7 +209,7 @@ class Workflow:
         watcher = threading.Thread(target=self.watch, args=(stop,), daemon=True)
         watcher.start()
         try:
-            subprocess.run(['fleetui', '--cwd', str(self.root), '--provider', 'codex',
+            subprocess.run(['factory', '--cwd', str(self.root), '--provider', 'codex',
                             '--codex-sandbox', 'workspace-write',
                             '--codex-approval', 'on-request', '--prompt',
                             f'Read {ARTIFACTS}/{prompt_path.name} and follow the developer task there.'],
@@ -219,7 +219,7 @@ class Workflow:
             watcher.join(timeout=0.1)
 
     def watch(self, stop: threading.Event) -> None:
-        """Observe reviews while FleetUI runs; never inject input or change code."""
+        """Observe reviews while factory runs; never inject input or change code."""
         seen = None
         while not stop.wait(20):
             try:
@@ -498,7 +498,7 @@ def review(repo: Repository, number: int) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description='Connected development: task → FleetUI → PR/MR → Neovim review → supervised fixes → RTUI')
+    parser = argparse.ArgumentParser(description='Connected development: task → factory → PR/MR → Neovim review → supervised fixes → RTUI')
     parser.add_argument('action', nargs='?', default='dashboard', choices=['dashboard', 'agent', 'publish', 'propose', 'apply', 'api', 'review', 'editor'])
     parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--provider', choices=['github', 'gitlab'])

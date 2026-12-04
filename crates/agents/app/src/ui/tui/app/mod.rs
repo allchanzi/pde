@@ -46,7 +46,7 @@ use crate::Result;
 
 pub(crate) fn run() -> Result<()> {
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
-        return Err("fleetui supports Linux and macOS only".into());
+        return Err("factory supports Linux and macOS only".into());
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--internal-observe-mcp" {
@@ -75,7 +75,7 @@ pub(crate) fn run() -> Result<()> {
         return Ok(());
     }
     if args.len() == 1 && args[0] == "--version" {
-        println!("fleetui {}", env!("CARGO_PKG_VERSION"));
+        println!("factory {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let mut config = Config::parse(args)?;

@@ -13,7 +13,7 @@ INTEGRATIONS=()
 binary_of() {
   case "$1" in
     forge) echo gtui ;;
-    agents) echo fleetui ;;
+    agents) echo factory ;;
     pants) echo pantsui ;;
     bruno) echo rtui ;;
     sentry) echo sentui ;;
@@ -28,7 +28,7 @@ Usage:
   ./install.sh [--preset default|allc] [--force-theme|--no-theme]
                [--no-bootstrap] [--no-companions] [INTEGRATION... | all]
 
-Integrations: forge (gtui), agents (fleetui), pants (pantsui), bruno (rtui),
+Integrations: forge (gtui), agents (factory), pants (pantsui), bruno (rtui),
 sentry (sentui), notion (ntui). Without any, bruno and pants are installed.
 
 Theme flags are only used by --preset allc.
@@ -375,6 +375,8 @@ if ensure_rust; then
   for integration in ${INTEGRATIONS[@]+"${INTEGRATIONS[@]}"}; do
     binary="$(binary_of "$integration")"
     ln -sf "$CONFIG_DIR/target/release/$binary" "$BIN_DIR/$binary"
+    # Saved layouts still start `fleetui`, the factory's old name.
+    [[ "$binary" == factory ]] && ln -sf "$CONFIG_DIR/target/release/factory" "$BIN_DIR/fleetui"
     echo "✅ Installed $integration as $BIN_DIR/$binary"
   done
 else

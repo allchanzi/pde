@@ -12,7 +12,7 @@ PDE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE_DIR="$(cd "${1:-$PDE_DIR}" && pwd)"
 OUTPUT_DIR="${2:-$PDE_DIR/target/dist}"
 VERSION="$(awk -F '"' '/^version = / { print $2; exit }' "$SOURCE_DIR/Cargo.toml")"
-BINARIES=(fleetui gtui rtui pantsui sentui ntui)
+BINARIES=(factory gtui rtui pantsui sentui ntui)
 NVIM_VERSION="${NVIM_VERSION:-v0.12.6}"
 LAZYDOCKER_VERSION="${LAZYDOCKER_VERSION:-v0.25.2}"
 LAZYGIT_VERSION="${LAZYGIT_VERSION:-v0.66.3}"
@@ -121,7 +121,7 @@ cp "$SOURCES/BUILD-SOURCES.txt" "$BUNDLE/BUILD-SOURCES.txt"
 cat > "$BUNDLE/README.txt" <<EOF
 PDE v$VERSION full-development ($RUST_ARCH Linux)
 
-Includes PDE, fleetui, gtui, lazygit $LAZYGIT_VERSION, rtui, pantsui, sentui, ntui,
+Includes PDE, factory, gtui, lazygit $LAZYGIT_VERSION, rtui, pantsui, sentui, ntui,
 Neovim $NVIM_VERSION (with its runtime and licenses), and lazydocker $LAZYDOCKER_VERSION.
 Sources and build provenance accompany this release in $SOURCE_NAME.tar.gz.
 

@@ -21,7 +21,7 @@ impl Fixture {
             project: Temp::new("wf-project"),
         }
     }
-    /// Reopen like a restarted FleetUI. A child spawned by a parallel test may
+    /// Reopen like a restarted Factory. A child spawned by a parallel test may
     /// hold a duplicate of the lock descriptor until its exec, so retry briefly.
     fn open(&self) -> DesignWorkflow {
         for _ in 0..200 {
@@ -30,7 +30,7 @@ impl Fixture {
                 self.project.0.clone(),
                 "fake-codex".into(),
             );
-            if !matches!(&wf.engine, Err(e) if e.contains("another FleetUI")) {
+            if !matches!(&wf.engine, Err(e) if e.contains("another Factory")) {
                 return wf;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -169,7 +169,7 @@ fn ac1_brief_questions_answers_draft_and_restart() {
         fx.project.0.clone(),
         "fake-codex".into(),
     );
-    assert!(matches!(reopened.engine, Err(ref e) if e.contains("another FleetUI")));
+    assert!(matches!(reopened.engine, Err(ref e) if e.contains("another Factory")));
     drop(reopened);
     assert_eq!(
         workflow(&wf).exchanges[0].answers[0],
@@ -679,7 +679,7 @@ fn ac13_restart_mid_job_is_interrupted_without_new_calls() {
     fx.write("docs/a.md", "# Doc 2\n");
     engine(&mut wf).start_review().unwrap();
     let _running = starts(&mut wf);
-    drop(wf); // FleetUI ends while the job runs.
+    drop(wf); // Factory ends while the job runs.
     let mut wf = fx.open();
     assert!(starts(&mut wf).is_empty(), "no automatic new calls");
     let attempt = &workflow(&wf).attempts[1];
@@ -1726,7 +1726,7 @@ fn tasks_follow_their_dependencies_and_survive_a_restart() {
     finish(&mut wf, &running[0].id, TaskOutcome::Discarded);
     assert_eq!(wf.tasks()[0].state, TaskState::Verified);
 
-    // FleetUI ends while task 3 runs and task 1 is being merged.
+    // Factory ends while task 3 runs and task 1 is being merged.
     press(&mut wf, "gmy");
     let merge = task_starts(&mut wf).remove(0);
     assert!(matches!(&merge.step, TaskStep::Integrate { commit, .. } if commit == "abc"));

@@ -1,4 +1,4 @@
-//! Every user-facing text of Fleetui's own screens, in one place.
+//! Every user-facing text of Factory's own screens, in one place.
 //! Client-specific labels live with each client in `crate::clients`.
 //! `{name}` placeholders are filled with `fill`.
 
@@ -11,8 +11,8 @@ pub(crate) fn fill(template: &str, values: &[(&str, &dyn std::fmt::Display)]) ->
         })
 }
 
-pub(crate) const USAGE: &str = r"fleetui — M0 agent terminal (Linux)
-Usage: fleetui [--cwd DIR] [--provider {providers}] [--model MODEL]
+pub(crate) const USAGE: &str = r"factory — M0 agent terminal (Linux)
+Usage: factory [--cwd DIR] [--provider {providers}] [--model MODEL]
   --prompt TEXT                  Optional initial prompt; otherwise type in agent CLI
 {client_options}  --resume ID                    Resume provider conversation in a NEW process
   --workflow                     Not supported until M1
@@ -106,12 +106,12 @@ pub(crate) const MENU: [MenuEntry; 18] = [
     },
     MenuEntry {
         title: "End session",
-        description: "Stop the process and its descendants after confirmation. Keep Fleetui open; existing edits are not undone.",
+        description: "Stop the process and its descendants after confirmation. Keep Factory open; existing edits are not undone.",
         command: "stop",
         aliases: "stop terminate",
     },
     MenuEntry {
-        title: "Exit Fleetui",
+        title: "Exit Factory",
         description: "Exit the application. An active process requires confirmation; Continue is selected by default.",
         command: "qa",
         aliases: "quit close exit",
@@ -203,13 +203,13 @@ pub(crate) const FOCUS_SELECTION: &str = "Text selection · input paused; assist
 pub(crate) const FOCUS_RECORDED: &str = "Recorded activity · read-only";
 pub(crate) const FOCUS_TYPING: &str = "Typing to the assistant";
 pub(crate) const FOCUS_HISTORY: &str = "History · new output continues in the background";
-pub(crate) const FOCUS_CONTROLS: &str = "Fleetui controls";
+pub(crate) const FOCUS_CONTROLS: &str = "Factory controls";
 pub(crate) const COPY_HINT: &str = "Drag in active pane · [y/Ctrl+c] Copy · [Alt+y/Esc] Back";
 pub(crate) const LITERAL_HINT: &str = "The next key goes literally to the assistant";
 pub(crate) const WORKSPACE_HINTS: &str = "[{help}] Help   [{menu}] Menu   [Alt+y] Copy";
 pub(crate) const CONFIRM_END: &str = "End the session?";
-pub(crate) const CONFIRM_EXIT_JOBS: &str = "Exit Fleetui and stop its active jobs?";
-pub(crate) const CONFIRM_EXIT: &str = "Exit Fleetui and end the active session?";
+pub(crate) const CONFIRM_EXIT_JOBS: &str = "Exit Factory and stop its active jobs?";
+pub(crate) const CONFIRM_EXIT: &str = "Exit Factory and end the active session?";
 pub(crate) const CONFIRM_JOBS: &str =
     "{n} design workflow job(s) will be stopped and recorded as stopped.";
 pub(crate) const CONFIRM_STOP_NOTE: &str =
@@ -245,8 +245,8 @@ pub(crate) const SETTINGS_DRAFT: &str = "Draft changes take effect only after Ap
 
 /// Help pages and contextual key hints.
 pub(crate) mod help {
-    pub(crate) const VIM_CONTROLS_HINT: &str = "[{prefix} N] Fleetui controls";
-    pub(crate) const CONTROLS_HINT: &str = "[{menu}] Fleetui controls";
+    pub(crate) const VIM_CONTROLS_HINT: &str = "[{prefix} N] Factory controls";
+    pub(crate) const CONTROLS_HINT: &str = "[{menu}] Factory controls";
     pub(crate) const NEW_SESSION_HINT: &str = "[{menu}] New / resume session";
     pub(crate) const BACK_HINT: &str = "[{back}] Back";
     pub(crate) const ACTIONS_HINT: &str = "[{menu}] Actions";
@@ -255,10 +255,10 @@ pub(crate) mod help {
         "{menu} Actions -> Back to assistant, then i to type.";
     pub(crate) const MENU_ACTIONS_BACK_TO_ASSISTANT_2: &str =
         "{menu} Actions -> Back to assistant enables input.";
-    pub(crate) const FLEETUI_HELP_CONTEXT: &str = "Fleetui help / {context}";
-    pub(crate) const RETURN_TO_FLEETUI_CTRL_N: &str = "Return to Fleetui: Ctrl+n. Mouse and wheel stay in TERMINAL. To send Ctrl+n to the assistant: {escape}, then Ctrl+n.";
+    pub(crate) const FLEETUI_HELP_CONTEXT: &str = "Factory help / {context}";
+    pub(crate) const RETURN_TO_FLEETUI_CTRL_N: &str = "Return to Factory: Ctrl+n. Mouse and wheel stay in TERMINAL. To send Ctrl+n to the assistant: {escape}, then Ctrl+n.";
     pub(crate) const RETURN_TO_FLEETUI_MENU_OPENS: &str =
-        "Return to Fleetui: {menu} opens Actions; Esc still belongs to the assistant.";
+        "Return to Factory: {menu} opens Actions; Esc still belongs to the assistant.";
     pub(crate) const J_K_SELECTS_AN_EVENT: &str =
         "j/k selects an event; Enter opens input/output; {back} restores the previous selection.";
     pub(crate) const I_GOES_TO_THE_AGENT: &str = "i goes to the agent's chat (main: live terminal; others: recorded, Esc returns to the map). 2 Overview, 3 Messages, 4 Technical; [ and ] switch inspector tabs; 1 focuses the map. {back} returns.";
@@ -377,15 +377,15 @@ pub(crate) mod help {
     pub(crate) const ALT_Y_FREEZES_THE_DISPLAY: &str = "Drag to select inside the active pane, then y/Ctrl+c copies without borders or neighbouring panes. Alt+y enters copy mode; Alt+y/Esc returns.";
     pub(crate) const DIRECT_DRAG_SELECTION_Y_OR: &str =
         "Direct drag selection: y or Ctrl+c requests clipboard copy through OSC 52; Esc cancels.";
-    pub(crate) const VIM_TEXT_V_V_SELECTS: &str = "Vim text: v/V selects, y/yy/y$ copies to Fleetui's internal register. \"+y requests the system clipboard.";
+    pub(crate) const VIM_TEXT_V_V_SELECTS: &str = "Vim text: v/V selects, y/yy/y$ copies to Factory's internal register. \"+y requests the system clipboard.";
     pub(crate) const VIM_PASTE_EXPLICITLY_SENDS_THE: &str = "Vim :paste explicitly sends the internal register to the main terminal. Multiline text requires preview confirmation.";
     pub(crate) const OSC_52_SUPPORT_DEPENDS_ON: &str = "OSC 52 support depends on the host terminal. A copy request does not confirm a successful clipboard write.";
     pub(crate) const INTERRUPT_STOP_AND_RESTORE: &str = "Interrupt, stop and restore";
     pub(crate) const CTRL_C_IN_TERMINAL_SENDS: &str =
         "Ctrl+c in TERMINAL sends an interrupt to the assistant. It may keep running.";
     pub(crate) const END_SESSION_STOPS_THE_PROCESS: &str =
-        "End session stops the process and its descendants after confirmation; Fleetui stays open.";
-    pub(crate) const EXIT_FLEETUI_ALSO_REQUIRES_CONFIRMATION: &str = "Exit Fleetui also requires confirmation when a process is active. Continue is selected by default.";
+        "End session stops the process and its descendants after confirmation; Factory stays open.";
+    pub(crate) const EXIT_FLEETUI_ALSO_REQUIRES_CONFIRMATION: &str = "Exit Factory also requires confirmation when a process is active. Continue is selected by default.";
     pub(crate) const STOPPING_DOES_NOT_UNDO_EDITS: &str = "Stopping does not undo edits already made. A successful process exit does not prove task completion.";
     pub(crate) const NEW_SESSION_PREPARES_A_FRESH: &str = "New session prepares a fresh process. Resume is only available with a supported conversation ID.";
     pub(crate) const PROVIDER_CLI_AVAILABILITY_DOES_NOT: &str =

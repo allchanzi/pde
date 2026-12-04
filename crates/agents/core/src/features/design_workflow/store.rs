@@ -1,8 +1,8 @@
-//! Project-keyed workflow store under FleetUI's state directory.
+//! Project-keyed workflow store under Factory's state directory.
 //!
 //! Layout: `<state>/workflows/<project-key>/workflow.json` is the active
 //! workflow; `<project-key>/<workflow-id>/` holds immutable revisions, frozen
-//! review snapshots, job files and feedback exports. One FleetUI instance
+//! review snapshots, job files and feedback exports. One Factory instance
 //! holds `lock` while it may mutate the project's workflows.
 use super::{
     digest::sha256,
@@ -165,7 +165,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl Store {
-    /// Open and lock the project's store. A second FleetUI gets an explicit error.
+    /// Open and lock the project's store. A second Factory gets an explicit error.
     pub fn open(state: &Path, project: &Path) -> Result<Self> {
         let project = project
             .canonicalize()
@@ -186,7 +186,7 @@ impl Store {
         // SAFETY: flock borrows a valid descriptor owned by `lock`.
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(
-                "This project's design workflow is open in another FleetUI. Close it there, then try again."
+                "This project's design workflow is open in another Factory. Close it there, then try again."
                     .into(),
             );
         }
@@ -229,7 +229,7 @@ impl Store {
             .unwrap_or(0);
         if version > u64::from(SCHEMA_VERSION) {
             return Err(format!(
-                "The saved workflow uses schema {version}; this FleetUI supports {SCHEMA_VERSION}. Update FleetUI. The file was left unchanged."
+                "The saved workflow uses schema {version}; this Factory supports {SCHEMA_VERSION}. Update Factory. The file was left unchanged."
             ));
         }
         if version != u64::from(SCHEMA_VERSION) {
@@ -393,7 +393,7 @@ mod tests {
             Store::open(&state.0, &project.0)
                 .err()
                 .unwrap()
-                .contains("another FleetUI")
+                .contains("another Factory")
         );
         assert_eq!(store.load().unwrap(), None);
         let path = store.active_path();

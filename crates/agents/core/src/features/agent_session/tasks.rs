@@ -671,7 +671,7 @@ echo '{"type":"turn.completed"}'"#;
         assert!(error(repo.step("t1", repo.task("true"))).contains("edited the approved"));
         let repo = Repo::new(r#"msg='"{\"summary\":\"\",\"blocked\":\"plan is wrong\"}"'"#);
         assert!(error(repo.step("t1", repo.task("true"))).contains("plan is wrong"));
-        // An agent pointing `.git` elsewhere does not redirect FleetUI's git.
+        // An agent pointing `.git` elsewhere does not redirect Factory's git.
         let repo =
             Repo::new("git init -q ../other; echo 'gitdir: ../other/.git' > .git; echo x > b.txt");
         let commit = verified(repo.step("t1", repo.task("true")));

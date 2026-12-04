@@ -252,7 +252,7 @@ fn compatible(program: &std::path::Path, client: &dyn JobClient) -> Result<(), S
         .collect();
     if !output.status.success() || !missing.is_empty() {
         return Err(format!(
-            "Unsupported provider CLI: `{}` lacks {missing:?}. Update it; FleetUI does not fall back to unsafe flags.",
+            "Unsupported provider CLI: `{}` lacks {missing:?}. Update it; Factory does not fall back to unsafe flags.",
             program.display()
         ));
     }

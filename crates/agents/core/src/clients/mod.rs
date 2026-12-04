@@ -1,4 +1,4 @@
-//! Assistant CLIs as plugins. Fleetui works the same for every client; each
+//! Assistant CLIs as plugins. Factory works the same for every client; each
 //! module here only says how its CLI is launched, configured, hooked and
 //! displayed. To add a client: write a module with a `Client` impl, add its
 //! `Provider` variant and list it in `Provider::ALL` and `Provider::client`.
@@ -106,7 +106,7 @@ pub trait Client: Sync {
         None
     }
     fn argv(&self, launch: &LaunchParameters, id: &str) -> Vec<OsString>;
-    /// The CLI takes Fleetui's session ID as its conversation ID, so a session
+    /// The CLI takes Factory's session ID as its conversation ID, so a session
     /// can be resumed and observed before the CLI reports an ID itself.
     fn session_id_is_conversation(&self) -> bool {
         false

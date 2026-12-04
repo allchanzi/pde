@@ -1,4 +1,4 @@
-//! Fleetui controls stay separate from input forwarded to the provider.
+//! Factory controls stay separate from input forwarded to the provider.
 use super::{
     input::{Action, Navigation},
     ui::Mode,
