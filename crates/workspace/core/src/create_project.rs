@@ -487,14 +487,20 @@ fn zellij_ide_tab(tab: &LayoutTab) -> Vec<String> {
         .unwrap_or("");
     let mut lines = vec![
         "        pane split_direction=\"vertical\" {".into(),
-        "            pane command=\"zsh\" size=\"65%\" {".into(),
+        format!(
+            "            pane name=\"{}\" command=\"zsh\" size=\"65%\" {{",
+            escape_kdl(&program_name(editor))
+        ),
         format!(
             "                args \"-lc\" \"{}; exec \\\"$SHELL\\\" -l\"",
             escape_kdl(editor)
         ),
         "            }".into(),
         "            pane split_direction=\"horizontal\" size=\"35%\" {".into(),
-        "                pane command=\"zsh\" size=\"60%\" {".into(),
+        format!(
+            "                pane name=\"{}\" command=\"zsh\" size=\"60%\" {{",
+            escape_kdl(&program_name(ai))
+        ),
         format!(
             "                    args \"-lc\" \"{}; exec \\\"$SHELL\\\" -l\"",
             escape_kdl(ai)
@@ -502,10 +508,13 @@ fn zellij_ide_tab(tab: &LayoutTab) -> Vec<String> {
         "                }".into(),
     ];
     if terminal.trim().is_empty() {
-        lines.push("                pane size=\"40%\"".into());
+        lines.push("                pane name=\"shell\" size=\"40%\"".into());
     } else {
         lines.extend([
-            "                pane command=\"zsh\" size=\"40%\" {".into(),
+            format!(
+                "                pane name=\"{}\" command=\"zsh\" size=\"40%\" {{",
+                escape_kdl(&program_name(terminal))
+            ),
             format!(
                 "                    args \"-lc\" \"{}; exec \\\"$SHELL\\\" -l\"",
                 escape_kdl(terminal)
@@ -553,10 +562,13 @@ fn zellij_row(row: &LayoutRow, row_percentage: u16, indent: usize) -> Vec<String
 fn zellij_pane(pane: &LayoutPane, percentage: u16, indent: usize) -> Vec<String> {
     let pad = " ".repeat(indent);
     if pane.command.is_empty() {
-        return vec![format!("{pad}pane size=\"{percentage}%\"")];
+        return vec![format!("{pad}pane name=\"shell\" size=\"{percentage}%\"")];
     }
     vec![
-        format!("{pad}pane command=\"zsh\" size=\"{percentage}%\" {{"),
+        format!(
+            "{pad}pane name=\"{}\" command=\"zsh\" size=\"{percentage}%\" {{",
+            escape_kdl(&program_name(&pane.command))
+        ),
         format!(
             "{pad}    args \"-lc\" \"{}; exec \\\"$SHELL\\\" -l\"",
             escape_kdl(&pane.command)
@@ -770,6 +782,27 @@ pub fn command_tab(name: &str, command: &str) -> LayoutTab {
                 command: command.into(),
             }],
         }],
+    }
+}
+
+/// The program a pane command starts, for summaries: `${EDITOR:-nvim} .` -> `nvim`,
+/// `if command -v htop ...` -> `htop`, blank -> `shell`.
+pub fn program_name(command: &str) -> String {
+    if let Some(default) = command
+        .split(":-")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+    {
+        return default.to_string();
+    }
+    let name = command
+        .split_whitespace()
+        .find(|word| !matches!(*word, "if" | "command" | "-v" | "eval" | "exec"))
+        .unwrap_or("shell")
+        .trim_matches(['"', '\'', ';']);
+    match name.chars().count() {
+        length if length > 18 => name.chars().take(17).chain(['…']).collect(),
+        _ => name.to_string(),
     }
 }
 
@@ -1047,15 +1080,17 @@ mod tests {
             2,
             "forge and observation start stacked"
         );
-        assert_eq!(
-            layout.matches("pane expanded=true command=\"zsh\"").count(),
-            2
-        );
+        assert_eq!(layout.matches("pane expanded=true name=").count(), 2);
         assert!(
             layout.find("name=\"side-by-side\"") < layout.find("name=\"stacked\""),
             "the first Alt z leaves the stacked start"
         );
         assert_eq!(layout.matches("tab name=").count(), 7);
+        assert!(
+            layout.contains("pane expanded=true name=\"gtui\" command=\"zsh\""),
+            "stacked title lines name the program"
+        );
+        assert!(layout.contains("pane name=\"codex\" command=\"zsh\""));
     }
 
     #[test]

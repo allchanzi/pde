@@ -12,7 +12,7 @@ use workspace_core::create_project::{
     CreateProjectSpec, LayoutPane, LayoutPreset, LayoutRow, LayoutTab, ai_command,
     available_multiplexers, command_available, command_tab, default_capabilities_enabled,
     default_path, editor_tab, full_development_available, full_development_layout, ide_tab,
-    load_layout, load_project, monitor_tab, percentages,
+    load_layout, load_project, monitor_tab, percentages, program_name,
 };
 
 use crate::ui::tui::{
@@ -353,7 +353,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            program("a-very-long-program-name --flag"),
+            program_name("a-very-long-program-name --flag"),
             "a-very-long-progr…"
         );
     }

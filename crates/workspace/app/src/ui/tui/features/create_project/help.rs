@@ -225,31 +225,14 @@ impl CreateProjectState {
 fn tab_summary(tab: &LayoutTab) -> String {
     if tab.preset == Some(LayoutPreset::Ide) {
         // The IDE preset has three panes; its fourth layout slot is unused.
-        let command = |row: usize, pane: usize| program(&tab.rows[row].panes[pane].command);
+        let command = |row: usize, pane: usize| program_name(&tab.rows[row].panes[pane].command);
         return format!("{} │ {} / {}", command(0, 0), command(0, 1), command(1, 1));
     }
     tab.rows
         .iter()
-        .map(|row| row.panes.iter().map(|pane| program(&pane.command)).collect::<Vec<_>>().join(" │ "))
+        .map(|row| row.panes.iter().map(|pane| program_name(&pane.command)).collect::<Vec<_>>().join(" │ "))
         .collect::<Vec<_>>()
         .join(" / ")
-}
-
-/// The program a pane command starts, for summaries: `${EDITOR:-nvim} .` -> `nvim`,
-/// `if command -v htop ...` -> `htop`, blank -> `shell`.
-fn program(command: &str) -> String {
-    if let Some(default) = command.split(":-").nth(1).and_then(|rest| rest.split('}').next()) {
-        return default.to_string();
-    }
-    let name = command
-        .split_whitespace()
-        .find(|word| !matches!(*word, "if" | "command" | "-v" | "eval" | "exec"))
-        .unwrap_or("shell")
-        .trim_matches(['"', '\'', ';']);
-    match name.chars().count() {
-        length if length > 18 => name.chars().take(17).chain(['…']).collect(),
-        _ => name.to_string(),
-    }
 }
 
 fn capability_line(state: &CreateProjectState, theme: &UiTheme) -> Line<'static> {

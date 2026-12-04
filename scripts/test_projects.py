@@ -33,4 +33,6 @@ with tempfile.TemporaryDirectory() as tmp:
     projects.delete_worktree(repo, "feat")
     assert not (Path(tmp) / "repo-feat").exists(), "linked worktree was not removed"
 
+assert projects.program_name("eval \"${AI_COMMAND_1:-codex}\"") == "codex"
+assert projects.program_name("if command -v htop >/dev/null; then htop; fi") == "htop"
 print("ok")
