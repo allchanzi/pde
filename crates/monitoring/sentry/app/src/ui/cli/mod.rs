@@ -9,6 +9,7 @@ use sentry_core::config::{self, Auth, Config};
 use sentry_core::context::{self, find_org, find_project};
 use sentry_core::event::{self, EventView, Locator, Progress};
 use sentry_core::issues::{self, Filters};
+use sentry_core::logs;
 use sentry_core::sentry::Client;
 
 #[derive(Parser, Debug)]
@@ -50,6 +51,21 @@ pub enum Command {
         period: String,
         #[arg(long, default_value = "date", value_parser = ["date", "new", "freq", "user", "trends"])]
         sort: String,
+        /// Cursor of the next page, as printed by the previous page
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// One page of log lines of a project, newest first
+    Logs {
+        org: String,
+        project: String,
+        /// Sentry search, e.g. `severity:error payment`
+        #[arg(long, default_value = "")]
+        query: String,
+        #[arg(long)]
+        environment: Option<String>,
+        #[arg(long, default_value = "24h", value_parser = issues::PERIODS)]
+        period: String,
         /// Cursor of the next page, as printed by the previous page
         #[arg(long)]
         cursor: Option<String>,
@@ -165,6 +181,44 @@ pub fn run(command: Command, json: bool) -> anyhow::Result<()> {
                         status,
                         i.count.to_string().trim_matches('"'),
                         i.title
+                    );
+                }
+                if let Some(next) = &next {
+                    println!("next page: --cursor {next}");
+                }
+            })
+        }
+        Command::Logs {
+            org,
+            project,
+            query,
+            environment,
+            period,
+            cursor,
+        } => {
+            let org = find_org(c, host, &org)?;
+            let project = find_project(c, host, &org, &project)?;
+            let (items, next) = logs::list(
+                c,
+                host,
+                &org,
+                &project,
+                &Filters {
+                    query,
+                    environment,
+                    period,
+                    ..Filters::default()
+                },
+                cursor,
+            )?;
+            let page = serde_json::json!({ "logs": items, "next": next });
+            emit(json, &page, |_| {
+                for l in &items {
+                    println!(
+                        "{}  {:<5}  {}",
+                        logs::field(l, "timestamp"),
+                        logs::field(l, "severity"),
+                        logs::field(l, "message")
                     );
                 }
                 if let Some(next) = &next {
