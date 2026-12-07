@@ -36,6 +36,11 @@ pub trait JobClient: Sync {
     fn transcript(&self, _value: &Value, _full: bool) -> Vec<String> {
         Vec::new()
     }
+    /// The variable that points the CLI at its API, and the API it uses
+    /// without one, when its requests can pass through the capture proxy.
+    fn capture(&self) -> Option<(&'static str, &'static str)> {
+        None
+    }
 }
 
 /// File next to a job's schema that keeps its raw JSONL stream.

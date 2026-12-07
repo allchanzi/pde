@@ -466,6 +466,17 @@ impl Engine {
             full,
         )
     }
+    /// What the client CLI itself sent to the model API (system prompt, tools),
+    /// or `None` when this client's requests are not captured.
+    pub fn job_requests(&self, job: &str, provider: Provider) -> Option<Vec<String>> {
+        provider.client().jobs().capture()?;
+        let dir = self.store.job_dir(&self.wf().ok()?.id, job).ok()?;
+        // shortcut: re-reads up to 8 MiB on every redraw of the Input view; cache by file length if it lags.
+        Some(crate::clients::capture::summary(
+            &dir.join(crate::clients::capture::REQUESTS),
+            8 * 1024 * 1024,
+        ))
+    }
     /// The exact prompt the job sent to the provider on stdin.
     pub fn job_prompt(&self, job: &str) -> Result<String> {
         let path = self
