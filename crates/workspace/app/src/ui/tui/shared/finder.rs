@@ -257,10 +257,6 @@ impl Finder {
         }
         match key {
             KeyCode::Char('?') => return FinderStep::Help,
-            KeyCode::Esc if self.results.is_some() => {
-                self.load(None);
-                return FinderStep::Stay;
-            }
             KeyCode::Esc | KeyCode::Char('q') => return FinderStep::Close,
             KeyCode::Char('g') if !pending_g => {
                 self.pending_g = true;
@@ -324,18 +320,16 @@ impl Finder {
 
     pub fn footer_help(&self) -> &'static str {
         match (self.searching(), &self.dir) {
-            (true, Some(_)) => {
-                "Type to search all folders • [Enter] keep matches • [Esc] cancel search"
-            }
-            (true, None) => "Type search • [Enter] find • [Esc] cancel search",
+            (true, Some(_)) => "Type to search all folders • [Enter] keep matches • [Esc] close",
+            (true, None) => "Type search • [Enter] find • [Esc] close",
             (false, Some(_)) if self.results.is_some() => {
-                "[Enter] pick folder • [l/→] open • [h/←/Esc] back to browsing • [j/k] select • [/] search again"
+                "[Enter] pick folder • [l/→] open • [h/←] back to browsing • [j/k] select • [/] search again • [Esc] close"
             }
             (false, Some(_)) => {
-                "[Enter] pick folder • [.] pick current • [l/→] open • [h/←] up • [j/k] select • [/] search all folders • [Esc] back"
+                "[Enter] pick folder • [.] pick current • [l/→] open • [h/←] up • [j/k] select • [/] search all folders • [Esc] close"
             }
             (false, None) => {
-                "[Enter] pick branch • [j/k/↑/↓] select • [gg/G] first/last • [/] search • [n/N] matches • [Esc] back • [?] help"
+                "[Enter] pick branch • [j/k/↑/↓] select • [gg/G] first/last • [/] search • [n/N] matches • [Esc] close • [?] help"
             }
         }
     }
@@ -488,10 +482,10 @@ mod tests {
             finder.handle_key(KeyCode::Char(character));
         }
         assert_eq!(finder.results, Some(vec![]), "smartcase");
-        finder.handle_key(KeyCode::Esc);
         assert_eq!(
-            finder.results, None,
-            "cancelled search shows the folder again"
+            finder.handle_key(KeyCode::Esc),
+            FinderStep::Close,
+            "one Esc closes, even while typing"
         );
         for character in "/wiki".chars() {
             finder.handle_key(KeyCode::Char(character));
@@ -500,9 +494,9 @@ mod tests {
         assert!(!finder.searching());
         assert_eq!(finder.selected, 0);
         assert_eq!(
-            finder.handle_key(KeyCode::Esc),
+            finder.handle_key(KeyCode::Char('h')),
             FinderStep::Stay,
-            "Esc leaves results first"
+            "h leaves results for the folder"
         );
         assert_eq!(finder.entries.len(), 5);
         for character in "/wiki".chars() {

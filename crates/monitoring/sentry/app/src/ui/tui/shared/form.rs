@@ -290,9 +290,7 @@ impl Form {
             return "Type template name  [Enter] Save  [Esc] Cancel";
         }
         match &self.dropdown {
-            Some(d) if d.search.input().is_some() => {
-                "Type search  [Enter] Find  [Esc] Cancel search"
-            }
+            Some(d) if d.search.input().is_some() => "Type search  [Enter] Find  [Esc] Close list",
             Some(_) => {
                 "[Enter] Pick  [j/k] Move  [gg/G] First/last  [/] Search  [n/N] Match  [Esc] Close"
             }
@@ -300,7 +298,10 @@ impl Form {
                 Some(Kind::Choice { .. }) => {
                     "[Enter/Ctrl+F] Choose from list  [h/l] Previous/next  [Tab] Next field  [Esc] Close"
                 }
-                _ => "[Tab] Next field  [Esc] Leave field / close  [Enter] on a button acts",
+                _ if self.guard_dirty => {
+                    "[Tab] Next field  [Esc] Leave field / close  [Enter] on a button acts"
+                }
+                _ => "[Tab] Next field  [Esc] Close  [Enter] on a button acts",
             },
         }
     }
@@ -408,7 +409,9 @@ impl Form {
         let editing = self.editing;
         match self.fields.get_mut(self.focus).map(|f| &mut f.kind) {
             Some(Kind::Text(input)) if editing => match key.code {
-                KeyCode::Esc => self.editing = false,
+                // One Esc closes the popup; a form guarding a draft first leaves the field.
+                KeyCode::Esc if self.guard_dirty => self.editing = false,
+                KeyCode::Esc => return self.close(),
                 KeyCode::Enter => self.set_focus(self.focus + 1),
                 _ => {
                     input.key(key);
@@ -722,6 +725,15 @@ mod tests {
         press(&mut form, KeyCode::Enter);
         assert_eq!(form.value(0), "b-production");
         assert!(form.editing, "picking moves to the next field");
+        // Esc closes the list without changing the value, also while searching in it
+        press(&mut form, KeyCode::BackTab);
+        press(&mut form, KeyCode::Enter);
+        for c in "/sta".chars() {
+            press(&mut form, KeyCode::Char(c));
+        }
+        press(&mut form, KeyCode::Esc);
+        assert_eq!(form.mode(), "FORM");
+        assert_eq!(form.value(0), "b-production");
         // Esc closes without changing the value
         press(&mut form, KeyCode::BackTab);
         form.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
@@ -730,6 +742,13 @@ mod tests {
         press(&mut form, KeyCode::Esc);
         assert_eq!(form.mode(), "FORM");
         assert_eq!(form.value(0), "b-production");
+    }
+
+    #[test]
+    fn one_esc_closes_a_form_from_a_text_field_unless_it_guards_a_draft() {
+        let mut form = Form::new("t", "x", vec![Field::text("Q", "")], vec!["Apply"]);
+        press(&mut form, KeyCode::Char('a'));
+        assert!(matches!(press(&mut form, KeyCode::Esc), Outcome::Close));
     }
 
     #[test]

@@ -471,7 +471,11 @@ impl Help {
         }
         if let Some(input) = self.search.as_mut() {
             match key.code {
-                KeyCode::Esc => self.search = None,
+                // One Esc closes help, also while typing a search; Ctrl+C only cancels it.
+                KeyCode::Esc => {
+                    self.search = None;
+                    return true;
+                }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.search = None
                 }

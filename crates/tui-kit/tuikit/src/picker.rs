@@ -19,10 +19,15 @@ impl PickerSearch {
     }
 
     /// Returns true when the key belongs to search rather than picker actions.
+    /// Esc while typing drops the input and is left to the picker, which closes: one Esc
+    /// always closes a popup.
     pub fn handle_key(&mut self, key: KeyCode, selected: &mut usize, labels: &[String]) -> bool {
         if let Some(input) = &mut self.input {
             match key {
-                KeyCode::Esc => self.input = None,
+                KeyCode::Esc => {
+                    self.input = None;
+                    return false;
+                }
                 KeyCode::Enter => {
                     self.query = self.input.take().unwrap_or_default();
                     self.jump(selected, labels, false);
@@ -142,7 +147,10 @@ mod tests {
         picker.handle_key(KeyCode::Backspace, &mut selected, &labels);
         assert_eq!(picker.input(), Some("jq? /"));
         assert_eq!(selected, 1);
-        assert!(picker.handle_key(KeyCode::Esc, &mut selected, &labels));
+        assert!(
+            !picker.handle_key(KeyCode::Esc, &mut selected, &labels),
+            "Esc goes on to the picker, which closes"
+        );
         assert_eq!(picker.input(), None);
         picker.handle_key(KeyCode::Char('n'), &mut selected, &labels);
         assert_eq!(selected, 2);

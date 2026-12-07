@@ -1,5 +1,6 @@
 //! The form that edits list filters. Changes apply only through the explicit
-//! `[Apply]` button; Esc leaves a text field, a second Esc discards.
+//! `[Apply]` button; Esc closes and discards, also from a text field (Ctrl+C only
+//! leaves the field).
 use std::collections::BTreeMap;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -338,7 +339,7 @@ impl FilterForm {
 
     fn insert_key(&mut self, key: KeyEvent) -> FormOutcome {
         match key.code {
-            KeyCode::Esc => self.inserting = false,
+            KeyCode::Esc => return FormOutcome::Close,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.inserting = false
             }
@@ -420,7 +421,7 @@ mod tests {
             assert_eq!(form.key(key(KeyCode::Char(ch))), FormOutcome::None);
         }
         assert_eq!(form.draft.get("author"), "q?1/");
-        form.key(key(KeyCode::Esc));
+        form.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(!form.inserting);
         assert!(form.is_dirty());
         form.key(key(KeyCode::Tab));
@@ -465,6 +466,15 @@ mod tests {
         form.focus = form.draft.fields.len() + 2; // [Delete]
         assert_eq!(form.key(key(KeyCode::Enter)), FormOutcome::Templates);
         assert!(form.templates.as_ref().unwrap().is_empty());
+    }
+
+    #[test]
+    fn one_esc_closes_from_a_text_field() {
+        let mut form = FilterForm::new("Filters", "x", filters());
+        form.key(key(KeyCode::Tab));
+        assert!(form.inserting);
+        form.key(key(KeyCode::Char('a')));
+        assert_eq!(form.key(key(KeyCode::Esc)), FormOutcome::Close);
     }
 
     #[test]
