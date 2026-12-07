@@ -39,8 +39,7 @@ pub fn form(schema: &Value, target: Ref) -> (Form, Capture) {
         format!("{} (data source)", capture.target.title),
         fields,
         vec!["Cancel", "Create", "Create and open"],
-    )
-    .guard_dirty();
+    );
     if !skipped.is_empty() {
         form.note = format!("Edit on web: {}", skipped.join(", "));
     }

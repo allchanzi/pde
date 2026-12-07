@@ -229,10 +229,12 @@ open the **mapping editor** for the selected environment:
 | `Enter` | Map the variable: pick a source, then a key (env file, type to filter), an `op://` reference (prefilled with the vault) or a plain value |
 | `d` | Remove the variable's mapping (falls back to `include` or the `.bru` value) |
 | `u` | Undo the last change |
-| `/` | Filter variables by name; `Esc` clears |
+| `/` | Filter variables by name; `Ctrl+c` clears |
 | `Tab` | Show all / only unmapped variables |
 | `[` / `]` | Previous / next environment |
-| `q` / `Esc` | Close (or go back one step in a picker) |
+| `Esc` | Close at once; an unfinished filter or pick comes back when you reopen the editor here |
+| `q` | Close (in the source picker: back to the list) |
+| `Ctrl+c` | Drop the unfinished filter or pick |
 
 The list holds every variable the collection's requests use plus those the environment
 defines; `runtime` marks names set by response mappings. Each change is written to

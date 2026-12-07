@@ -183,7 +183,7 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &mut State) -> Rect
             }
         },
         Mode::Edit { .. } => {
-            "Mapping edit • [Tab] field • [Ctrl+t] target • [Ctrl+p] persist • [Ctrl+y] source picker • [Enter] save • [Esc] cancel".to_string()
+            "Mapping edit • [Tab] field • [Ctrl+t] target • [Ctrl+p] persist • [Ctrl+y] source picker • [Enter] save • [Ctrl+c] cancel • [Esc] close (kept)".to_string()
         }
     };
     frame.render_widget(

@@ -457,7 +457,19 @@ impl App {
             },
             Msg::CaptureSchema { target, res } => match res {
                 Ok(ds) => {
-                    let (form, capture) = capture::form(&ds["properties"], target);
+                    let draft = self.state.capture_drafts.get(&target.id).cloned();
+                    let (mut form, capture) = capture::form(&ds["properties"], target);
+                    if let Some(draft) = draft {
+                        form.fill(&draft);
+                        form.note = format!(
+                            "Your unsaved draft is back · [Cancel] discards it{}",
+                            if form.note.is_empty() {
+                                String::new()
+                            } else {
+                                format!("\n{}", form.note)
+                            }
+                        );
+                    }
                     self.form = Some(form);
                     self.form_kind = Some(FormKind::Capture(capture));
                 }
@@ -467,10 +479,13 @@ impl App {
                 self.submitting = false;
                 match res {
                     Ok(page) => {
-                        let target = match &self.form_kind {
-                            Some(FormKind::Capture(c)) => c.target.title.clone(),
-                            _ => String::new(),
+                        let (id, target) = match &self.form_kind {
+                            Some(FormKind::Capture(c)) => {
+                                (c.target.id.clone(), c.target.title.clone())
+                            }
+                            _ => Default::default(),
                         };
+                        self.drop_capture_draft(&id);
                         self.form = None;
                         self.form_kind = None;
                         let item = Item::from_object(page);
@@ -1054,6 +1069,12 @@ impl App {
         self.form_kind = Some(FormKind::Filters);
     }
 
+    fn drop_capture_draft(&mut self, id: &str) {
+        if self.state.capture_drafts.remove(id).is_some() {
+            self.save_state();
+        }
+    }
+
     fn template_scope(&self) -> Option<String> {
         match &self.items.container {
             Some(Container::DataSource(r)) => Some(r.id.clone()),
@@ -1114,6 +1135,25 @@ impl App {
             app.capture_only.then_some(Effect::Quit)
         };
         match (outcome, &self.form_kind) {
+            // Esc closes at once; what was typed comes back with the next capture there.
+            (FormOutcome::Close, Some(FormKind::Capture(c))) => {
+                let id = c.target.id.clone();
+                let form = self.form.as_ref()?;
+                if form.dirty() {
+                    let values = form.values();
+                    self.state.capture_drafts.insert(id, values);
+                    self.save_state();
+                    self.say(
+                        "Draft kept · it comes back when you add here again",
+                        Tone::Info,
+                    );
+                }
+                close(self)
+            }
+            (FormOutcome::Button("Cancel"), Some(FormKind::Capture(c))) => {
+                self.drop_capture_draft(&c.target.id.clone());
+                close(self)
+            }
             (FormOutcome::Keep, Some(FormKind::Filters)) => {
                 // Operators depend on the property type, so refresh them when a property changes.
                 for (slot, (p, o)) in [(0, 1), (4, 5)].into_iter().enumerate() {

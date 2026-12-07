@@ -80,21 +80,21 @@ impl CreateProjectState {
             return finder.footer_help();
         }
         if self.field == Field::Path {
-            return "Type path • [→] accept suggestion • [Ctrl+F] browse folders • [Enter/Tab] next • [Shift+Tab] previous • [Esc] cancel";
+            return "Type path • [→] accept suggestion • [Ctrl+F] browse folders • [Enter/Tab] next • [Shift+Tab] previous • [Esc] close (kept)";
         }
         if self.field == Field::BaseBranch {
-            return "Type branch • [→] accept suggestion • [Ctrl+F] pick branch • [Enter/Tab] next • [Shift+Tab] previous • [Esc] cancel";
+            return "Type branch • [→] accept suggestion • [Ctrl+F] pick branch • [Enter/Tab] next • [Shift+Tab] previous • [Esc] close (kept)";
         }
         if self.field == Field::Layout {
             return match self.layout_mode {
-                LayoutEditMode::Navigate => "[Tab] next • [Shift+Tab] back • [Enter] review • [?] help • [Esc] cancel",
-                LayoutEditMode::EditCommand => "Type pane command • [Enter/Esc] finish",
+                LayoutEditMode::Navigate => "[Tab] next • [Shift+Tab] back • [Enter] review • [?] help • [Esc] close (kept) • [q] discard",
+                LayoutEditMode::EditCommand => "Type pane command • [Enter] finish • [Esc] close (kept)",
             };
         }
         if self.in_text_field() {
-            return "Type value • [Enter/Tab] next • [Shift+Tab] previous • [Esc] cancel";
+            return "Type value • [Enter/Tab] next • [Shift+Tab] previous • [Esc] close (kept)";
         }
-        "[Enter/Tab] next • [Shift+Tab] previous • [?] help • [Esc] cancel"
+        "[Enter/Tab] next • [Shift+Tab] previous • [?] help • [Esc] close (kept) • [q] discard"
     }
 
     pub fn active_help_lines(&self, theme: &UiTheme) -> Vec<Line<'static>> {
@@ -128,7 +128,7 @@ impl CreateProjectState {
             return vec![
                 Line::from(Span::styled("Edit project shortcuts", theme.help_title())),
                 theme.shortcut_line("[Enter/Tab] next field; review from Layout"),
-                theme.shortcut_line("[Shift+Tab] previous field • [Esc] cancel • [?] help"),
+                theme.shortcut_line("[Shift+Tab] previous field • [Esc] close, changes kept • [q] discard • [?] help"),
                 theme.shortcut_line("[Ctrl+F] in Path / Base branch: browse and search • [→] accept suggestion"),
                 theme.shortcut_line("[←/→] / [Space] choose multiplexer"),
                 theme.shortcut_line("[Space] toggle capability • [h/l] select • [r]tui / [p]antsui"),
@@ -141,7 +141,7 @@ impl CreateProjectState {
             theme.shortcut_line("[Enter/Tab] next field; review from Layout"),
             theme.shortcut_line("[Shift+Tab] previous field"),
             theme.shortcut_line("[Ctrl+F] in Path / Base branch: browse and search • [→] accept suggestion"),
-            theme.shortcut_line("[Esc] cancel / finish editing"),
+            theme.shortcut_line("[Esc] close; changes are kept for the next open • [q] discard"),
             theme.shortcut_line("[?] toggle help"),
             theme.shortcut_line("[←/→] / [Space] choose installed multiplexer"),
             theme.shortcut_line("[Space] toggle capability • [h/l] select • [r]tui / [p]antsui"),

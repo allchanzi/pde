@@ -213,9 +213,10 @@ impl CreateProjectState {
 
     fn handle_layout_edit_key(&mut self, key: KeyCode) -> Effect {
         match key {
+            // The command is edited in place, so closing keeps what was typed.
             KeyCode::Esc => {
                 self.layout_mode = LayoutEditMode::Navigate;
-                Effect::None
+                self.close_keeping_changes()
             }
             KeyCode::Backspace => {
                 self.current_pane_mut().command.pop();

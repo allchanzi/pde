@@ -291,9 +291,9 @@ pub(crate) fn render_inspector(
         lines.clear();
         lines.push(Line::from(if inspector.expanded {
             if inspector.raw {
-                "RAW stored event (sanitized/bounded) · [R/Esc] formatted · [j/k,wheel] scroll"
+                "RAW stored event (sanitized/bounded) · [R] formatted · [Esc] close · [j/k,wheel] scroll"
             } else {
-                "FORMATTED · [r] raw data · [Esc/Enter] back · [j/k,wheel] scroll"
+                "FORMATTED · [r] raw data · [Enter/⌫] back · [Esc] close · [j/k,wheel] scroll"
             }
         } else {
             "[j/k,wheel] select · [Enter/click] details · newest first · UTC"
@@ -467,7 +467,7 @@ fn render_entities(
     .to_owned();
     if let Some(entity) = current {
         header = format!(
-            "{} · {} · {} · [Esc] {}",
+            "{} · {} · {} · [⌫] {} · [Esc] close",
             if plain {
                 inspector
                     .path
@@ -839,9 +839,9 @@ JSON-RPC id / wire protocol version: UNKNOWN",
         let data_block = theme.block(
             if inspector.raw {
                 if plain {
-                    " Technical details · [R/Esc] overview "
+                    " Technical details · [R] overview "
                 } else {
-                    " Raw data · [R/Esc] formatted "
+                    " Raw data · [R] formatted "
                 }
             } else {
                 if plain {
@@ -1000,10 +1000,7 @@ impl Inspector {
     pub fn key(&mut self, key: crossterm::event::KeyEvent, rows: u16) -> DetailAction {
         use crossterm::event::{KeyCode, KeyModifiers};
 
-        if self.expanded
-            && (matches!(key.code, KeyCode::Char('r' | 'R'))
-                || (self.raw && key.code == KeyCode::Esc))
-        {
+        if self.expanded && matches!(key.code, KeyCode::Char('r' | 'R')) {
             self.raw = !self.raw;
             self.data_scroll = 0;
             self.scroll = 0;
@@ -1024,7 +1021,8 @@ impl Inspector {
             };
             return DetailAction::Stay;
         }
-        if self.expanded && key.code == KeyCode::Esc {
+        // Esc always leaves the inspector at once; Backspace steps back one level.
+        if self.expanded && key.code == KeyCode::Backspace {
             self.back();
             return DetailAction::Stay;
         }
@@ -1142,10 +1140,6 @@ impl Inspector {
         match key.code {
             KeyCode::Char('r' | 'R') => {
                 self.main_raw = !self.main_raw;
-                self.main_scroll = 0;
-            }
-            KeyCode::Esc if self.main_raw => {
-                self.main_raw = false;
                 self.main_scroll = 0;
             }
             KeyCode::Esc => {

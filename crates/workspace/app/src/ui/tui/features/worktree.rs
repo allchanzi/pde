@@ -94,11 +94,7 @@ impl WorktreeState {
                 FinderStep::Pick(_) => self.open(),
             },
             Step::Name => match key.code {
-                KeyCode::Esc => {
-                    self.step = Step::Branch;
-                    self.message.clear();
-                    Effect::None
-                }
+                KeyCode::Esc => Effect::CloseCreateProject,
                 KeyCode::Backspace => {
                     self.name.pop();
                     Effect::None
@@ -125,7 +121,8 @@ impl WorktreeState {
             },
             Step::Confirm => match key.code {
                 KeyCode::Char('y' | 'Y') => self.open(),
-                KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                KeyCode::Esc => Effect::CloseCreateProject,
+                KeyCode::Char('n' | 'N') => {
                     self.step = Step::Name;
                     Effect::None
                 }
@@ -148,8 +145,10 @@ impl WorktreeState {
     fn shortcuts(&self) -> &'static str {
         match self.step {
             Step::Branch => self.finder.footer_help(),
-            Step::Name => "Type branch name • [Enter] review • [Esc] back",
-            Step::Confirm => "Create and open worktree? [y]es / [n]o • [?] help",
+            Step::Name => "Type branch name • [Enter] review • [Esc] close",
+            Step::Confirm => {
+                "Create and open worktree? [y]es / [n]o (back to name) • [Esc] close • [?] help"
+            }
         }
     }
 

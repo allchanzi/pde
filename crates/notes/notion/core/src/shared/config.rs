@@ -57,6 +57,10 @@ pub struct State {
     pub pinned: Vec<Ref>,
     #[serde(default)]
     pub recent: Vec<Ref>,
+    /// Data source ID -> what was typed in its quick capture when Esc closed it.
+    #[serde(default)]
+    pub capture_drafts:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// Data source ID -> filter template name -> field label -> value.
     #[serde(default)]
     pub filter_templates: std::collections::BTreeMap<

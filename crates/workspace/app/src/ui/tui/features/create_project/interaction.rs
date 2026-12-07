@@ -81,6 +81,19 @@ impl CreateProjectState {
         }
     }
 
+    pub fn edit_slug(&self) -> Option<&str> {
+        self.edit_slug.as_deref()
+    }
+
+    /// Esc: close at once; a changed form is kept for the next open instead of asking.
+    fn close_keeping_changes(&mut self) -> Effect {
+        if self.draft() == self.baseline {
+            Effect::CloseCreateProject
+        } else {
+            Effect::ParkCreateProject
+        }
+    }
+
     fn request_close(&mut self) -> Effect {
         if self.draft() == self.baseline {
             return Effect::CloseCreateProject;
@@ -151,7 +164,7 @@ impl CreateProjectState {
                 Effect::None
             }
             KeyCode::Char('?') if !self.in_text_field() => Effect::ToggleHelp,
-            KeyCode::Esc => self.request_close(),
+            KeyCode::Esc => self.close_keeping_changes(),
             KeyCode::Char('q') if !self.in_text_field() => self.request_close(),
             KeyCode::Enter if self.field == Field::Layout => self.request_confirmation(),
             KeyCode::Enter | KeyCode::Tab => self.next_field(),

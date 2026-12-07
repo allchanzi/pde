@@ -86,8 +86,6 @@ pub struct Form {
     focus: usize,
     pub editing: bool,
     initial: Vec<String>,
-    guard_dirty: bool,
-    asking_discard: Option<bool>, // Some(focus on Discard)
     dropdown: Option<Dropdown>,
     /// Saved filters, when the form offers them; field 0 is then `Template`.
     templates: Option<Templates>,
@@ -113,21 +111,12 @@ impl Form {
             focus: 0,
             editing: false,
             initial,
-            guard_dirty: false,
-            asking_discard: None,
             dropdown: None,
             templates: None,
             naming: None,
         };
         form.set_focus(0);
         form
-    }
-
-    /// Ask before closing when the user typed something. Kept identical in ntui, which uses it.
-    #[allow(dead_code)]
-    pub fn guard_dirty(mut self) -> Self {
-        self.guard_dirty = true;
-        self
     }
 
     /// Field indices the caller uses skip the `Template` field.
@@ -174,8 +163,8 @@ impl Form {
         self.templates.as_ref()
     }
 
-    /// Current values by label, without the `Template` field.
-    fn values(&self) -> BTreeMap<String, String> {
+    /// Current values by label, without the `Template` field: a template or a kept draft.
+    pub fn values(&self) -> BTreeMap<String, String> {
         self.fields[self.base()..]
             .iter()
             .map(|f| (f.label.clone(), f.value()))
@@ -183,7 +172,7 @@ impl Form {
     }
 
     /// Fill fields by label; a choice value the list lacks (another project's environment) is added.
-    fn fill(&mut self, values: &BTreeMap<String, String>) {
+    pub fn fill(&mut self, values: &BTreeMap<String, String>) {
         let base = self.base();
         for field in &mut self.fields[base..] {
             let Some(value) = values.get(&field.label) else {
@@ -265,6 +254,7 @@ impl Form {
         Outcome::Keep
     }
 
+    #[allow(dead_code)] // ntui keeps a capture draft when it is dirty
     pub fn dirty(&self) -> bool {
         self.fields
             .iter()
@@ -297,9 +287,6 @@ impl Form {
             None => match self.fields.get(self.focus).map(|f| &f.kind) {
                 Some(Kind::Choice { .. }) => {
                     "[Enter/Ctrl+F] Choose from list  [h/l] Previous/next  [Tab] Next field  [Esc] Close"
-                }
-                _ if self.guard_dirty => {
-                    "[Tab] Next field  [Esc] Leave field / close  [Enter] on a button acts"
                 }
                 _ => "[Tab] Next field  [Esc] Close  [Enter] on a button acts",
             },
@@ -350,29 +337,13 @@ impl Form {
         );
     }
 
+    /// Esc: the popup closes at once. A caller that must not lose typed text keeps
+    /// `values()` as a draft when the form is `dirty()`.
     fn close(&mut self) -> Outcome {
-        if self.guard_dirty && self.dirty() {
-            self.asking_discard = Some(false);
-            Outcome::Keep
-        } else {
-            Outcome::Close
-        }
+        Outcome::Close
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Outcome {
-        if let Some(on_discard) = self.asking_discard {
-            match key.code {
-                KeyCode::Enter if on_discard => return Outcome::Close,
-                KeyCode::Enter | KeyCode::Esc => self.asking_discard = None,
-                KeyCode::Tab
-                | KeyCode::BackTab
-                | KeyCode::Left
-                | KeyCode::Right
-                | KeyCode::Char('h' | 'l') => self.asking_discard = Some(!on_discard),
-                _ => {}
-            }
-            return Outcome::Keep;
-        }
         if self.naming.is_some() {
             return self.naming_key(key);
         }
@@ -409,8 +380,7 @@ impl Form {
         let editing = self.editing;
         match self.fields.get_mut(self.focus).map(|f| &mut f.kind) {
             Some(Kind::Text(input)) if editing => match key.code {
-                // One Esc closes the popup; a form guarding a draft first leaves the field.
-                KeyCode::Esc if self.guard_dirty => self.editing = false,
+                // One Esc closes the popup, also from a text field.
                 KeyCode::Esc => return self.close(),
                 KeyCode::Enter => self.set_focus(self.focus + 1),
                 _ => {
@@ -504,7 +474,7 @@ impl Form {
         ];
         let mut cursor = None;
         for (i, field) in self.fields.iter().enumerate() {
-            let focused = i == self.focus && self.asking_discard.is_none();
+            let focused = i == self.focus;
             let style = if focused {
                 theme::cursor()
             } else {
@@ -535,7 +505,7 @@ impl Form {
         lines.push(Line::default());
         let mut row = vec![Span::raw("  ")];
         for (i, button) in self.buttons.iter().enumerate() {
-            let focused = self.fields.len() + i == self.focus && self.asking_discard.is_none();
+            let focused = self.fields.len() + i == self.focus;
             let marker = if focused { "> " } else { "  " };
             row.push(Span::styled(
                 format!("{marker}[{button}]"),
@@ -558,15 +528,6 @@ impl Form {
             lines.push(Line::from(vec![
                 Span::styled(label, theme::muted()),
                 Span::styled(format!("[ {text:<value_width$} ]"), theme::cursor()),
-            ]));
-        }
-        if let Some(on_discard) = self.asking_discard {
-            let style = |on| if on { theme::cursor() } else { theme::bold() };
-            lines.push(Line::from(vec![
-                Span::styled("Discard changes?  ", theme::warn()),
-                Span::styled("[Keep editing]", style(!on_discard)),
-                Span::raw("  "),
-                Span::styled("[Discard]", style(on_discard)),
             ]));
         }
         if let Some(error) = &self.error {
@@ -745,35 +706,30 @@ mod tests {
     }
 
     #[test]
-    fn one_esc_closes_a_form_from_a_text_field_unless_it_guards_a_draft() {
-        let mut form = Form::new("t", "x", vec![Field::text("Q", "")], vec!["Apply"]);
+    fn one_esc_closes_and_the_typed_values_can_be_kept_as_a_draft() {
+        let new = || Form::new("t", "x", vec![Field::text("Q", "")], vec!["Apply"]);
+        let mut form = new();
         press(&mut form, KeyCode::Char('a'));
+        assert!(form.dirty());
         assert!(matches!(press(&mut form, KeyCode::Esc), Outcome::Close));
+        let mut again = new();
+        again.fill(&form.values());
+        assert_eq!(again.value(0), "a");
     }
 
     #[test]
-    fn enter_in_field_never_submits_and_esc_is_two_step() {
+    fn enter_in_field_never_submits() {
         let mut form = Form::new(
             "t",
             "x",
             vec![Field::text("Name", "")],
             vec!["Cancel", "Save"],
-        )
-        .guard_dirty();
+        );
         for c in "q j?".chars() {
             press(&mut form, KeyCode::Char(c));
         }
         assert!(matches!(press(&mut form, KeyCode::Enter), Outcome::Keep));
         assert_eq!(form.value(0), "q j?");
-        // focus is now on Cancel; go back to the field and leave INSERT
-        press(&mut form, KeyCode::BackTab);
-        assert!(form.editing);
-        press(&mut form, KeyCode::Esc);
-        assert!(!form.editing);
-        // dirty: Esc asks, Enter keeps editing
-        assert!(matches!(press(&mut form, KeyCode::Esc), Outcome::Keep));
-        assert!(matches!(press(&mut form, KeyCode::Enter), Outcome::Keep));
-        press(&mut form, KeyCode::Tab);
         press(&mut form, KeyCode::Tab);
         assert!(matches!(
             press(&mut form, KeyCode::Enter),

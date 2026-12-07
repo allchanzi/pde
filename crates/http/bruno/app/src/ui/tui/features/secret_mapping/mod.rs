@@ -345,10 +345,8 @@ impl State {
             Step::List => self.list_key(key),
             Step::Filter => {
                 match key.code {
-                    KeyCode::Esc => {
-                        self.filter.clear();
-                        self.step = Step::List;
-                    }
+                    // One Esc closes the editor; the app keeps the filter for its next open.
+                    KeyCode::Esc => return Outcome::Close,
                     KeyCode::Enter => self.step = Step::List,
                     KeyCode::Backspace => {
                         self.filter.pop();
@@ -371,10 +369,7 @@ impl State {
                 let matches = Self::matching_keys(&keys, &filter);
                 let control = key.modifiers.contains(KeyModifiers::CONTROL);
                 match key.code {
-                    KeyCode::Esc => {
-                        self.step = Step::Source { selected: 0 };
-                        return Outcome::None;
-                    }
+                    KeyCode::Esc => return Outcome::Close,
                     KeyCode::Enter => {
                         let Some(chosen) = matches.get(selected) else {
                             return Outcome::None;
@@ -416,10 +411,7 @@ impl State {
                 Outcome::None
             }
             Step::Input { kind, mut text } => match key.code {
-                KeyCode::Esc => {
-                    self.step = Step::Source { selected: 0 };
-                    Outcome::None
-                }
+                KeyCode::Esc => Outcome::Close,
                 KeyCode::Enter => self.submit_input(kind, text.trim().to_string()),
                 KeyCode::Backspace => {
                     text.pop();
@@ -499,7 +491,8 @@ impl State {
     fn source_key(&mut self, key: KeyEvent, selected: usize) -> Outcome {
         let choices = self.choices();
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => {
+            KeyCode::Esc => Outcome::Close,
+            KeyCode::Char('q') => {
                 self.step = Step::List;
                 Outcome::None
             }
@@ -566,7 +559,7 @@ impl State {
 
     fn submit_input(&mut self, kind: InputKind, text: String) -> Outcome {
         if text.is_empty() {
-            return Outcome::Message("Type a value first, or [Esc] to go back".into());
+            return Outcome::Message("Type a value first, or [Ctrl+c] to go back".into());
         }
         let Some(var) = self.selected_row().map(|row| row.name.clone()) else {
             self.step = Step::List;
@@ -702,9 +695,9 @@ mod tests {
             assert_eq!(press(&mut state, KeyCode::Char(ch)), Outcome::None);
         }
         assert_eq!(state.filter, "jdq");
-        press(&mut state, KeyCode::Esc);
-        assert_eq!(state.filter, "");
-        assert_eq!(state.step, Step::List);
+        // One Esc closes the editor; the filter stays for the parked editor.
+        assert_eq!(press(&mut state, KeyCode::Esc), Outcome::Close);
+        assert_eq!(state.filter, "jdq");
     }
 
     #[test]
