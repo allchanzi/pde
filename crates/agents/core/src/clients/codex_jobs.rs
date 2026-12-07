@@ -261,6 +261,44 @@ attempt seen in the stream or log voids the check. Input: frozen document, froze
     fn log_tool_attempts(&self, log: &str) -> Vec<String> {
         log_tool_attempts(log)
     }
+    fn limits(&self, args: &[String]) -> Vec<String> {
+        let value = |flag: &'static str| {
+            args.windows(2)
+                .filter(move |w| w[0] == flag)
+                .map(|w| w[1].as_str())
+        };
+        let configs: Vec<&str> = value("--config").collect();
+        let mut out = Vec::new();
+        if let Some(sandbox) = value("--sandbox").next() {
+            out.push(format!(
+                "Sandbox: {sandbox}{}",
+                match sandbox {
+                    "read-only" => " (reads anywhere, writes nothing)",
+                    "workspace-write" => " (writes in its directory)",
+                    _ => "",
+                }
+            ));
+        }
+        if configs.contains(&"sandbox_workspace_write.network_access=false") {
+            out.push("Network: off; no extra writable roots, not even /tmp".into());
+        }
+        if configs.contains(&"project_doc_max_bytes=0") {
+            out.push("AGENTS.md: not loaded".into());
+        }
+        if configs.iter().any(|c| c.starts_with("web_search=")) {
+            out.push("Web search: off".into());
+        }
+        let disabled: Vec<&str> = value("--disable").collect();
+        if !disabled.is_empty() {
+            out.push(format!("Disabled: {}", disabled.join(", ")));
+        }
+        out.push(if args.iter().any(|a| a == "--ephemeral") {
+            "Conversation: not kept".into()
+        } else {
+            "Conversation: kept, [o] opens it as a chat".into()
+        });
+        out
+    }
     fn conversation(&self, value: &Value) -> Option<String> {
         (value.get("type").and_then(Value::as_str) == Some("thread.started")).then(|| {
             value
@@ -333,6 +371,34 @@ fn log_tool_attempts(log: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::clients::Provider;
+
+    #[test]
+    fn limits_read_back_the_sandbox_and_what_is_kept() {
+        let reviewer = Codex.limits(&args(&JobRequest::sample(
+            Provider::Codex,
+            JobRole::Reviewer,
+        )));
+        for line in [
+            "Sandbox: read-only (reads anywhere, writes nothing)",
+            "AGENTS.md: not loaded",
+            "Web search: off",
+            "Conversation: not kept",
+        ] {
+            assert!(reviewer.iter().any(|l| l == line), "{line}: {reviewer:?}");
+        }
+        assert!(reviewer.iter().any(|l| l.starts_with("Disabled: ")));
+        let implementer = Codex.limits(&args(&JobRequest::sample(
+            Provider::Codex,
+            JobRole::Implementer,
+        )));
+        assert!(
+            implementer
+                .iter()
+                .any(|l| l.starts_with("Sandbox: workspace-write"))
+        );
+        assert!(implementer.iter().any(|l| l.starts_with("Network: off")));
+        assert!(implementer.contains(&"Conversation: kept, [o] opens it as a chat".to_owned()));
+    }
 
     #[test]
     fn reviewer_arguments_are_literal_read_only_and_exclude_project_docs() {

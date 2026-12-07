@@ -36,6 +36,10 @@ pub trait JobClient: Sync {
     fn transcript(&self, _value: &Value, _full: bool) -> Vec<String> {
         Vec::new()
     }
+    /// What a job started with `args` may and may not do, one line each.
+    fn limits(&self, _args: &[String]) -> Vec<String> {
+        Vec::new()
+    }
     /// The conversation (session or thread) ID an event announces.
     fn conversation(&self, _value: &Value) -> Option<String> {
         None
