@@ -81,7 +81,7 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |
-| `o`, `y` | Open in browser, copy short ID / event ID / `path:line` |
+| `o`, `y` | Open in browser (on a log line: its trace), copy short ID / event ID / `path:line` / log message |
 | `Space` | Menu; `Space Space` searchable actions |
 | `?`, `q` | Help, close / quit |
 
