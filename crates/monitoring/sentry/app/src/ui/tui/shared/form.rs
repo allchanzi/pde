@@ -1,10 +1,12 @@
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
     layout::Rect,
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
+
+use tuikit::PickerSearch;
 
 use super::{input::LineInput, theme};
 
@@ -40,6 +42,14 @@ impl Field {
     }
 }
 
+/// The open list of a choice field: the PDE branch picker's keys (`j/k`, `gg/G`, `/`, `n/N`).
+#[derive(Default)]
+struct Dropdown {
+    selected: usize,
+    search: PickerSearch,
+    pending_g: bool,
+}
+
 pub enum Outcome {
     Keep,
     Close,
@@ -60,6 +70,7 @@ pub struct Form {
     initial: Vec<String>,
     guard_dirty: bool,
     asking_discard: Option<bool>, // Some(focus on Discard)
+    dropdown: Option<Dropdown>,
 }
 
 impl Form {
@@ -82,6 +93,7 @@ impl Form {
             initial,
             guard_dirty: false,
             asking_discard: None,
+            dropdown: None,
         };
         form.set_focus(0);
         form
@@ -111,7 +123,62 @@ impl Form {
     }
 
     pub fn mode(&self) -> &'static str {
-        if self.editing { "INSERT" } else { "FORM" }
+        match &self.dropdown {
+            Some(d) if d.search.input().is_some() => "SEARCH",
+            Some(_) => "SELECT",
+            None if self.editing => "INSERT",
+            None => "FORM",
+        }
+    }
+
+    /// Footer hint for the focused part of the form.
+    pub fn hint(&self) -> &'static str {
+        match &self.dropdown {
+            Some(d) if d.search.input().is_some() => {
+                "Type search  [Enter] Find  [Esc] Cancel search"
+            }
+            Some(_) => {
+                "[Enter] Pick  [j/k] Move  [gg/G] First/last  [/] Search  [n/N] Match  [Esc] Close"
+            }
+            None => match self.fields.get(self.focus).map(|f| &f.kind) {
+                Some(Kind::Choice { .. }) => {
+                    "[Enter/Ctrl+F] Choose from list  [h/l] Previous/next  [Tab] Next field  [Esc] Close"
+                }
+                _ => "[Tab] Next field  [Esc] Leave field / close  [Enter] on a button acts",
+            },
+        }
+    }
+
+    /// Keys while the dropdown is open; picking sets the value and moves to the next field.
+    fn dropdown_key(&mut self, key: KeyEvent) {
+        let Some(Kind::Choice { options, index }) =
+            self.fields.get_mut(self.focus).map(|f| &mut f.kind)
+        else {
+            self.dropdown = None;
+            return;
+        };
+        let d = self.dropdown.as_mut().expect("open");
+        let pending_g = std::mem::take(&mut d.pending_g);
+        if d.search.handle_key(key.code, &mut d.selected, options) {
+            return;
+        }
+        let last = options.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.dropdown = None,
+            KeyCode::Char('g') if !pending_g => d.pending_g = true,
+            KeyCode::Char('g') | KeyCode::Home => d.selected = 0,
+            KeyCode::Char('G') | KeyCode::End => d.selected = last,
+            KeyCode::Char('j') | KeyCode::Down => d.selected = (d.selected + 1).min(last),
+            KeyCode::Char('k') | KeyCode::Up => d.selected = d.selected.saturating_sub(1),
+            KeyCode::Enter => {
+                if !options.is_empty() {
+                    *index = d.selected;
+                }
+                self.dropdown = None;
+                self.set_focus(self.focus + 1);
+            }
+            _ => {}
+        }
     }
 
     fn total(&self) -> usize {
@@ -149,6 +216,10 @@ impl Form {
             }
             return Outcome::Keep;
         }
+        if self.dropdown.is_some() {
+            self.dropdown_key(key);
+            return Outcome::Keep;
+        }
         let total = self.total();
         match key.code {
             KeyCode::Tab => {
@@ -182,7 +253,18 @@ impl Form {
                 KeyCode::Right | KeyCode::Char('l' | ' ') if !options.is_empty() => {
                     *index = (*index + 1) % options.len()
                 }
-                KeyCode::Enter => self.set_focus(self.focus + 1),
+                KeyCode::Enter => {
+                    self.dropdown = Some(Dropdown {
+                        selected: *index,
+                        ..Dropdown::default()
+                    })
+                }
+                KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.dropdown = Some(Dropdown {
+                        selected: *index,
+                        ..Dropdown::default()
+                    })
+                }
                 KeyCode::Esc => return self.close(),
                 _ => self.move_focus(key),
             },
@@ -256,9 +338,9 @@ impl Form {
                     format!("[ {text:<value_width$} ]")
                 }
                 Kind::Choice { .. } => format!(
-                    "[ {:<w$} < > ]",
+                    "[ {:<w$} ▾ < > ]",
                     field.value(),
-                    w = value_width.saturating_sub(4)
+                    w = value_width.saturating_sub(6)
                 ),
             };
             lines.push(Line::from(vec![
@@ -303,6 +385,59 @@ impl Form {
         if let Some(position) = cursor {
             frame.set_cursor_position(position);
         }
+        if let (Some(d), Some(Kind::Choice { options, .. })) =
+            (&self.dropdown, self.fields.get(self.focus).map(|f| &f.kind))
+        {
+            // Under the field's value, over the rest of the form and below it if needed.
+            let x = inner.x + label_width as u16;
+            let y = inner.y + 2 + self.focus as u16 + 1;
+            let width = (value_width as u16 + 4).min(area.right().saturating_sub(x));
+            let height = (options.len() as u16 + 3).min(area.bottom().saturating_sub(y));
+            return self.render_dropdown(frame, d, options, Rect::new(x, y, width, height));
+        }
+        inner
+    }
+
+    fn render_dropdown(
+        &self,
+        frame: &mut Frame<'_>,
+        d: &Dropdown,
+        options: &[String],
+        rect: Rect,
+    ) -> Rect {
+        let block = Block::bordered()
+            .title(format!(
+                " {} {}/{} ",
+                self.fields[self.focus].label,
+                d.selected + 1,
+                options.len()
+            ))
+            .border_style(theme::cursor().bg(theme::BASE));
+        let inner = block.inner(rect);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(block, rect);
+        let [list, search] = ratatui::layout::Layout::vertical([
+            ratatui::layout::Constraint::Min(0),
+            ratatui::layout::Constraint::Length(1),
+        ])
+        .areas(inner);
+        let rows = list.height as usize;
+        let start = d.selected.saturating_sub(rows.saturating_sub(1));
+        let lines: Vec<Line> = options
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(rows)
+            .map(|(i, o)| {
+                if i == d.selected {
+                    Line::styled(format!("> {o}"), theme::cursor())
+                } else {
+                    Line::styled(format!("  {o}"), theme::bold())
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), list);
+        d.search.render(frame, search, theme::muted(), true);
         inner
     }
 }
@@ -314,6 +449,40 @@ mod tests {
 
     fn press(form: &mut Form, code: KeyCode) -> Outcome {
         form.key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn dropdown_searches_picks_and_cancels_like_the_pde_picker() {
+        let envs = ["All", "stage", "a-production", "b-production"].map(String::from);
+        let mut form = Form::new(
+            "t",
+            "x",
+            vec![
+                Field::choice("Env", envs.to_vec(), "stage"),
+                Field::text("Q", ""),
+            ],
+            vec!["Apply"],
+        );
+        press(&mut form, KeyCode::Enter);
+        assert_eq!(form.mode(), "SELECT");
+        // `q` and `j` inside the search are text, not close or move
+        for c in "/prodq".chars() {
+            press(&mut form, KeyCode::Char(c));
+        }
+        press(&mut form, KeyCode::Backspace);
+        press(&mut form, KeyCode::Enter);
+        press(&mut form, KeyCode::Char('n'));
+        press(&mut form, KeyCode::Enter);
+        assert_eq!(form.value(0), "b-production");
+        assert!(form.editing, "picking moves to the next field");
+        // Esc closes without changing the value
+        press(&mut form, KeyCode::BackTab);
+        form.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+        press(&mut form, KeyCode::Char('g'));
+        press(&mut form, KeyCode::Char('g'));
+        press(&mut form, KeyCode::Esc);
+        assert_eq!(form.mode(), "FORM");
+        assert_eq!(form.value(0), "b-production");
     }
 
     #[test]
