@@ -159,7 +159,9 @@ fn actions_menu_opens_workflow_and_brief_to_reviewed_draft_runs_real_jobs() {
     );
     assert_eq!(calls(&bin.0), 1);
     let author_args = fs::read_to_string(bin.0.join("calls.log")).unwrap();
-    assert!(author_args.contains("exec --json --ephemeral"));
+    // The author keeps its thread so it can be opened as a chat; reviewers do not.
+    assert!(author_args.contains("exec --json --skip-git-repo-check"));
+    assert!(!author_args.contains("--ephemeral"));
     assert!(author_args.contains("--sandbox read-only"));
     // Review: three sequential real processes.
     send(&mut nav, KeyCode::Char('R'));
@@ -175,6 +177,7 @@ fn actions_menu_opens_workflow_and_brief_to_reviewed_draft_runs_real_jobs() {
     assert_eq!(calls(&bin.0), 4);
     let log = fs::read_to_string(bin.0.join("calls.log")).unwrap();
     assert_eq!(log.matches("project_doc_max_bytes=0").count(), 3);
+    assert_eq!(log.matches("--ephemeral").count(), 3);
     // Each reviewer ran in its own fresh home: only the login link and model settings.
     let homes = fs::read_to_string(bin.0.join("homes.log")).unwrap();
     let homes: Vec<&str> = homes.lines().collect();

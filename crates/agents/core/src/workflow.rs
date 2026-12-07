@@ -78,7 +78,10 @@ impl Runner {
                 Effect::Cancel(id) => self.jobs.cancel(&id),
                 // Clipboard, alerts and the assistant need the TUI; job events and
                 // the saved workflow carry the same results.
-                Effect::Clipboard(_) | Effect::Notify(_) | Effect::Implement(_) => {}
+                Effect::Clipboard(_)
+                | Effect::Notify(_)
+                | Effect::Implement(_)
+                | Effect::Chat { .. } => {}
             }
         }
     }

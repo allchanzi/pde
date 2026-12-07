@@ -85,3 +85,8 @@ jobs also the exact API requests (system prompt, tool list), recorded by a
 loopback proxy into the job's `requests.jsonl` without headers. Codex jobs are
 not captured yet.
 
+`o` on a finished author job (Jobs) or task (Tasks) continues its conversation
+in the agent terminal, in the directory it ran in (the project or the task's
+worktree). Reviewers keep no conversation: they start fresh and leave nothing
+behind. The chat runs with the terminal's own permissions, not the job's.
+

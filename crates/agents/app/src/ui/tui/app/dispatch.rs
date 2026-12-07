@@ -150,6 +150,31 @@ impl Session {
 }
 
 /// Finish `Navigation::open_chat`: show the live view or explain why not.
+/// Start the agent terminal for `config.launch`, sized for a terminal of `area`.
+fn start_session(
+    config: &Config,
+    versions: &crate::clients::Versions,
+    area: ratatui::layout::Size,
+    history: bool,
+) -> std::result::Result<Session, String> {
+    let provider = config.launch.provider.ok_or("Choose a provider first.")?;
+    let version = versions[provider.index()].clone()?;
+    let (rows, cols) = ui::dimensions_for(
+        ratatui::layout::Rect::new(0, 0, area.width, area.height),
+        history,
+        true,
+    );
+    Session::start(config.clone(), version, rows, cols).map_err(|e| {
+        if config.ui.vim {
+            e.to_string()
+        } else {
+            format!(
+                "Could not start the assistant. Check the CLI, project and permissions. Technical details: {e}"
+            )
+        }
+    })
+}
+
 fn after_chat(action: Action, session: Option<&mut Session>, message: &mut String) {
     match action {
         Action::Live => {
@@ -335,6 +360,45 @@ pub(super) fn run(
                                     message = format!("Clipboard request failed: {error}");
                                 }
                             }
+                        }
+                    }
+                    workflow::Signal::Chat {
+                        provider,
+                        model,
+                        cwd,
+                        resume,
+                    } => {
+                        if session.as_ref().is_some_and(|s| s.state().active()) {
+                            message = "Factory runs one agent terminal: end its session first, then open the job's chat.".into();
+                            continue;
+                        }
+                        config.launch = config::LaunchParameters {
+                            cwd,
+                            provider: Some(provider),
+                            model,
+                            prompt: None,
+                            resume: Some(resume),
+                            ..config.launch.clone()
+                        };
+                        match start_session(
+                            &config,
+                            &versions,
+                            terminal.size()?,
+                            nav.inspector.show_history(),
+                        ) {
+                            Ok(started) => {
+                                session = Some(started);
+                                preview = None;
+                                nav.has_session = true;
+                                nav.close_workflow();
+                                nav.set_mode(if config.ui.vim {
+                                    Mode::Normal
+                                } else {
+                                    Mode::Insert
+                                });
+                                message = "The job's conversation continues here.".into();
+                            }
+                            Err(error) => message = error,
                         }
                     }
                     workflow::Signal::Notify(text) => {
@@ -1280,35 +1344,19 @@ pub(super) fn run(
                     .into();
                 }
                 Action::Open => {
-                    if session.is_none()
-                        && let Some(provider) = config.launch.provider
-                    {
-                        match &versions[provider.index()] {
-                            Ok(version) => {
-                                let area = terminal.size()?;
-                                let (rows, cols) = ui::dimensions_for(
-                                    ratatui::layout::Rect::new(0, 0, area.width, area.height),
-                                    nav.inspector.show_history(),
-                                    true,
-                                );
-                                match Session::start(config.clone(), version.clone(), rows, cols) {
-                                    Ok(s) => {
-                                        session = Some(s);
-                                        preview = None;
-                                        message.clear();
-                                    }
-                                    Err(e) => {
-                                        message = if config.ui.vim {
-                                            e.to_string()
-                                        } else {
-                                            format!(
-                                                "Could not start the assistant. Check the CLI, project and permissions. Technical details: {e}"
-                                            )
-                                        }
-                                    }
-                                }
+                    if session.is_none() && config.launch.provider.is_some() {
+                        match start_session(
+                            &config,
+                            &versions,
+                            terminal.size()?,
+                            nav.inspector.show_history(),
+                        ) {
+                            Ok(s) => {
+                                session = Some(s);
+                                preview = None;
+                                message.clear();
                             }
-                            Err(error) => message = error.clone(),
+                            Err(error) => message = error,
                         }
                     }
                     if session.is_some() {

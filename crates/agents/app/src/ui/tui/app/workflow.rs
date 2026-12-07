@@ -13,6 +13,14 @@ pub(super) enum Signal {
     /// it when no assistant runs. The one signal allowed to move focus, because
     /// the user confirmed exactly this handoff.
     Implement(String),
+    /// Resume a finished job's conversation in the agent terminal; the user
+    /// asked for exactly this, so it may move focus too.
+    Chat {
+        provider: crate::clients::Provider,
+        model: Option<String>,
+        cwd: std::path::PathBuf,
+        resume: String,
+    },
 }
 
 /// Forward queued workflow effects to the job owner and job events back.
@@ -32,6 +40,17 @@ pub(super) fn pump(nav: &mut Navigation, jobs: &mut Jobs) -> Vec<Signal> {
             Effect::Clipboard(text) => signals.push(Signal::Clipboard(text)),
             Effect::Notify(text) => signals.push(Signal::Notify(text)),
             Effect::Implement(text) => signals.push(Signal::Implement(text)),
+            Effect::Chat {
+                provider,
+                model,
+                cwd,
+                resume,
+            } => signals.push(Signal::Chat {
+                provider,
+                model,
+                cwd,
+                resume,
+            }),
         }
     }
     for event in jobs.poll() {

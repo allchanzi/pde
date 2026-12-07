@@ -1559,6 +1559,7 @@ impl DesignWorkflow {
             KeyCode::Char('t') if plain => self.job_action(1),
             KeyCode::Char('w') if plain => self.job_action(2),
             KeyCode::Char('i') if plain => self.job_action(3),
+            KeyCode::Char('o') if plain => self.job_action(4),
             _ => {}
         }
     }
@@ -1568,10 +1569,39 @@ impl DesignWorkflow {
         self.doc_scroll = 0;
     }
     /// Jobs actions: 0 stop, 1 retry, 2 write the latest revision, 3 input.
+    /// Continue a finished author job's conversation; reviewers keep none.
+    fn job_chat(&mut self, row: Option<JobRow>) {
+        let job = match (&row, self.workflow()) {
+            (Some(JobRow::Author(id)), Some(w)) => {
+                w.author_jobs.iter().find(|j| &j.id == id).cloned()
+            }
+            (Some(JobRow::Check { .. }), _) => {
+                return self.fail("Reviewers start fresh and keep no conversation to open.");
+            }
+            _ => None,
+        };
+        let Some(job) = job else {
+            return self.fail("Select an author job.");
+        };
+        if job.state.active() {
+            return self.fail("The job is running; stop it or wait, then open its chat.");
+        }
+        let result = match self.engine.as_mut() {
+            Ok(engine) => {
+                let cwd = engine.store.project().to_path_buf();
+                engine.open_chat(&job.id, &job.role, cwd)
+            }
+            Err(error) => Err(error.clone()),
+        };
+        if let Err(error) = result {
+            self.fail(error);
+        }
+    }
     fn job_action(&mut self, index: usize) {
         let row = self.job_rows().get(self.jobs_cursor).cloned();
         match index {
             3 => self.toggle_input(),
+            4 => self.job_chat(row),
             0 => {
                 let active = row.as_ref().is_some_and(|row| self.row_active(row));
                 match row {
@@ -1672,6 +1702,7 @@ impl DesignWorkflow {
                 } else {
                     "[i]nput".into()
                 },
+                "[o]pen chat".into(),
             ],
             Page::Tasks => self.task_buttons(),
             _ => Vec::new(),

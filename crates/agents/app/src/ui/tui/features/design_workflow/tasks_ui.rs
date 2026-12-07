@@ -59,6 +59,7 @@ impl DesignWorkflow {
             KeyCode::Char('m') if plain => return self.task_button(3),
             KeyCode::Char('d') if plain => return self.task_button(4),
             KeyCode::Char('i') if plain => return self.task_button(5),
+            KeyCode::Char('o') if plain => return self.task_button(6),
             _ => return,
         };
         self.select_task(cursor);
@@ -79,12 +80,33 @@ impl DesignWorkflow {
             } else {
                 "[i]nput".into()
             },
+            "[o]pen chat".into(),
         ]
+    }
+    /// Continue the selected task's last implementer conversation in its worktree.
+    fn task_chat(&mut self) {
+        let Some(task) = self.tasks().get(self.tasks_cursor).cloned() else {
+            return self.fail("Select a task.");
+        };
+        let result = match (&task.agent_run, task.state.active()) {
+            (_, true) => Err("The task is running; stop it or wait, then open its chat.".into()),
+            (None, _) => Err("The task has not run an implementer yet.".into()),
+            (Some(run), _) => match self.engine.as_mut() {
+                Ok(engine) => engine.open_chat(run, &task.role, task.path.clone().into()),
+                Err(error) => Err(error.clone()),
+            },
+        };
+        if let Err(error) = result {
+            self.fail(error);
+        }
     }
     /// Check the action now, so a confirmation is only shown for a possible one.
     pub fn task_button(&mut self, index: usize) {
         if index == 5 {
             return self.toggle_input();
+        }
+        if index == 6 {
+            return self.task_chat();
         }
         let selected = self.tasks().get(self.tasks_cursor).cloned();
         let Ok(engine) = self.engine.as_mut() else {

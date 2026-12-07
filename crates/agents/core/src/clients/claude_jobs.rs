@@ -55,7 +55,6 @@ impl JobClient for Claude {
             "--output-format",
             "stream-json",
             "--verbose",
-            "--no-session-persistence",
             "--strict-mcp-config",
             "--permission-mode",
             match request.role {
@@ -68,10 +67,13 @@ impl JobClient for Claude {
         match request.role {
             JobRole::Author => args.push(AUTHOR_TOOLS.into()),
             JobRole::Implementer => args.push(IMPLEMENTER_TOOLS.into()),
+            // Authors and implementers keep their conversation so it can be
+            // opened as a chat afterwards; a reviewer leaves nothing behind.
             JobRole::Reviewer => args.extend([
                 "--tools=".into(),
                 "--safe-mode".into(),
                 "--disable-slash-commands".into(),
+                "--no-session-persistence".into(),
             ]),
         }
         for (flag, value) in [("--model", &request.model), ("--effort", &request.effort)] {
@@ -125,6 +127,10 @@ impl JobClient for Claude {
     }
     /// Verified live with Claude Code 2.1.337 and a subscription login: it
     /// honours `ANTHROPIC_BASE_URL` and sends `/v1/messages` with a content-length body.
+    fn conversation(&self, value: &Value) -> Option<String> {
+        (value["type"] == "system" && value["subtype"] == "init")
+            .then(|| value["session_id"].as_str().map(str::to_owned))?
+    }
     fn capture(&self) -> Option<(&'static str, &'static str)> {
         Some(("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
     }
@@ -228,6 +234,11 @@ mod tests {
                 .any(|w| w == ["--permission-mode", "acceptEdits"])
         );
         assert!(!implementer.iter().any(|a| a.contains("Bash")));
+        // Only a reviewer leaves no conversation behind to open as a chat.
+        assert!(reviewer.iter().any(|a| a == "--no-session-persistence"));
+        for args in [&author, &implementer] {
+            assert!(!args.iter().any(|a| a == "--no-session-persistence"));
+        }
         for args in [&reviewer, &author] {
             assert!(
                 args.windows(2)
@@ -289,6 +300,36 @@ mod tests {
                 "■ finished · 2 turn(s) · 1.5s",
             ]
         );
+    }
+
+    #[test]
+    fn the_last_conversation_of_a_stream_is_found_for_both_clients() {
+        let path = std::env::temp_dir().join(format!(
+            "fleetui-conversation-{}",
+            crate::contracts::new_id().unwrap()
+        ));
+        std::fs::write(
+            &path,
+            "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"first\"}\n\
+             {\"type\":\"assistant\",\"message\":{\"content\":[]}}\n\
+             {\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"retry\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            crate::clients::conversation(&Claude, &path).as_deref(),
+            Some("retry")
+        );
+        std::fs::write(
+            &path,
+            "{\"type\":\"thread.started\",\"thread_id\":\"t1\"}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            crate::clients::conversation(&crate::clients::codex::Codex, &path).as_deref(),
+            Some("t1")
+        );
+        assert_eq!(crate::clients::conversation(&Claude, &path), None);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

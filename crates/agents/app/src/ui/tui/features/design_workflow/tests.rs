@@ -1515,6 +1515,52 @@ fn implement_hands_the_approved_plan_over_and_records_it() {
 }
 
 #[test]
+fn a_finished_author_job_opens_as_a_chat_and_a_reviewer_does_not() {
+    let fx = Fixture::new();
+    fx.write("docs/a.md", "# Doc\n");
+    let mut wf = fx.open();
+    engine(&mut wf).import("docs/a.md", "").unwrap();
+    engine(&mut wf).start_review().unwrap();
+    for _ in 0..3 {
+        let check = starts(&mut wf).remove(0);
+        run(&mut wf, &check, done(&review(&[])));
+    }
+    engine(&mut wf).submit_feedback("Shorten it.").unwrap();
+    let author = starts(&mut wf).remove(0);
+    std::fs::write(
+        author.schema.with_file_name("events.jsonl"),
+        "{\"type\":\"thread.started\",\"thread_id\":\"thread-7\"}\n",
+    )
+    .unwrap();
+    run(&mut wf, &author, JobOutcome::Cancelled);
+    wf.key(key(KeyCode::Enter)); // Continue
+    wf.key(ch('4'));
+    assert_eq!(wf.page, Page::Jobs);
+    let rows = wf.job_rows();
+    wf.jobs_cursor = rows
+        .iter()
+        .position(|r| matches!(r, super::ui::JobRow::Check { .. }))
+        .unwrap();
+    wf.key(ch('o'));
+    assert!(wf.notice.contains("keep no conversation"), "{}", wf.notice);
+    wf.jobs_cursor = rows
+        .iter()
+        .position(|r| matches!(r, super::ui::JobRow::Author(_)))
+        .unwrap();
+    wf.key(ch('o'));
+    let chat = wf
+        .take_effects()
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Chat { cwd, resume, .. } => Some((cwd, resume)),
+            _ => None,
+        })
+        .expect("a chat effect");
+    assert_eq!(chat.1, "thread-7");
+    assert_eq!(chat.0, std::fs::canonicalize(&fx.project.0).unwrap());
+}
+
+#[test]
 fn team_page_sets_the_coordinator_and_goldfish_jobs_from_templates() {
     use crate::contracts::provider::Provider;
     let claude = Provider::parse("claude").unwrap();

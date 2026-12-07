@@ -36,6 +36,10 @@ pub trait JobClient: Sync {
     fn transcript(&self, _value: &Value, _full: bool) -> Vec<String> {
         Vec::new()
     }
+    /// The conversation (session or thread) ID an event announces.
+    fn conversation(&self, _value: &Value) -> Option<String> {
+        None
+    }
     /// The variable that points the CLI at its API, and the API it uses
     /// without one, when its requests can pass through the capture proxy.
     fn capture(&self) -> Option<(&'static str, &'static str)> {
@@ -47,6 +51,16 @@ pub trait JobClient: Sync {
 pub const EVENTS: &str = "events.jsonl";
 /// File next to a job's schema that keeps the exact prompt sent on stdin.
 pub const PROMPT: &str = "prompt.txt";
+
+/// The last conversation a job's saved stream announced; a task that retried
+/// after failed checks ran more than one.
+pub fn conversation(client: &dyn JobClient, path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|value| client.conversation(&value))
+        .last()
+}
 
 /// Readable transcript of a job's saved stream, from at most its last `limit` bytes.
 pub fn transcript(client: &dyn JobClient, path: &Path, limit: u64, full: bool) -> Vec<String> {
