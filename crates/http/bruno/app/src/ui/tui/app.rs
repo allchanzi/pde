@@ -133,6 +133,9 @@ pub struct App {
     send_backend: Option<send::SendBackend>,
     pub pending_mappings: Vec<Mapping>,
     pub mapping_editor_stash: Option<(mappings::Scope, mappings::State)>,
+    /// An editor closed with Esc mid-edit, with the context it belongs to; reopening the
+    /// same editor there continues it.
+    parked: Option<(String, Overlay)>,
     pub sending: bool,
     pub response: Option<Response>,
     pub error: Option<String>,
@@ -209,6 +212,7 @@ impl App {
             send_backend: None,
             pending_mappings: Vec::new(),
             mapping_editor_stash: None,
+            parked: None,
             sending: false,
             response: None,
             error: None,
@@ -439,6 +443,29 @@ impl App {
         }
     }
 
+    /// Ctrl+c mid-edit in an editor drops the edit and stays in the editor (Esc keeps it).
+    fn discard_overlay_edit(&mut self) -> bool {
+        match &mut self.overlay {
+            Overlay::Secrets(state) if matches!(state.mode, secrets::Mode::Edit { .. }) => {
+                state.cancel_edit()
+            }
+            Overlay::Mappings(state) | Overlay::CollectionMappings(state)
+                if matches!(state.mode, mappings::Mode::Edit { .. }) =>
+            {
+                state.cancel_edit()
+            }
+            Overlay::Variables(state) if state.editing => state.cancel_edit(),
+            Overlay::SecretMapping(state) if state.step != secret_mapping::Step::List => {
+                if state.step == secret_mapping::Step::Filter {
+                    state.filter.clear();
+                }
+                state.step = secret_mapping::Step::List
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Ctrl+c cancels what is open or pending, through the same path as Esc. It never quits.
     fn cancel_pending(&mut self) -> Result<Effect> {
         self.which_key.cancel();
@@ -449,6 +476,10 @@ impl App {
             return Ok(Effect::None);
         }
         if self.search_input.take().is_some() {
+            return Ok(Effect::None);
+        }
+        if self.discard_overlay_edit() {
+            self.message = "Edit discarded".into();
             return Ok(Effect::None);
         }
         let editing = self.focus == Focus::Request && self.request_state.editing;
@@ -902,7 +933,43 @@ impl App {
         })
     }
 
+    /// Collection, environment and request an editor's unsaved edit belongs to.
+    fn park_context(&self) -> String {
+        format!(
+            "{:?}|{:?}|{:?}|{:?}",
+            self.active_collection,
+            self.active_environment,
+            self.environments_state.selected(),
+            self.request_state.source.as_ref().map(|r| &r.path)
+        )
+    }
+
+    /// Esc mid-edit: close the editor at once and keep it for the next open here.
+    fn park_overlay(&mut self) {
+        let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
+        self.parked = Some((self.park_context(), overlay));
+        self.message = "Edit kept · it comes back when you open this editor again".into();
+    }
+
+    /// Reopen a parked editor of this kind in the same context; one from elsewhere is dropped.
+    fn unpark(&mut self, kind: fn(&Overlay) -> bool) -> bool {
+        if !self.parked.as_ref().is_some_and(|(_, o)| kind(o)) {
+            return false;
+        }
+        let (context, overlay) = self.parked.take().expect("checked above");
+        if context != self.park_context() {
+            self.message = "An unsaved edit from another request or environment was dropped".into();
+            return false;
+        }
+        self.overlay = overlay;
+        self.message = "Your unsaved edit is back · [Ctrl+c] discards it".into();
+        true
+    }
+
     fn open_secrets(&mut self) {
+        if self.unpark(|o| matches!(o, Overlay::Secrets(_))) {
+            return;
+        }
         let Some(state) = self.secrets_overlay_state() else {
             self.message = "Enter a collection first".into();
             return;
@@ -973,6 +1040,9 @@ impl App {
     }
 
     fn open_secret_mapping(&mut self) {
+        if self.unpark(|o| matches!(o, Overlay::SecretMapping(_))) {
+            return;
+        }
         let Some(collection) = self.active_collection() else {
             self.message = "Enter a collection first".into();
             return;
@@ -1101,6 +1171,7 @@ impl App {
         let outcome = state.handle_key(key);
         match outcome {
             Outcome::None => {}
+            Outcome::Close if state.step != secret_mapping::Step::List => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
                 self.message = "Mapping editor closed".into();
@@ -1343,6 +1414,9 @@ impl App {
     }
 
     fn open_variables(&mut self) {
+        if self.unpark(|o| matches!(o, Overlay::Variables(_))) {
+            return;
+        }
         let Some(request) = self.request_state.effective_request() else {
             self.message = "Load a request first".into();
             return;
@@ -1363,6 +1437,9 @@ impl App {
     }
 
     fn open_mappings(&mut self) {
+        if self.unpark(|o| matches!(o, Overlay::Mappings(_))) {
+            return;
+        }
         let Some(request) = &self.request_state.source else {
             self.message = "Load a request first".into();
             return;
@@ -1375,6 +1452,9 @@ impl App {
     }
 
     fn open_collection_mappings(&mut self) {
+        if self.unpark(|o| matches!(o, Overlay::CollectionMappings(_))) {
+            return;
+        }
         let Some(collection) = self.active_collection() else {
             self.message = "Enter a collection first".into();
             return;
@@ -1736,6 +1816,7 @@ impl App {
     fn handle_secrets_key(&mut self, key: KeyEvent) -> Result<()> {
         enum Outcome {
             None,
+            Park,
             Close,
             Save,
             Deleted(String),
@@ -1764,10 +1845,7 @@ impl App {
                     _ => Outcome::None,
                 },
                 secrets::Mode::Edit { .. } if state.is_read_only() => match key.code {
-                    KeyCode::Esc => {
-                        state.cancel_edit();
-                        Outcome::None
-                    }
+                    KeyCode::Esc => Outcome::Park,
                     KeyCode::Enter => match state.take_session_value() {
                         Some((key, value)) => Outcome::Session(key, value),
                         None => Outcome::None,
@@ -1823,10 +1901,7 @@ impl App {
                     _ => Outcome::None,
                 },
                 secrets::Mode::Edit { .. } => match key.code {
-                    KeyCode::Esc => {
-                        state.cancel_edit();
-                        Outcome::None
-                    }
+                    KeyCode::Esc => Outcome::Park,
                     KeyCode::Tab | KeyCode::BackTab => {
                         state.switch_field();
                         Outcome::None
@@ -1851,6 +1926,7 @@ impl App {
 
         match outcome {
             Outcome::None => {}
+            Outcome::Park => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
                 self.message = "Secrets editor closed".into();
@@ -1885,6 +1961,7 @@ impl App {
     fn handle_mappings_key(&mut self, key: KeyEvent) -> Result<()> {
         enum Outcome {
             None,
+            Park,
             Close,
             Save,
             Deleted(String),
@@ -1934,10 +2011,7 @@ impl App {
                     _ => Outcome::None,
                 },
                 mappings::Mode::Edit { .. } => match key.code {
-                    KeyCode::Esc => {
-                        state.cancel_edit();
-                        Outcome::None
-                    }
+                    KeyCode::Esc => Outcome::Park,
                     KeyCode::Tab | KeyCode::BackTab => {
                         state.switch_field();
                         Outcome::None
@@ -1977,6 +2051,7 @@ impl App {
 
         match outcome {
             Outcome::None => {}
+            Outcome::Park => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
                 self.message = "Response mappings closed".into();
@@ -2003,6 +2078,7 @@ impl App {
     fn handle_collection_mappings_key(&mut self, key: KeyEvent) -> Result<()> {
         enum Outcome {
             None,
+            Park,
             Close,
             Save,
             Deleted(String),
@@ -2054,10 +2130,7 @@ impl App {
                     _ => Outcome::None,
                 },
                 mappings::Mode::Edit { .. } => match key.code {
-                    KeyCode::Esc => {
-                        state.cancel_edit();
-                        Outcome::None
-                    }
+                    KeyCode::Esc => Outcome::Park,
                     KeyCode::Tab | KeyCode::BackTab => {
                         state.switch_field();
                         Outcome::None
@@ -2097,6 +2170,7 @@ impl App {
 
         match outcome {
             Outcome::None => {}
+            Outcome::Park => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
                 self.message = "Collection response mappings closed".into();
@@ -2189,6 +2263,7 @@ impl App {
     fn handle_variables_key(&mut self, key: KeyEvent) -> Result<()> {
         enum Outcome {
             None,
+            Park,
             Close,
             StartEdit,
             Save(String, String, bool),
@@ -2196,10 +2271,7 @@ impl App {
 
         let outcome = match &mut self.overlay {
             Overlay::Variables(state) if state.editing => match key.code {
-                KeyCode::Esc => {
-                    state.cancel_edit();
-                    Outcome::None
-                }
+                KeyCode::Esc => Outcome::Park,
                 KeyCode::Enter => match state.save_edit() {
                     Some((name, value, secret)) => Outcome::Save(name, value, secret),
                     None => Outcome::None,
@@ -2232,6 +2304,7 @@ impl App {
 
         match outcome {
             Outcome::None => {}
+            Outcome::Park => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
                 self.message = "Request variables closed".into();
@@ -2702,6 +2775,20 @@ mod key_tests {
         let mut app = app();
         app.overlay = Overlay::Mappings(mappings::State::new(entries, mappings::Scope::Request));
         app
+    }
+
+    #[test]
+    fn esc_mid_edit_closes_the_editor_and_keeps_the_edit_and_ctrl_c_discards() {
+        let mut app = mappings_app(Vec::new());
+        press(&mut app, KeyCode::Char('a'));
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Esc);
+        assert!(matches!(app.overlay, Overlay::None));
+        assert!(app.unpark(|o| matches!(o, Overlay::Mappings(_))));
+        assert_eq!(mapping_state(&app).name_input, "x");
+        let _ = app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(matches!(mapping_state(&app).mode, mappings::Mode::Browse));
+        assert_eq!(mapping_state(&app).name_input, "");
     }
 
     #[test]

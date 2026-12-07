@@ -1435,12 +1435,11 @@ impl App {
                 Overlay::Quit { .. } => "[Tab] Choose  [Enter] Confirm  [Esc] Keep open".into(),
                 Overlay::Action(view) => match &view.form.stage {
                     crate::ui::tui::form::Stage::Review(_) => {
-                        "Review what will be written  [Tab] Choose  [Enter] Press  [Esc] Back".into()
+                        "Review what will be written  [Tab] Choose  [Enter] Press  [q] Back  [Esc] Close (draft kept)".into()
                     }
                     crate::ui::tui::form::Stage::Submitting => "Working… the result appears here and in Activity".into(),
-                    crate::ui::tui::form::Stage::Closing { .. } => "[Tab] Choose  [Enter] Press  [Esc] Keep editing".into(),
                     _ if view.form.inserting => {
-                        "Typing is text  [Tab] Next  [Esc] Leave field (draft kept)".into()
+                        "Typing is text  [Tab] Next  [Ctrl+C] Leave field  [Esc] Close (draft kept)".into()
                     }
                     _ => "[Tab] Next  [Enter] Press/edit  [Space] Toggle  [E] External editor  [?] Help  [Esc] Close"
                         .into(),

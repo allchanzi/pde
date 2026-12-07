@@ -1674,20 +1674,8 @@ fn draw_action(frame: &mut TermFrame<'_>, area: Rect, form: &crate::ui::tui::for
         }
     }
     lines.push(Line::from(""));
-    let buttons = match &form.stage {
-        Stage::Closing { .. } => {
-            // Buttons of the edit stage stay visible under the dialog.
-            if form.spec.style == forge_core::shared::action::Style::Write
-                && form.spec.review.is_some()
-            {
-                vec!["Cancel".to_owned(), "Review".to_owned()]
-            } else {
-                vec!["Cancel".to_owned(), form.spec.commit.clone()]
-            }
-        }
-        _ => form.buttons(),
-    };
-    let focus = if matches!(form.stage, Stage::Closing { .. } | Stage::Submitting) {
+    let buttons = form.buttons();
+    let focus = if matches!(form.stage, Stage::Submitting) {
         None
     } else {
         button_focus
@@ -1748,19 +1736,6 @@ fn draw_action(frame: &mut TermFrame<'_>, area: Rect, form: &crate::ui::tui::for
             })
             .collect();
         draw_list_popup(frame, area, &format!(" {} ", field.label), rows, highlight);
-    }
-    if let Stage::Closing { focus } = &form.stage {
-        let rect = centered(area, 60, 6);
-        frame.render_widget(Clear, rect);
-        let block = overlay_block(" Unsaved changes ");
-        let inner = block.inner(rect);
-        frame.render_widget(block, rect);
-        let lines = vec![
-            Line::from("This form has changes that were not sent."),
-            Line::from(""),
-            Line::from(button_spans(&form.buttons(), Some(*focus), "")),
-        ];
-        frame.render_widget(Paragraph::new(lines), inner);
     }
     inner
 }

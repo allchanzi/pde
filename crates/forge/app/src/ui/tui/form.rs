@@ -35,10 +35,6 @@ impl Editor {
 pub enum Stage {
     Edit,
     Review(Vec<TextLine>),
-    /// Esc with changes: `[Keep editing] [Save draft] [Discard]`.
-    Closing {
-        focus: usize,
-    },
     Submitting,
 }
 
@@ -114,10 +110,6 @@ impl Form {
     pub fn buttons(&self) -> Vec<String> {
         match &self.stage {
             Stage::Review(_) => vec!["Back".into(), self.spec.commit.clone()],
-            Stage::Closing { .. } if self.spec.draft.is_some() => {
-                vec!["Keep editing".into(), "Save draft".into(), "Discard".into()]
-            }
-            Stage::Closing { .. } => vec!["Keep editing".into(), "Discard".into()],
             _ if self.spec.style == Style::Write && self.spec.review.is_some() => {
                 vec!["Cancel".into(), "Review".into()]
             }
@@ -236,7 +228,6 @@ impl Form {
         match self.stage {
             Stage::Review(_) => "REVIEW",
             Stage::Submitting => "WORKING",
-            Stage::Closing { .. } => "CONFIRM",
             Stage::Edit if self.inserting => "INSERT",
             Stage::Edit if self.spec.style == Style::Confirm => "CONFIRM",
             Stage::Edit => "FORM",
@@ -250,35 +241,9 @@ impl Form {
         }
         match self.stage.clone() {
             Stage::Submitting => FormEvent::None,
-            Stage::Closing { focus } => self.closing_key(key, focus),
             Stage::Review(_) => self.review_key(key),
             Stage::Edit => self.edit_key(key),
         }
-    }
-
-    fn closing_key(&mut self, key: KeyEvent, focus: usize) -> FormEvent {
-        let buttons = self.buttons();
-        let n = buttons.len();
-        match key.code {
-            KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('j') => {
-                self.stage = Stage::Closing {
-                    focus: (focus + 1) % n,
-                };
-            }
-            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('k') => {
-                self.stage = Stage::Closing {
-                    focus: (focus + n - 1) % n,
-                };
-            }
-            KeyCode::Esc => self.stage = Stage::Edit,
-            KeyCode::Enter => match buttons[focus].as_str() {
-                "Save draft" => return FormEvent::SaveDraftAndClose,
-                "Discard" => return FormEvent::Discard,
-                _ => self.stage = Stage::Edit,
-            },
-            _ => {}
-        }
-        FormEvent::None
     }
 
     fn review_key(&mut self, key: KeyEvent) -> FormEvent {
@@ -296,7 +261,9 @@ impl Form {
                     first
                 };
             }
-            KeyCode::Esc | KeyCode::Char('q') => self.back_to_edit(None),
+            // One Esc closes the whole form (the draft is kept); q goes back to editing.
+            KeyCode::Esc => return self.close_request(),
+            KeyCode::Char('q') => self.back_to_edit(None),
             KeyCode::Char('?') => return FormEvent::Help,
             KeyCode::Enter => match self.button().as_deref() {
                 Some("Back") | None => self.back_to_edit(None),
@@ -330,7 +297,10 @@ impl Form {
         if self.inserting {
             let ctrl_c =
                 key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
-            if key.code == KeyCode::Esc || ctrl_c {
+            if key.code == KeyCode::Esc {
+                return self.close_request();
+            }
+            if ctrl_c {
                 self.inserting = false;
                 return FormEvent::None;
             }
@@ -399,10 +369,11 @@ impl Form {
         }
     }
 
+    /// Esc closes at once. Typed changes are kept as a local draft when the action has
+    /// one; `[Cancel]` is the way to throw them away.
     fn close_request(&mut self) -> FormEvent {
-        if self.is_dirty() {
-            self.stage = Stage::Closing { focus: 0 };
-            FormEvent::None
+        if self.is_dirty() && self.spec.draft.is_some() {
+            FormEvent::SaveDraftAndClose
         } else {
             FormEvent::Close
         }
@@ -425,7 +396,7 @@ impl Form {
             return FormEvent::None;
         };
         match button.as_str() {
-            "Cancel" => self.close_request(),
+            "Cancel" => FormEvent::Discard,
             "Review" => match self.validate() {
                 Ok(()) => FormEvent::RequestReview,
                 Err(reason) => {
@@ -506,6 +477,10 @@ mod tests {
 
     use super::*;
 
+    fn ctrl_c() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
+    }
+
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
@@ -538,7 +513,7 @@ mod tests {
         type_text(&mut form, "j/k q /retry? 123");
         assert_eq!(form.key(key(KeyCode::Enter)), FormEvent::None);
         assert_eq!(form.values().get("body"), "j/k q /retry? 123\n");
-        form.key(key(KeyCode::Esc));
+        form.key(ctrl_c());
         assert_eq!(form.mode(), "FORM");
         assert_eq!(form.values().get("body"), "j/k q /retry? 123\n");
     }
@@ -547,7 +522,7 @@ mod tests {
     fn review_then_commit_needs_named_button() {
         let mut form = comment_form();
         type_text(&mut form, "hello");
-        form.key(key(KeyCode::Esc));
+        form.key(ctrl_c());
         form.key(key(KeyCode::Tab));
         assert_eq!(form.button().as_deref(), Some("Cancel"));
         form.key(key(KeyCode::Tab));
@@ -583,7 +558,7 @@ mod tests {
                 .field(Field::multiline("body", "Body", "")),
         );
         assert!(form.inserting);
-        form.key(key(KeyCode::Esc));
+        form.key(ctrl_c());
         form.key(key(KeyCode::Char('j')));
         assert_eq!(form.focus, 1);
         assert!(!form.inserting);
@@ -595,19 +570,23 @@ mod tests {
     }
 
     #[test]
-    fn dirty_close_offers_draft() {
+    fn one_esc_closes_keeping_a_draft_and_cancel_discards() {
         let mut form = comment_form();
         type_text(&mut form, "x");
-        form.key(key(KeyCode::Esc));
-        assert_eq!(form.key(key(KeyCode::Esc)), FormEvent::None);
-        assert_eq!(form.stage, Stage::Closing { focus: 0 });
-        assert_eq!(
-            form.buttons(),
-            vec!["Keep editing", "Save draft", "Discard"]
-        );
+        assert!(form.inserting);
+        assert_eq!(form.key(key(KeyCode::Esc)), FormEvent::SaveDraftAndClose);
+        // In review, Esc also closes; q goes back to editing.
+        form.show_review(vec![]);
+        form.key(key(KeyCode::Char('q')));
+        assert_eq!(form.stage, Stage::Edit);
+        form.show_review(vec![]);
+        assert_eq!(form.key(key(KeyCode::Esc)), FormEvent::SaveDraftAndClose);
+        // Clean: Esc just closes. [Cancel] always discards.
+        let mut form = comment_form();
+        assert_eq!(form.key(key(KeyCode::Esc)), FormEvent::Close);
+        form.key(ctrl_c());
         form.key(key(KeyCode::Tab));
-        assert_eq!(form.key(key(KeyCode::Enter)), FormEvent::SaveDraftAndClose);
-        form.stage = Stage::Closing { focus: 2 };
+        assert_eq!(form.button().as_deref(), Some("Cancel"));
         assert_eq!(form.key(key(KeyCode::Enter)), FormEvent::Discard);
     }
 

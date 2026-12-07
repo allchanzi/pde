@@ -36,6 +36,8 @@ pub enum Effect {
     OpenCreateProject,
     OpenEditProject(String),
     CloseCreateProject,
+    /// Esc on a changed form: close it but keep it for the next open.
+    ParkCreateProject,
     CreateProjectSubmit(CreateProjectSpec),
 }
 
@@ -51,6 +53,8 @@ pub enum Mode {
 pub struct App {
     pub text_area: std::cell::Cell<ratatui::layout::Rect>,
     pub mode: Mode,
+    /// A changed new/edit project form closed with Esc; the next open of it continues here.
+    parked: Option<CreateProjectState>,
     pub workspace: WorkspaceState,
     pub theme: UiTheme,
     pub message: String,
@@ -63,10 +67,20 @@ pub struct App {
 }
 
 impl App {
+    /// The kept form for a new project (`None`) or for editing `slug`, if there is one.
+    fn unpark(&mut self, slug: Option<&str>) -> Option<CreateProjectState> {
+        if self.parked.as_ref()?.edit_slug() != slug {
+            return None;
+        }
+        self.message = "Your unsaved form is back · [q] discards it".into();
+        self.parked.take()
+    }
+
     pub fn new(root: PathBuf) -> Result<Self> {
         let theme = UiTheme::load(&root);
         Ok(Self {
             mode: Mode::Workspace,
+            parked: None,
             workspace: WorkspaceState::load(root)?,
             theme,
             message: WorkspaceState::help().into(),
@@ -247,6 +261,10 @@ impl App {
                 Effect::None
             }
             Effect::OpenEditProject(slug) => {
+                if let Some(state) = self.unpark(Some(&slug)) {
+                    self.mode = Mode::CreateProject(state);
+                    return Ok(Effect::None);
+                }
                 match CreateProjectState::edit(self.root(), &slug) {
                     Ok(state) => {
                         self.mode = Mode::CreateProject(state);
@@ -257,8 +275,22 @@ impl App {
                 Effect::None
             }
             Effect::OpenCreateProject => {
-                self.mode = Mode::CreateProject(CreateProjectState::new());
-                self.message = "Fill in project details.".into();
+                self.mode =
+                    Mode::CreateProject(self.unpark(None).unwrap_or_else(CreateProjectState::new));
+                if !self.message.starts_with("Your unsaved") {
+                    self.message = "Fill in project details.".into();
+                }
+                Effect::None
+            }
+            Effect::ParkCreateProject => {
+                if let Mode::CreateProject(state) =
+                    std::mem::replace(&mut self.mode, Mode::Workspace)
+                {
+                    self.parked = Some(state);
+                }
+                self.message =
+                    "Form kept · it comes back when you open it again ([q] in the form discards)"
+                        .into();
                 Effect::None
             }
             Effect::CloseCreateProject => {
@@ -299,6 +331,7 @@ impl App {
             theme: UiTheme::load(workspace.root()),
             workspace,
             mode: Mode::Workspace,
+            parked: None,
             message: String::new(),
             show_help: false,
             details: Details::default(),
@@ -479,5 +512,30 @@ mod tests {
         }
         assert!(!app.details.open);
         assert!(matches!(app.mode, Mode::CreateProject(_)));
+    }
+
+    #[test]
+    fn esc_keeps_a_changed_new_project_form_for_the_next_open() {
+        let mut app = App::fixture();
+        app.apply_local_effect(Effect::OpenCreateProject).unwrap();
+        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
+            .unwrap();
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            .unwrap();
+        assert!(matches!(app.mode, Mode::Workspace));
+        app.apply_local_effect(Effect::OpenEditProject("other".into()))
+            .unwrap();
+        assert!(
+            app.parked.is_some(),
+            "an edit form does not take the new-project draft"
+        );
+        app.mode = Mode::Workspace;
+        app.apply_local_effect(Effect::OpenCreateProject).unwrap();
+        let Mode::CreateProject(form) = &app.mode else {
+            panic!("form not open")
+        };
+        assert_eq!(form.edit_slug(), None);
+        assert!(app.message.starts_with("Your unsaved"), "{}", app.message);
+        assert!(app.parked.is_none());
     }
 }

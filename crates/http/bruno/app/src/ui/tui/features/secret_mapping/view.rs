@@ -79,7 +79,7 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &mut State) -> Rect
             if state.rows.is_empty() {
                 "No variables found in this collection."
             } else {
-                "Nothing matches. [Esc] in the filter clears it; [Tab] shows all."
+                "Nothing matches. [Ctrl+c] in the filter clears it; [Tab] shows all."
             },
             theme.muted(),
         ))]
@@ -118,12 +118,16 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &mut State) -> Rect
         Step::List => {
             "[Enter] map • [d] unmap • [u]ndo • [/] filter • [Tab] unmapped • [ ] env • [q] close"
         }
-        Step::Filter => "Filter • type to narrow • [Enter] keep • [Esc] clear",
-        Step::Source { .. } => "Source • [j/k] move • [Enter] choose • [Esc] back",
-        Step::Keys { .. } => {
-            "Key • type to filter • [↑/↓] or [Ctrl-n/p] move • [Enter] choose • [Esc] back"
+        Step::Filter => {
+            "Filter • type to narrow • [Enter] keep • [Ctrl+c] clear • [Esc] close (kept)"
         }
-        Step::Input { .. } => "[Enter] save • [Esc] back",
+        Step::Source { .. } => {
+            "Source • [j/k] move • [Enter] choose • [q] back • [Esc] close (kept)"
+        }
+        Step::Keys { .. } => {
+            "Key • type to filter • [↑/↓] or [Ctrl-n/p] move • [Enter] choose • [Ctrl+c] back • [Esc] close (kept)"
+        }
+        Step::Input { .. } => "[Enter] save • [Ctrl+c] back • [Esc] close (kept)",
     };
     frame.render_widget(
         Paragraph::new(help)

@@ -107,7 +107,7 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &mut State) -> Rect
     );
 
     let help = if state.editing {
-        "Var edit • [Enter] save to active environment • [Esc] cancel"
+        "Var edit • [Enter] save to active environment • [Ctrl+c] cancel • [Esc] close (kept)"
     } else {
         "Vars • [j/k] move • [Enter/e]dit • [q/Esc] close"
     };
