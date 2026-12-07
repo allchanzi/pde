@@ -289,7 +289,10 @@ impl App {
                     self.save_store();
                 }
                 self.overlays.pop();
-                self.say("Draft kept · it comes back when you open this again", Tone::Good);
+                self.say(
+                    "Draft kept · it comes back when you open this again",
+                    Tone::Good,
+                );
             }
             FormEvent::RequestReview => match view.form.spec.review.clone() {
                 Some(review) => {
