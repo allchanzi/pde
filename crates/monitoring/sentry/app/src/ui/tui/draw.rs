@@ -559,8 +559,8 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
 }
 
 fn hints_text(app: &App) -> String {
-    if app.form.is_some() {
-        return "[Tab] Next field  [Esc] Leave field / close  [Enter] on a button acts".into();
+    if let Some(form) = &app.form {
+        return form.hint().into();
     }
     if app.search_input.is_some() {
         return "[Enter] Keep search  [Esc] Cancel".into();
