@@ -71,9 +71,9 @@ impl CreateProjectState {
         }
         if let Some(picker) = &self.new_pane_picker {
             return if picker.search.input().is_some() {
-                "Type search • [Enter] find • [Esc] cancel search"
+                "Type search • [Enter] find • [Esc] close"
             } else {
-                "[Enter] add preset • [j/k/↑/↓] select • [/] search • [n/N] matches • [Esc] back • [?] help"
+                "[Enter] add preset • [j/k/↑/↓] select • [/] search • [n/N] matches • [Esc] close • [?] help"
             };
         }
         if let Some(finder) = &self.finder {
@@ -103,7 +103,7 @@ impl CreateProjectState {
                 Line::from(Span::styled("Finder", theme.help_title())),
                 theme.shortcut_line(self.footer_help()),
                 theme.shortcut_line("[/] search names (smartcase); [n/N] visits matches and wraps."),
-                theme.shortcut_line("[Esc] leaves search first, then closes the picker unchanged."),
+                theme.shortcut_line("[Esc] closes the picker unchanged, also while typing a search."),
             ];
         }
         if self.new_pane_picker.is_some() {
@@ -112,7 +112,7 @@ impl CreateProjectState {
                 theme.shortcut_line(self.footer_help()),
                 theme.shortcut_line("[/] search preset names and descriptions; [Enter] finds a match."),
                 theme.shortcut_line("Search uses smartcase; [n/N] visits matches and wraps at either end."),
-                theme.shortcut_line("[Esc] leaves search first, then closes the picker."),
+                theme.shortcut_line("[Esc] closes the picker, also while typing a search."),
                 theme.shortcut_line("Outside search, a preset's shortcut adds it immediately."),
             ];
         }

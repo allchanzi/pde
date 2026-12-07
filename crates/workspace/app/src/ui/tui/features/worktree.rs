@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn search_keys_do_not_close_the_picker_or_toggle_help_and_esc_stays_local() {
+    fn search_keys_do_not_close_the_picker_or_toggle_help_and_one_esc_closes() {
         let mut state = WorktreeState::fixture(false);
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         state.handle_key(key(KeyCode::Char('j'))).unwrap();
@@ -314,10 +314,6 @@ mod tests {
             );
         }
         assert_eq!(state.status_label(), "SEARCH");
-        assert_eq!(state.handle_key(key(KeyCode::Esc)).unwrap(), Effect::None);
-        assert_eq!(state.status_label(), "NORMAL");
-        state.handle_key(key(KeyCode::Char('g'))).unwrap();
-        assert_eq!(state.branch(), "feature/one", "search cancels a pending g");
         assert_eq!(
             state.handle_key(key(KeyCode::Esc)).unwrap(),
             Effect::CloseCreateProject
@@ -348,7 +344,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(text.contains("/missing"), "{text}");
-        assert!(text.contains("[Esc] cancel search"), "{text}");
+        assert!(text.contains("[Esc] close"), "{text}");
         state
             .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();

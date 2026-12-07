@@ -1259,13 +1259,11 @@ impl App {
                 let visible = palette.visible();
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                 match key.code {
+                    // One Esc closes, also while typing; Tab switches typing and browsing.
                     KeyCode::Esc => {
-                        if !palette.browse && !palette.input.value().is_empty() {
-                            palette.browse = true;
-                        } else {
-                            self.overlays.pop();
-                        }
+                        self.overlays.pop();
                     }
+                    KeyCode::Tab => palette.browse = !palette.browse,
                     KeyCode::Up => palette.selected = palette.selected.saturating_sub(1),
                     KeyCode::Down => {
                         palette.selected =
@@ -1381,7 +1379,7 @@ impl App {
         let lines = vec![
             TextLine::tone("Filter form", Tone::Heading),
             TextLine::new("  Tab / Shift+Tab   next / previous field or button"),
-            TextLine::new("  text field        typing is text (INSERT); Esc returns to FILTER"),
+            TextLine::new("  text field        typing is text (INSERT); Ctrl+C returns to FILTER"),
             TextLine::new("  Enter in text     next field; i or Enter edits again"),
             TextLine::new(
                 "  choice            Enter opens the list, j/k choose, Enter confirms; h/l cycle",
@@ -1395,7 +1393,7 @@ impl App {
                 "  [Save as]         save these filters under a name (same name updates)",
             ),
             TextLine::new("  [Delete]          delete the template picked in Template"),
-            TextLine::new("  Esc / q in FILTER close and discard the draft"),
+            TextLine::new("  Esc               close and discard the draft (q too in FILTER)"),
             TextLine::blank(),
             TextLine::tone(
                 "Esc, ? or q close this help and return to the same field",
@@ -1416,16 +1414,16 @@ impl App {
             hints.push(match top {
                 Overlay::Text { .. } => "[j/k] Scroll  [Esc] Close".into(),
                 Overlay::Palette(p) if p.browse => {
-                    "[j/k] Move  [Enter] Run  [/] Edit  [?] Help  [Esc] Close".into()
+                    "[j/k] Move  [Enter] Run  [/ Tab] Edit  [?] Help  [Esc] Close".into()
                 }
                 Overlay::Palette(_) => {
-                    "Type to filter  [↑/↓] Move  [Enter] Run  [Esc] Browse/close".into()
+                    "Type to filter  [↑/↓] Move  [Tab] Browse  [Enter] Run  [Esc] Close".into()
                 }
                 Overlay::Filter { form, .. } if form.naming.is_some() => {
                     "Type template name  [Enter] Save  [Esc] Cancel".into()
                 }
                 Overlay::Filter { form, .. } if form.inserting => {
-                    "Typing is text  [Tab] Next  [Enter] Next field  [Esc] Leave field".into()
+                    "Typing is text  [Tab] Next  [Enter] Next field  [Esc] Close".into()
                 }
                 Overlay::Filter { .. } => {
                     "[Tab] Next  [Enter] Choose/press  [h/l] Cycle  [?] Help  [Esc] Discard".into()

@@ -282,7 +282,7 @@ pub(crate) mod help {
     pub(crate) const HELP_SCROLLABLE_CONTEXT_TOPIC: &str =
         " Help · scrollable · {context} / {topic} ";
     pub(crate) const SEARCH_INPUT_ENTER_FIND_ESC: &str =
-        "Search: {input}▏ · Enter find · Esc cancel";
+        "Search: {input}▏ · Enter find · Esc close help";
     pub(crate) const CLOSE_HELP_HINT: &str = "[{help}] Close help";
     pub(crate) const OPEN_PROJECT: &str = "Open project";
     pub(crate) const ASSISTANT_INPUT: &str = "Assistant input";
@@ -344,7 +344,7 @@ pub(crate) mod help {
     pub(crate) const EDIT_THE_CURRENT_PATH_WITH: &str = "Edit the current path with Left/Right, Home/End, Backspace or Delete; paste inserts at the cursor. Enter applies; Esc discards.";
     pub(crate) const TAB_ARROWS_SELECT_ENTER_CHANGES: &str = "Tab/arrows select; Enter changes the draft; select Apply to save, including profile changes. Esc discards. Locked permissions require a new session.";
     pub(crate) const MAP_KEYS: &str = "h/j/k/l or arrows select by position; Tab/Shift+Tab step through objects; 1 map, 2 details; i opens the selected agent's chat; c lists connections; t shows or hides tools; x expands children (on a tool: every tool on its own card); / finds a name.";
-    pub(crate) const SEARCH_TYPE_OR_BACKSPACE_TO: &str = "SEARCH: type or Backspace to edit the filter; arrows select, Enter runs a match. Esc with a query enters BROWSE. BROWSE: / edits the filter, j/k selects, Esc closes. Empty results cannot run an action.";
+    pub(crate) const SEARCH_TYPE_OR_BACKSPACE_TO: &str = "SEARCH: type or Backspace to edit the filter; arrows select, Enter runs a match. j/k selects; Esc closes, also while typing. Empty results cannot run an action.";
     pub(crate) const TAB_SHIFT_TAB_AND_UP: &str = "Tab/Shift+Tab and Up/Down follow screen order: Assistant → Start → Change project → Settings → Check CLI → Design workflow. j/k work like Down/Up; Left/Right (h/l) changes the provider only on Assistant. Start is focused initially.";
     pub(crate) const CLOSE_THIS_DIALOG_BEFORE_OPENING: &str =
         "Close this dialog before opening Actions.";

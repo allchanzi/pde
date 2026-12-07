@@ -179,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn preset_search_esc_keeps_the_picker_open_and_descriptions_are_searchable() {
+    fn preset_search_esc_closes_the_picker_and_descriptions_are_searchable() {
         let mut state = CreateProjectState::new();
         state.available_full_development = true;
         state.field = Field::Layout;
@@ -195,7 +195,11 @@ mod tests {
             Some("jq? /")
         );
         assert_eq!(state.handle_new_pane_picker_key(KeyCode::Esc), Effect::None);
-        assert!(state.new_pane_picker.is_some());
+        assert!(
+            state.new_pane_picker.is_none(),
+            "one Esc closes, even while typing"
+        );
+        state.open_new_pane_picker();
         for character in "/tabs by role".chars() {
             state.handle_new_pane_picker_key(KeyCode::Char(character));
         }

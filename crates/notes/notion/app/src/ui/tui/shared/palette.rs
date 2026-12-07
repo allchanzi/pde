@@ -15,8 +15,8 @@ pub enum Outcome<A> {
     Run(A),
 }
 
-/// Searchable list of every Space action. Opens in SEARCH; Esc with a query
-/// switches to BROWSE, where `j/k` move and `/` edits again.
+/// Searchable list of every Space action. Opens in SEARCH; Tab switches to BROWSE,
+/// where `j/k` move and `/` or Tab edit again. Esc closes from either.
 pub struct Palette<A> {
     items: Vec<(String, &'static str, A)>,
     input: LineInput,
@@ -58,7 +58,7 @@ impl<A: Clone> Palette<A> {
         if self.browsing {
             match key.code {
                 KeyCode::Esc => return Outcome::Close,
-                KeyCode::Char('/') => self.browsing = false,
+                KeyCode::Char('/') | KeyCode::Tab => self.browsing = false,
                 _ => {
                     if let NavStep::Move(nav) = self.nav.press(key) {
                         self.cursor.nav(nav, len);
@@ -68,8 +68,8 @@ impl<A: Clone> Palette<A> {
             return Outcome::Keep;
         }
         match key.code {
-            KeyCode::Esc if self.input.text.is_empty() => return Outcome::Close,
-            KeyCode::Esc => self.browsing = true,
+            KeyCode::Esc => return Outcome::Close,
+            KeyCode::Tab => self.browsing = true,
             KeyCode::Up => self.cursor.nav(tuikit::Nav::Up, len),
             KeyCode::Down => self.cursor.nav(tuikit::Nav::Down, len),
             _ => {
@@ -127,5 +127,28 @@ impl<A: Clone> Palette<A> {
         };
         frame.render_widget(Paragraph::new(lines), body);
         inner
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyModifiers;
+
+    fn press(p: &mut Palette<u8>, code: KeyCode) -> Outcome<u8> {
+        p.key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn one_esc_closes_while_typing_or_browsing() {
+        let mut p = Palette::new(vec![("Resolve".into(), "", 1), ("Refresh".into(), "", 2)]);
+        press(&mut p, KeyCode::Char('r'));
+        assert!(matches!(press(&mut p, KeyCode::Esc), Outcome::Close));
+        press(&mut p, KeyCode::Tab);
+        assert!(p.browsing);
+        press(&mut p, KeyCode::Char('/'));
+        assert!(!p.browsing);
+        press(&mut p, KeyCode::Tab);
+        assert!(matches!(press(&mut p, KeyCode::Esc), Outcome::Close));
     }
 }
