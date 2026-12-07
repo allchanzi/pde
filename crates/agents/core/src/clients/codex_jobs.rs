@@ -5,6 +5,7 @@
 //! item, `turn.completed`, `turn.failed`, `error`), `--output-schema` sets the
 //! final response shape and `-` reads the prompt from stdin.
 use super::{
+    Client,
     codex::Codex,
     jobs::{JobClient, JobStream, clip},
 };
@@ -196,6 +197,33 @@ attempt seen in the stream or log voids the check. Input: frozen document, froze
     fn args(&self, request: &JobRequest) -> Result<Vec<String>, String> {
         Ok(args(request))
     }
+    fn upstream(&self, home: Option<&Path>) -> Option<String> {
+        let home = home.map(Path::to_path_buf).or_else(|| Client::home(self))?;
+        let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
+        // A user-chosen endpoint is left alone rather than guessed.
+        if config.contains("openai_base_url") || config.contains("model_provider") {
+            return None;
+        }
+        let auth = super::json_file(&home.join("auth.json"))?;
+        Some(if auth["auth_mode"] == "chatgpt" {
+            "https://chatgpt.com/backend-api/codex".into()
+        } else {
+            "https://api.openai.com/v1".into()
+        })
+    }
+    fn route(&self, url: &str, _command: &mut std::process::Command, args: &mut Vec<String>) {
+        // Before the trailing `-` that reads the prompt; uncompressed so the body is readable JSON.
+        let at = args.len().saturating_sub(1);
+        args.splice(
+            at..at,
+            [
+                "--config".into(),
+                format!("openai_base_url=\"{url}\""),
+                "--disable".into(),
+                "enable_request_compression".into(),
+            ],
+        );
+    }
     fn isolate(
         &self,
         home: &Path,
@@ -371,6 +399,46 @@ fn log_tool_attempts(log: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::clients::Provider;
+
+    #[test]
+    fn capture_follows_the_login_and_leaves_custom_endpoints_alone() {
+        let home = std::env::temp_dir().join(format!(
+            "fleetui-codex-home-{}",
+            crate::contracts::new_id().unwrap()
+        ));
+        std::fs::create_dir(&home).unwrap();
+        assert_eq!(Codex.upstream(Some(&home)), None, "no login, no capture");
+        std::fs::write(home.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+        assert_eq!(
+            Codex.upstream(Some(&home)).as_deref(),
+            Some("https://chatgpt.com/backend-api/codex")
+        );
+        std::fs::write(home.join("auth.json"), r#"{"auth_mode":"apikey"}"#).unwrap();
+        assert_eq!(
+            Codex.upstream(Some(&home)).as_deref(),
+            Some("https://api.openai.com/v1")
+        );
+        std::fs::write(home.join("config.toml"), "openai_base_url = \"http://x\"\n").unwrap();
+        assert_eq!(Codex.upstream(Some(&home)), None);
+        std::fs::remove_dir_all(home).unwrap();
+
+        let mut args = args(&JobRequest::sample(Provider::Codex, JobRole::Author));
+        Codex.route(
+            "http://127.0.0.1:9",
+            &mut std::process::Command::new("codex"),
+            &mut args,
+        );
+        assert_eq!(
+            args[args.len() - 5..],
+            [
+                "--config",
+                "openai_base_url=\"http://127.0.0.1:9\"",
+                "--disable",
+                "enable_request_compression",
+                "-"
+            ]
+        );
+    }
 
     #[test]
     fn limits_read_back_the_sandbox_and_what_is_kept() {

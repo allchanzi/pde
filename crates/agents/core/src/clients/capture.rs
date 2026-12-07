@@ -83,6 +83,13 @@ fn serve(stream: TcpStream, client: &reqwest::blocking::Client, upstream: &str, 
         return;
     };
     let result = read_request(stream).and_then(|(method, path, headers, body)| {
+        // Codex tries a websocket first and falls back to plain HTTP when refused.
+        if headers
+            .iter()
+            .any(|(n, _)| n.eq_ignore_ascii_case("upgrade"))
+        {
+            return Err("protocol upgrades are not forwarded".into());
+        }
         if method == "POST" {
             record(log, &path, &body);
         }
@@ -210,31 +217,47 @@ pub fn summary(log: &Path, limit: u64) -> Vec<String> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let mut previous: Option<(Value, Value)> = None;
+    let mut previous = None;
     for (index, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         let body = &entry["body"];
-        let tools: Vec<&str> = body["tools"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|t| t["name"].as_str())
-            .collect();
+        // Anthropic Messages: `system`, `tools`, `messages`. OpenAI Responses
+        // (Codex): `instructions`, developer items and tools inside `input`.
+        let input = body["input"].as_array().map_or(&[][..], Vec::as_slice);
+        let mut tools = Vec::new();
+        tool_names(&body["tools"], &mut tools);
+        for item in input.iter().filter(|i| i["type"] == "additional_tools") {
+            tool_names(&item["tools"], &mut tools);
+        }
+        let mut system: Vec<&str> = match &body["system"] {
+            Value::String(text) => vec![text.as_str()],
+            Value::Array(blocks) => blocks.iter().filter_map(|b| b["text"].as_str()).collect(),
+            _ => Vec::new(),
+        };
+        system.extend(body["instructions"].as_str());
+        for item in input.iter().filter(|i| i["role"] == "developer") {
+            let content = item["content"].as_array().into_iter().flatten();
+            system.extend(content.filter_map(|c| c["text"].as_str()));
+        }
+        let messages = body["messages"].as_array().map_or(input.len(), Vec::len);
         out.push(format!(
-            "Request {} · {} · {} message(s) · {} tool(s) · {}",
+            "Request {} · {} · {messages} message(s) · {} tool(s) · {}",
             index + 1,
             body["model"].as_str().unwrap_or("?"),
-            body["messages"].as_array().map_or(0, Vec::len),
             tools.len(),
             entry["path"].as_str().unwrap_or("")
         ));
-        let current = (body["system"].clone(), body["tools"].clone());
+        let current: (Vec<String>, Vec<String>) = (
+            system.into_iter().map(str::to_owned).collect(),
+            tools.into_iter().map(str::to_owned).collect(),
+        );
         if previous.as_ref() == Some(&current) {
             out.push("  Same system prompt and tools as before.".into());
             continue;
         }
+        let (system, tools) = &current;
         out.push(format!(
             "  Tools: {}",
             if tools.is_empty() {
@@ -244,17 +267,23 @@ pub fn summary(log: &Path, limit: u64) -> Vec<String> {
             }
         ));
         out.push("  System prompt:".into());
-        let system = match &body["system"] {
-            Value::String(text) => vec![text.as_str()],
-            Value::Array(blocks) => blocks.iter().filter_map(|b| b["text"].as_str()).collect(),
-            _ => Vec::new(),
-        };
         for text in system {
             out.extend(text.lines().map(|l| format!("    {l}")));
         }
         previous = Some(current);
     }
     out
+}
+
+/// Tool names, with a namespace's tools listed in its place.
+fn tool_names<'a>(tools: &'a Value, out: &mut Vec<&'a str>) {
+    for tool in tools.as_array().into_iter().flatten() {
+        if tool["tools"].is_array() {
+            tool_names(&tool["tools"], out);
+        } else if let Some(name) = tool["name"].as_str().or(tool["type"].as_str()) {
+            out.push(name);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -329,6 +358,101 @@ mod tests {
         );
         assert!(
             summary.iter().any(|l| l == "  System prompt:"),
+            "{summary:#?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn responses_requests_show_instructions_and_nested_tools() {
+        let dir = std::env::temp_dir().join(format!(
+            "fleetui-responses-{}",
+            crate::contracts::new_id().unwrap()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let log = dir.join(REQUESTS);
+        let body = serde_json::json!({"model":"gpt","input":[
+            {"type":"additional_tools","role":"developer","tools":[
+                {"type":"namespace","name":"functions","tools":[{"type":"custom","name":"exec"}]},
+                {"type":"web_search"}]},
+            {"type":"message","role":"developer","content":[{"type":"input_text","text":"You are Codex."}]},
+            {"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]});
+        record(&log, "/responses", body.to_string().as_bytes());
+        assert_eq!(
+            summary(&log, 1 << 20),
+            [
+                "Request 1 · gpt · 3 message(s) · 2 tool(s) · /responses",
+                "  Tools: exec, web_search",
+                "  System prompt:",
+                "    You are Codex.",
+            ]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn upgrades_are_refused_so_the_client_falls_back_to_http() {
+        let log = std::env::temp_dir().join("fleetui-upgrade-unused.jsonl");
+        let capture = Capture::start(upstream(), log).unwrap();
+        let mut stream = TcpStream::connect(capture.url.trim_start_matches("http://")).unwrap();
+        stream
+            .write_all(b"GET /responses HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n")
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 502"), "{answer}");
+    }
+
+    /// Live: `cargo test -p agents-core live_codex -- --ignored` (spends one small Codex turn).
+    #[test]
+    #[ignore]
+    fn live_codex_runs_through_the_capture() {
+        use crate::clients::JobClient;
+        let dir = std::env::temp_dir().join(format!(
+            "fleetui-live-{}",
+            crate::contracts::new_id().unwrap()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let log = dir.join(REQUESTS);
+        let codex = crate::clients::codex::Codex;
+        let capture = Capture::start(codex.upstream(None).unwrap(), log.clone()).unwrap();
+        let mut command = std::process::Command::new("codex");
+        let mut args: Vec<String> = [
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--sandbox",
+            "read-only",
+            "-",
+        ]
+        .map(String::from)
+        .into();
+        codex.route(&capture.url, &mut command, &mut args);
+        let mut child = command
+            .args(&args)
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"Reply with OK.")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("\"OK\""));
+        let summary = summary(&log, 8 << 20);
+        assert!(
+            summary
+                .iter()
+                .any(|l| l.starts_with("  Tools:") && l != "  Tools: none"),
+            "{summary:#?}"
+        );
+        assert!(
+            summary.iter().any(|l| l.starts_with("    You are Codex")),
             "{summary:#?}"
         );
         std::fs::remove_dir_all(dir).unwrap();

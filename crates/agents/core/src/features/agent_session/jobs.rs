@@ -273,7 +273,7 @@ pub fn run(
     if cancel.load(Ordering::SeqCst) {
         return JobOutcome::Cancelled;
     }
-    let args = match client.args(&request) {
+    let mut args = match client.args(&request) {
         Ok(args) => args,
         Err(error) => return JobOutcome::Failed(error),
     };
@@ -286,18 +286,18 @@ pub fn run(
         };
     }
     // Lives until this job's process is gone, below.
-    let _capture = match client.capture() {
-        Some((variable, default)) => {
-            let upstream = std::env::var(variable)
-                .ok()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| default.into());
+    let home = request
+        .isolated_home
+        .clone()
+        .or_else(|| request.provider.client().home());
+    let _capture = match client.upstream(home.as_deref()) {
+        Some(upstream) => {
             let log = request
                 .schema
                 .with_file_name(crate::clients::capture::REQUESTS);
             match crate::clients::capture::Capture::start(upstream, log) {
                 Ok(capture) => {
-                    command.env(variable, &capture.url);
+                    client.route(&capture.url, &mut command, &mut args);
                     Some(capture)
                 }
                 Err(error) => {
