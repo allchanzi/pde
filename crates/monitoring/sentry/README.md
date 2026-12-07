@@ -45,7 +45,7 @@ sentui orgs
 sentui projects ORG
 sentui environments ORG PROJECT
 sentui issues ORG PROJECT [--query 'is:unresolved'] [--environment E] [--period 24h] [--sort date] [--cursor C]
-sentui logs ORG PROJECT [--query 'severity:error payment'] [--environment E] [--period 24h] [--cursor C]
+sentui logs ORG PROJECT [--query 'severity:error payment'] [--text a@b.example] [--environment E] [--period 24h] [--cursor C]
 sentui open ORG ISSUE_ID          # streams the newest event, then the event list
 sentui events ORG ISSUE_ID
 sentui event ORG PROJECT EVENT_ID
@@ -75,6 +75,8 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `F` | Filters: Sentry query, environment, period, sort; in Logs the log search |
 | `Enter` / `Ctrl+F` on a choice field | Dropdown: `j/k`, `gg/G`, `/` search, `n/N`, `Enter` pick, `Esc` close (as the PDE branch picker) |
 | `F` → `Template`, `[Save as]`, `[Delete]` | Saved filters: pick one to fill the form, then `[Apply]`; kept per form (issues, log search) in the config |
+| `F` in Logs → `Text` | Text anywhere in a log line: the message and every text attribute (e.g. an e-mail in `message.parameter.*`). Sentry allows ~40 OR conditions per query, so the attributes are searched in parallel groups and merged newest first |
+| `Enter` on a log line | `[3]` loads all its attributes; rows with the searched text are highlighted, `n/N` jump |
 | `Space v l` / `Space v i` | Logs of the project (Sentry Logs) / back to issues |
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |

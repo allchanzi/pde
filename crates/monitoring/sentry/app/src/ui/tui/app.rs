@@ -81,7 +81,13 @@ pub enum Msg {
     Logs {
         seq: u64,
         append: bool,
+        /// Attribute keys a text search used, kept for its next pages.
+        keys: Option<Vec<String>>,
         res: ApiResult<(Vec<LogLine>, Option<String>)>,
+    },
+    LogItem {
+        id: String,
+        res: ApiResult<Vec<(String, String)>>,
     },
     EventIds {
         issue: String,
@@ -319,12 +325,66 @@ impl App {
             query: self.logs.query.clone(),
             ..self.filters.clone()
         };
+        let (text, known) = (self.logs.text.trim().to_owned(), self.logs.keys.clone());
         let seq = self.next_seq();
         self.logs.seq = seq;
         self.logs.loading = true;
         self.spawn(move |c| {
-            let res = core_logs::list(&c, &host, &org, &project, &filters, cursor);
-            Msg::Logs { seq, append, res }
+            if text.is_empty() {
+                let res = core_logs::list(&c, &host, &org, &project, &filters, None, cursor);
+                return Msg::Logs {
+                    seq,
+                    append,
+                    keys: None,
+                    res,
+                };
+            }
+            // A next page searches the same keys, so its per-group cursors still fit.
+            let keys = match known.filter(|_| append) {
+                Some(keys) => keys,
+                None => match core_logs::string_keys(&c, &host, &org, &project, &filters.period) {
+                    Ok(keys) => keys,
+                    Err(e) => {
+                        return Msg::Logs {
+                            seq,
+                            append,
+                            keys: None,
+                            res: Err(e),
+                        };
+                    }
+                },
+            };
+            let search = core_logs::TextSearch { text, keys };
+            let res = core_logs::list(&c, &host, &org, &project, &filters, Some(&search), cursor);
+            Msg::Logs {
+                seq,
+                append,
+                keys: Some(search.keys),
+                res,
+            }
+        });
+    }
+
+    /// Every attribute of the log line under the cursor, for `[3]`.
+    fn load_log_item(&mut self) {
+        let (Some(scope), Some(line)) = (&self.scope, self.logs.current()) else {
+            return;
+        };
+        let id = field(line, "sentry.item_id");
+        if self.logs.item.as_ref().is_some_and(|(i, _)| *i == id) {
+            return;
+        }
+        let (org, project, host, line) = (
+            scope.org.clone(),
+            scope.project.slug.clone(),
+            self.host.clone(),
+            line.clone(),
+        );
+        self.logs.item = None;
+        self.logs.item_loading = true;
+        self.spawn(move |c| Msg::LogItem {
+            id,
+            res: core_logs::attributes(&c, &host, &org, &project, &line),
         });
     }
 
@@ -445,8 +505,14 @@ impl App {
                 }
             }
             Msg::Issues { .. } => {}
-            Msg::Logs { seq, append, res } if seq == self.logs.seq => {
+            Msg::Logs {
+                seq,
+                append,
+                keys,
+                res,
+            } if seq == self.logs.seq => {
                 self.logs.loading = false;
+                self.logs.keys = keys;
                 match res {
                     Ok((items, next)) => {
                         self.logs.error = None;
@@ -466,6 +532,29 @@ impl App {
                 }
             }
             Msg::Logs { .. } => {}
+            Msg::LogItem { id, res } => {
+                let current = self.logs.current().map(|l| field(l, "sentry.item_id"));
+                if current.as_deref() != Some(id.as_str()) {
+                    return; // the cursor moved on before it arrived
+                }
+                self.logs.item_loading = false;
+                match res {
+                    Ok(attrs) => {
+                        self.logs.item = Some((id, attrs));
+                        self.preview.reset();
+                        // Land on the first row with the searched text.
+                        let query = self.search[2].clone();
+                        let rows = self.logs.detail_rows();
+                        if let Some(i) = rows
+                            .iter()
+                            .position(|r| !query.is_empty() && smart_contains(r, &query))
+                        {
+                            self.preview.index = i;
+                        }
+                    }
+                    Err(e) => self.say(format!("Log line: {e}"), Tone::Error),
+                }
+            }
             Msg::EventIds { issue, res } => {
                 let Some(detail) = self.detail.as_mut().filter(|d| d.issue.id == issue) else {
                     return;
@@ -838,6 +927,10 @@ impl App {
                     self.load_logs(true);
                 } else if self.logs.current().is_some() {
                     self.focus = 2;
+                    if !self.logs.text.trim().is_empty() {
+                        self.search[2] = self.logs.text.trim().to_owned();
+                    }
+                    self.load_log_item();
                 }
             }
             1 => {
@@ -1106,18 +1199,20 @@ impl App {
         ];
         let target = format!("{} / {}", scope.org.slug, scope.project.slug);
         if self.view_logs {
-            // Query, environment and period only: logs are always newest first.
+            // Text, query, environment and period: logs are always newest first.
             let mut fields: Vec<Field> = fields.into_iter().take(3).collect();
             fields[0] = Field::text("Query", self.logs.query.clone());
+            fields.insert(0, Field::text("Text", self.logs.text.clone()));
             let mut form = Form::new(
                 "Search logs",
                 target,
                 fields,
                 vec!["Cancel", "Clear", "Apply"],
             )
-            .focus_field(field.min(2))
+            // `field` counts issue filters: Environment is 1 there, 2 here.
+            .focus_field(if field == 0 { 0 } else { field + 1 })
             .with_templates(self.saved_templates("Search logs"));
-            form.note = "Sentry search, e.g. severity:error payment".into();
+            form.note = "Text: anywhere in the line (message and every attribute), e.g. an e-mail\nQuery: Sentry search, e.g. severity:error".into();
             self.form = Some(form);
             return;
         }
@@ -1191,14 +1286,16 @@ impl App {
             FormOutcome::Button("Clear") if self.view_logs => {
                 self.form = None;
                 self.logs.query.clear();
+                self.logs.text.clear();
                 self.apply_filters();
             }
             FormOutcome::Button(_) if self.view_logs => {
                 let form = self.form.take().expect("open");
-                self.logs.query = form.value(0).trim().to_owned();
-                let env = form.value(1);
+                self.logs.text = form.value(0).trim().to_owned();
+                self.logs.query = form.value(1).trim().to_owned();
+                let env = form.value(2);
                 self.filters.environment = (env != ALL_ENVIRONMENTS).then_some(env);
-                self.filters.period = form.value(2);
+                self.filters.period = form.value(3);
                 self.apply_filters();
             }
             FormOutcome::Button("Clear") => {
