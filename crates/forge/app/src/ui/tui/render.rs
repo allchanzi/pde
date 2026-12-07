@@ -1243,7 +1243,10 @@ fn draw_palette(frame: &mut TermFrame<'_>, area: Rect, palette: &super::overlay:
 }
 
 fn draw_form(frame: &mut TermFrame<'_>, area: Rect, form: &FilterForm) -> Rect {
-    let height = form.draft.fields.len() as u16 + 7;
+    let height = form.draft.fields.len() as u16
+        + 7
+        + u16::from(form.naming.is_some())
+        + u16::from(form.note.is_some());
     let rect = centered(area, 68, height);
     frame.render_widget(Clear, rect);
     let block = overlay_block(&format!(" {} ", form.title));
@@ -1308,7 +1311,7 @@ fn draw_form(frame: &mut TermFrame<'_>, area: Rect, form: &FilterForm) -> Rect {
     }
     lines.push(Line::from(""));
     let mut buttons = vec![Span::raw("  ")];
-    for (n, name) in FilterForm::buttons().iter().enumerate() {
+    for (n, name) in form.buttons().iter().enumerate() {
         let focused = form.focus == form.draft.fields.len() + n;
         let style = if focused {
             Style::new().fg(BASE).bg(CYAN).add_modifier(Modifier::BOLD)
@@ -1319,6 +1322,21 @@ fn draw_form(frame: &mut TermFrame<'_>, area: Rect, form: &FilterForm) -> Rect {
         buttons.push(Span::raw("   "));
     }
     lines.push(Line::from(buttons));
+    if let Some(input) = &form.naming {
+        let (shown, cursor) = input.view(w.saturating_sub(12).max(1));
+        cursor_at = None;
+        frame.set_cursor_position(Position::new(
+            inner.x + 10 + cursor as u16,
+            inner.y + lines.len() as u16,
+        ));
+        lines.push(Line::from(vec![
+            Span::styled("Save as   ", Style::new().fg(BLUE)),
+            Span::styled(shown, theme::selected()),
+        ]));
+    }
+    if let Some(note) = &form.note {
+        lines.push(Line::styled(fit(note, w), Style::new().fg(YELLOW)));
+    }
     if form.is_dirty() {
         lines.push(Line::styled(
             "Changed · applies only with [Apply]",

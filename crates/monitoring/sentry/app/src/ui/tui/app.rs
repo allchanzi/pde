@@ -19,7 +19,7 @@ use sentry_core::logs::{LogLine, field};
 use sentry_core::sentry::{ApiResult, Client, Environment, Issue, Org, Project};
 use sentry_core::{context, event as core_event, issues as core_issues, logs as core_logs};
 
-use crate::ui::tui::shared::form::{Field, Form, Outcome as FormOutcome};
+use crate::ui::tui::shared::form::{Field, Form, Outcome as FormOutcome, Templates};
 use crate::ui::tui::shared::input::LineInput;
 use crate::ui::tui::shared::leader::{Def, act, group, keymap, palette_label};
 use crate::ui::tui::shared::palette::{Outcome as PaletteOutcome, Palette};
@@ -1115,15 +1115,37 @@ impl App {
                 fields,
                 vec!["Cancel", "Clear", "Apply"],
             )
-            .focus_field(field.min(2));
+            .focus_field(field.min(2))
+            .with_templates(self.saved_templates("Search logs"));
             form.note = "Sentry search, e.g. severity:error payment".into();
             self.form = Some(form);
             return;
         }
         let mut form = Form::new("Filters", target, fields, vec!["Cancel", "Clear", "Apply"])
-            .focus_field(field);
+            .focus_field(field)
+            .with_templates(self.saved_templates("Filters"));
         form.note = self.compose_note(&form);
         self.form = Some(form);
+    }
+
+    fn saved_templates(&self, form: &str) -> Templates {
+        self.config
+            .filter_templates
+            .get(form)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Persist the templates of the open form; the form already says what changed.
+    fn save_templates(&mut self) {
+        let Some(form) = &self.form else { return };
+        let templates = form.templates().cloned().unwrap_or_default();
+        self.config
+            .filter_templates
+            .insert(form.title.clone(), templates);
+        if let Err(e) = config::save(&self.config) {
+            self.say(format!("Could not save template: {e}"), Tone::Error);
+        }
     }
 
     fn form_filters(form: &Form) -> Filters {
@@ -1158,6 +1180,7 @@ impl App {
         };
         let outcome = form.key(key);
         match outcome {
+            FormOutcome::Templates => self.save_templates(),
             FormOutcome::Keep if self.view_logs => {}
             FormOutcome::Keep => {
                 let form = self.form.as_ref().expect("open");

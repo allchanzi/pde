@@ -73,6 +73,9 @@ pub struct Config {
     /// Command with `{file}` and `{line}`; defaults to $VISUAL/$EDITOR.
     #[serde(default)]
     pub editor_command: Option<String>,
+    /// Form title -> template name -> field label -> value.
+    #[serde(default)]
+    pub filter_templates: BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -27,6 +27,8 @@ pub struct Store {
     pub engine: Option<String>,
     /// Repository (`host/path`) → local path created by a clone.
     pub local_paths: BTreeMap<String, String>,
+    /// Filter form title -> template name -> field key -> value.
+    pub filter_templates: BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>,
 }
 
 /// A write that had started; on the next start it is shown as unverified.

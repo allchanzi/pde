@@ -57,6 +57,12 @@ pub struct State {
     pub pinned: Vec<Ref>,
     #[serde(default)]
     pub recent: Vec<Ref>,
+    /// Data source ID -> filter template name -> field label -> value.
+    #[serde(default)]
+    pub filter_templates: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >,
 }
 
 /// A broken file is reported, not replaced, so saving cannot wipe it.
