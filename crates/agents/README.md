@@ -80,10 +80,13 @@ name; it may also set the default team with `author`, `planner`,
 }
 ```
 
-In the Jobs and Tasks views, `i` shows what a job sent to the model: for Claude
-jobs also the exact API requests (system prompt, tool list), recorded by a
-loopback proxy into the job's `requests.jsonl` without headers. Codex jobs are
-not captured yet.
+In the Jobs and Tasks views, `i` shows what a job sent to the model, including the
+exact API requests (system prompt, tool list), recorded by a loopback proxy into
+the job's `requests.jsonl` without headers. Claude is pointed at it with
+`ANTHROPIC_BASE_URL`; Codex with `--config openai_base_url=…` and request
+compression off, and its websocket attempt is refused so it uses plain HTTP.
+Codex is not captured when its `config.toml` sets its own `openai_base_url` or
+`model_provider`.
 
 `o` on a finished author job (Jobs) or task (Tasks) continues its conversation
 in the agent terminal, in the directory it ran in (the project or the task's

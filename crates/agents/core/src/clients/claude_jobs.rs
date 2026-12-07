@@ -15,6 +15,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Claude Code reads its API address from this variable.
+const BASE_URL: &str = "ANTHROPIC_BASE_URL";
+
 /// Not pre-approved with `--allowedTools`: that would also allow reading
 /// outside the working directory. Verified live: without it such reads, and an
 /// implementer's writes outside its worktree or to `.git`, are denied.
@@ -171,8 +174,16 @@ impl JobClient for Claude {
         (value["type"] == "system" && value["subtype"] == "init")
             .then(|| value["session_id"].as_str().map(str::to_owned))?
     }
-    fn capture(&self) -> Option<(&'static str, &'static str)> {
-        Some(("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+    fn upstream(&self, _home: Option<&Path>) -> Option<String> {
+        Some(
+            std::env::var(BASE_URL)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "https://api.anthropic.com".into()),
+        )
+    }
+    fn route(&self, url: &str, command: &mut std::process::Command, _args: &mut Vec<String>) {
+        command.env(BASE_URL, url);
     }
     fn transcript(&self, value: &Value, full: bool) -> Vec<String> {
         let max = |n: usize| if full { usize::MAX } else { n };

@@ -44,11 +44,13 @@ pub trait JobClient: Sync {
     fn conversation(&self, _value: &Value) -> Option<String> {
         None
     }
-    /// The variable that points the CLI at its API, and the API it uses
-    /// without one, when its requests can pass through the capture proxy.
-    fn capture(&self) -> Option<(&'static str, &'static str)> {
+    /// The API this CLI calls, when its requests can pass through the capture
+    /// proxy; `home` is the configuration directory the job runs with.
+    fn upstream(&self, _home: Option<&Path>) -> Option<String> {
         None
     }
+    /// Point the CLI at the capture proxy listening on `url`.
+    fn route(&self, _url: &str, _command: &mut std::process::Command, _args: &mut Vec<String>) {}
 }
 
 /// File next to a job's schema that keeps its raw JSONL stream.
