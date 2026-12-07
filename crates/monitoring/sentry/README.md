@@ -77,7 +77,7 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `F` → `Template`, `[Save as]`, `[Delete]` | Saved filters: pick one to fill the form, then `[Apply]`; kept per form (issues, log search) in the config |
 | `F` in Logs → `Text` | Text anywhere in a log line: the message and every text attribute (e.g. an e-mail in `message.parameter.*`). Sentry allows ~40 OR conditions per query, so the attributes are searched in parallel groups and merged newest first |
 | `Enter` on a log line | `[3]` loads all its attributes; rows with the searched text are highlighted, `n/N` jump |
-| `Space v l` / `Space v i` | Logs of the project (Sentry Logs) / back to issues |
+| `[` / `]`, `Space v l` / `Space v i` | Switch `[2]` between Issues and Logs; its title shows both, the active one underlined (as gtui's tabs) |
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |

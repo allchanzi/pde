@@ -850,6 +850,18 @@ impl App {
             KeyCode::Char('o') => return self.run(Action::OpenWeb),
             KeyCode::Char('y') => return self.run(Action::Yank),
             KeyCode::Char('e') => return self.run(Action::Editor),
+            // Switch the view of [2] between Issues and Logs, like gtui's tabs.
+            KeyCode::Char('[' | ']') => {
+                let action = if self.view_logs {
+                    Action::Issues
+                } else {
+                    Action::Logs
+                };
+                let focus = self.focus;
+                self.run(action);
+                // Stay in [3] when switching from there; [1] is not affected.
+                self.focus = if focus == 0 { 0 } else { focus.max(1) };
+            }
             KeyCode::Char('J') => self.step_event(1),
             KeyCode::Char('K') => self.step_event(-1),
             KeyCode::Enter => self.enter(),
@@ -1448,7 +1460,8 @@ impl App {
             "  [r]efresh  [F] filters  [o]pen web  [y]ank".into(),
             "  [e]ditor  open the LOCAL frame under the cursor".into(),
             "  J/K  older / newer event of the opened issue".into(),
-            "  Space v l  logs of the project; [F] searches them in Sentry, / in loaded".into(),
+            "  [ ]  Issues / Logs view of [2] (also Space v i, Space v l)".into(),
+            "  in Logs: [F] searches in Sentry (Text: anywhere in the line), / in loaded".into(),
             String::new(),
             "Space menu".into(),
         ];
@@ -1481,6 +1494,7 @@ impl App {
 fn is_action_key(key: KeyEvent) -> bool {
     matches!(
         key.code,
-        KeyCode::Char('s' | 'r' | 'o' | 'e' | 'y' | 'q' | 'F' | 'J' | 'K') | KeyCode::Enter
+        KeyCode::Char('s' | 'r' | 'o' | 'e' | 'y' | 'q' | 'F' | 'J' | 'K' | '[' | ']')
+            | KeyCode::Enter
     )
 }

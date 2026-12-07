@@ -219,8 +219,30 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
         style = style.add_modifier(Modifier::BOLD);
     }
     let block = Block::bordered()
-        .title(format!(" {marker}[{}] {title} ", panel + 1))
-        .title_style(style)
+        .title(if panel == 1 {
+            // `[2]` names both views, as gtui names its tabs; `[`/`]` switch.
+            let tab = |name: &'static str, active: bool| {
+                if active {
+                    Span::styled(
+                        name,
+                        Style::new()
+                            .fg(theme::CYAN)
+                            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+                    )
+                } else {
+                    Span::styled(name, theme::muted())
+                }
+            };
+            Line::from(vec![
+                Span::styled(format!(" {marker}[2] "), style),
+                tab("Issues", !app.view_logs),
+                Span::styled(" | ", theme::muted()),
+                tab("Logs", app.view_logs),
+                Span::styled(" ", style),
+            ])
+        } else {
+            Line::styled(format!(" {marker}[{}] {title} ", panel + 1), style)
+        })
         .border_style(Style::new().fg(color));
     let inner = block.inner(rect);
     if focused {
@@ -570,7 +592,7 @@ fn hints_text(app: &App) -> String {
         _ => "re[s]olve",
     };
     if app.view_logs && app.focus > 0 {
-        return "[Enter] Line / load more  [F] Search logs  [/] Find loaded  [r]efresh  [y]ank message  [Space] menu  [?] Help".into();
+        return "[Enter] Line / load more  [F] Search logs  [ ] Issues  [/] Find loaded  [r]efresh  [y]ank message  [Space] menu  [?] Help".into();
     }
     match (app.focus, &app.detail) {
         (0, _) => "[Enter] Open  [r]efresh  [F] Filters  [Space] menu  [?] Help".into(),
@@ -578,7 +600,7 @@ fn hints_text(app: &App) -> String {
             "[Enter] Toggle  [e]ditor  [J/K] Event  {resolve}  [y]ank  [o]pen web  [Space] menu  [?] Help"
         ),
         _ => format!(
-            "[Enter] Details  {resolve}  [o]pen web  [y]ank  [F] Filters  [Space] menu  [?] Help"
+            "[Enter] Details  {resolve}  [o]pen web  [y]ank  [F] Filters  [ ] Logs  [Space] menu  [?] Help"
         ),
     }
 }
