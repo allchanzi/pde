@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn esc_closes_a_clean_form_and_asks_before_discarding_changes() {
+    fn esc_closes_at_once_keeping_changes_and_q_asks_before_discarding() {
         let mut state = CreateProjectState::new();
         let press = |state: &mut CreateProjectState, code| {
             state
@@ -430,15 +430,14 @@ mod tests {
         };
         assert_eq!(press(&mut state, KeyCode::Esc), Effect::CloseCreateProject);
         press(&mut state, KeyCode::Char('x'));
-        assert_eq!(press(&mut state, KeyCode::Esc), Effect::None);
+        assert_eq!(press(&mut state, KeyCode::Esc), Effect::ParkCreateProject);
+        assert_eq!(state.name, "x");
+        // Outside text fields q discards, after a confirmation.
+        state.field = Field::Multiplexer;
+        assert_eq!(press(&mut state, KeyCode::Char('q')), Effect::None);
         assert_eq!(state.status_label(), "CONFIRM");
         assert_eq!(press(&mut state, KeyCode::Char('n')), Effect::None);
-        assert_eq!(state.name, "x");
-        assert_eq!(state.status_label(), "INSERT");
-        press(&mut state, KeyCode::Esc);
-        assert_eq!(press(&mut state, KeyCode::Esc), Effect::None);
-        assert_eq!(state.confirm, ConfirmState::Editing);
-        press(&mut state, KeyCode::Esc);
+        press(&mut state, KeyCode::Char('q'));
         assert_eq!(
             press(&mut state, KeyCode::Char('y')),
             Effect::CloseCreateProject

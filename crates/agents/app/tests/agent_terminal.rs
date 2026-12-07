@@ -1063,7 +1063,8 @@ fn recorded_agent_is_visible_at_80_by_24_and_returns_to_preserved_history() {
     ui.keys(b"\t");
     ui.until("Collaborating agents");
     ui.until("child-1 · History");
-    ui.keys(b"\x1b");
+    // Backspace steps back one level; Esc would close the inspector at once.
+    ui.keys(b"\x7f");
     ui.until("TIME UTC");
     ui.keys(b"\x1b");
     ui.until(" TERMINAL ");

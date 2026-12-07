@@ -30,9 +30,6 @@ pub fn matched() -> Style {
 pub fn error() -> Style {
     Style::new().fg(RED).add_modifier(Modifier::BOLD)
 }
-pub fn warn() -> Style {
-    Style::new().fg(YELLOW)
-}
 
 pub fn whichkey() -> whichkey::Colors {
     whichkey::Colors {

@@ -87,6 +87,7 @@ fn event_loop(terminal: &mut AppTerminal, mut app: App) -> Result<()> {
                 | Effect::OpenEditProject(_)
                 | Effect::OpenCreateProject
                 | Effect::CloseCreateProject
+                | Effect::ParkCreateProject
                 | Effect::CreateProjectSubmit(_) => {}
             }
         }

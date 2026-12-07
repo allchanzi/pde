@@ -196,10 +196,11 @@ pub(crate) fn handle(nav: &mut Navigation, key: KeyEvent, _rows: u16) -> Option<
     }
     if nav.ux.setup.form.is_some() {
         if nav.vim {
-            if key.code == KeyCode::Esc
-                || (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c'))
-            {
-                if nav.ux.setup.insert {
+            let ctrl_c =
+                key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c');
+            // One Esc closes the form, also from INSERT; Ctrl+c only leaves INSERT.
+            if key.code == KeyCode::Esc || ctrl_c {
+                if nav.ux.setup.insert && ctrl_c {
                     nav.ux.setup.insert = false;
                 } else {
                     nav.close_form();

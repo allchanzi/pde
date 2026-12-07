@@ -272,13 +272,15 @@ impl App {
                 self.overlays.pop();
             }
             FormEvent::Discard => {
-                if let Some(key) = view.form.spec.draft.clone()
-                    && self.store.drafts.remove(&key).is_some()
-                {
+                let (key, dirty) = (view.form.spec.draft.clone(), view.form.is_dirty());
+                let dropped = key.is_some_and(|key| self.store.drafts.remove(&key).is_some());
+                if dropped {
                     self.save_store();
                 }
+                if dropped || dirty {
+                    self.say("Changes discarded", Tone::Muted);
+                }
                 self.overlays.pop();
-                self.say("Changes discarded", Tone::Muted);
             }
             FormEvent::SaveDraftAndClose => {
                 if let Some(key) = view.form.spec.draft.clone() {
@@ -287,7 +289,7 @@ impl App {
                     self.save_store();
                 }
                 self.overlays.pop();
-                self.say("Draft saved locally", Tone::Good);
+                self.say("Draft kept · it comes back when you open this again", Tone::Good);
             }
             FormEvent::RequestReview => match view.form.spec.review.clone() {
                 Some(review) => {
@@ -613,7 +615,7 @@ impl App {
                 "  commit button     the only key that writes; Cancel/Back are focused first",
             ),
             TextLine::new(
-                "  Esc / q in FORM   close; with changes: Keep editing / Save draft / Discard",
+                "  Esc               close at once; changes stay as a local draft. [Cancel] discards",
             ),
             TextLine::blank(),
             TextLine::tone(

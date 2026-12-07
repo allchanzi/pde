@@ -226,7 +226,7 @@ pub(crate) const MENU_NO_MATCH: &str = "No matching action";
 pub(crate) const PROJECT_FORM_TITLE: &str = " Change project ";
 pub(crate) const PROJECT_FORM_LABEL: &str = "Existing project directory:";
 pub(crate) const PROJECT_FORM_INSERT: &str =
-    "INSERT · Esc/Enter finishes editing\n←/→ Home/End Delete edit the path";
+    "INSERT · Enter/Ctrl+c finishes editing · Esc discards\n←/→ Home/End Delete edit the path";
 pub(crate) const PROJECT_FORM_NORMAL: &str =
     "NORMAL · [i] Edit · [Enter] Apply\n[Esc] Discard and return";
 pub(crate) const PROJECT_FORM_DIRECT: &str =

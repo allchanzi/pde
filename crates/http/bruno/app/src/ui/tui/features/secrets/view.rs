@@ -159,7 +159,7 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &mut State) -> Rect
             "Read-only • [j/k] move • [r]eload • [Enter] session value • [q/Esc] close".to_string()
         }
         Mode::Edit { .. } if state.is_read_only() => {
-            "Session value • not saved to the source • [Enter] set • [Esc] cancel".to_string()
+            "Session value • not saved to the source • [Enter] set • [Ctrl+c] cancel • [Esc] close (kept)".to_string()
         }
         Mode::Browse if state.delete_pending => {
             let key = state
@@ -172,7 +172,7 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &mut State) -> Rect
         Mode::Browse => {
             "Secrets • [j/k] move • [Enter/e]dit • [a]dd • [d]elete • [q/Esc] close".to_string()
         }
-        Mode::Edit { .. } => "Secret edit • [Tab] field • [Enter] save • [Esc] cancel".to_string(),
+        Mode::Edit { .. } => "Secret edit • [Tab] field • [Enter] save • [Ctrl+c] cancel • [Esc] close (kept)".to_string(),
     };
     frame.render_widget(
         Paragraph::new(help)
