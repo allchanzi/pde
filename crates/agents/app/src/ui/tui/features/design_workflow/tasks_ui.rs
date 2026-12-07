@@ -311,6 +311,9 @@ impl DesignWorkflow {
                 .collect::<Vec<_>>()
                 .join("\n"),
         );
+        if task.agent_run.is_some() {
+            lines.extend(Self::limits(&task.role, &task.args, theme));
+        }
         if let Some(run) = &task.run {
             lines.extend(self.live_transcript(run, &task.role, theme));
         }

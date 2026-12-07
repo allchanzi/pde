@@ -1192,6 +1192,11 @@ fn a_running_review_blocks_a_second_review_retry_and_author_job() {
     assert_eq!(wf.page, Page::Jobs);
     assert!(starts(&mut wf).is_empty());
     assert_eq!(workflow(&wf).attempts.len(), 1);
+    // The bar names whose controls are whose; the detail starts with the agent's limits.
+    let text = screen(&mut wf, 200, 48);
+    assert!(text.contains("Selected job:"), "{text}");
+    assert!(text.contains("Workflow:"), "{text}");
+    assert!(text.contains("Limits ·"), "{text}");
     // [i] shows the exact prompt the selected job sent, and toggles back.
     wf.key(key(KeyCode::Char('i')));
     let text = screen(&mut wf, 160, 48);

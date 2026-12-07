@@ -211,6 +211,29 @@ impl DesignWorkflow {
         lines.push(Line::from(""));
         lines
     }
+    /// What the job's agent may and may not do, read from the arguments it ran with.
+    pub(super) fn limits(role: &Role, args: &[String], theme: &Theme) -> Vec<Line<'static>> {
+        let mut lines = vec![Line::styled(
+            format!("Limits · {}", role.label()),
+            Style::new().fg(theme.blue).add_modifier(Modifier::BOLD),
+        )];
+        if args.is_empty() {
+            lines.push(Line::styled(
+                "  Shown once the job has started.",
+                Style::new().fg(theme.subtle),
+            ));
+        }
+        lines.extend(
+            role.provider()
+                .client()
+                .jobs()
+                .limits(args)
+                .into_iter()
+                .map(|l| Line::from(format!("  {l}"))),
+        );
+        lines.push(Line::from(""));
+        lines
+    }
     /// Everything Factory sent to the model for one job, and what came back to it, unshortened.
     pub(super) fn job_input(
         &self,
@@ -722,18 +745,35 @@ impl DesignWorkflow {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }
     /// The workflow steps, shown at the bottom of every view.
+    /// Steps of the whole workflow, named so they read apart from one job's actions.
     pub(super) fn step_chips(&self) -> Vec<(String, Option<Hit>)> {
-        self.bar()
+        let steps: Vec<_> = self
+            .bar()
             .into_iter()
             .enumerate()
             .map(|(index, (label, _))| (label, Some(Hit::Bar(index))))
-            .collect()
+            .collect();
+        Self::labelled("Workflow:", steps)
     }
     pub(super) fn page_chips(&self) -> Vec<(String, Option<Hit>)> {
-        self.page_buttons()
+        let buttons: Vec<_> = self
+            .page_buttons()
             .into_iter()
             .enumerate()
             .map(|(index, label)| (label, Some(Hit::PageButton(index))))
+            .collect();
+        match self.page {
+            Page::Jobs => Self::labelled("Selected job:", buttons),
+            Page::Tasks => Self::labelled("Selected task:", buttons),
+            _ => buttons,
+        }
+    }
+    fn labelled(label: &str, chips: Vec<(String, Option<Hit>)>) -> Vec<(String, Option<Hit>)> {
+        if chips.is_empty() {
+            return chips;
+        }
+        std::iter::once((label.to_owned(), None))
+            .chain(chips)
             .collect()
     }
 
@@ -2252,10 +2292,14 @@ impl DesignWorkflow {
                     return self.job_input(id, role, args, theme);
                 }
                 let mut lines = describe(row).1;
-                let live = job.map(|(id, role, _)| self.live_transcript(id, role, theme));
-                // Under the heading line, so a running job's output is on screen without scrolling.
+                let top = job.map(|(id, role, args)| {
+                    let mut top = Self::limits(role, args, theme);
+                    top.extend(self.live_transcript(id, role, theme));
+                    top
+                });
+                // Under the heading line, so limits and a running job's output are on screen without scrolling.
                 let at = lines.len().min(1);
-                lines.splice(at..at, live.unwrap_or_default());
+                lines.splice(at..at, top.unwrap_or_default());
                 lines
             })
             .unwrap_or_default();

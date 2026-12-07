@@ -127,6 +127,46 @@ impl JobClient for Claude {
     }
     /// Verified live with Claude Code 2.1.337 and a subscription login: it
     /// honours `ANTHROPIC_BASE_URL` and sends `/v1/messages` with a content-length body.
+    fn limits(&self, args: &[String]) -> Vec<String> {
+        let has = |flag: &str| args.iter().any(|a| a == flag);
+        let mut out = Vec::new();
+        if let Some(tools) = args.iter().find_map(|a| a.strip_prefix("--tools=")) {
+            out.push(if tools.is_empty() {
+                "Tools: none".to_owned()
+            } else {
+                format!("Tools: {} (no shell)", tools.replace(',', ", "))
+            });
+        }
+        if let Some(mode) = args
+            .windows(2)
+            .find(|w| w[0] == "--permission-mode")
+            .map(|w| w[1].as_str())
+        {
+            out.push(format!(
+                "Permission mode: {mode}{}",
+                match mode {
+                    "dontAsk" => " (anything not allowed is refused, nothing is asked)",
+                    "acceptEdits" => " (file edits in its directory are accepted)",
+                    _ => "",
+                }
+            ));
+        }
+        if has("--strict-mcp-config") {
+            out.push("MCP servers: none (strict configuration)".into());
+        }
+        if has("--safe-mode") {
+            out.push("Safe mode: no CLAUDE.md, skills, plugins or hooks".into());
+        }
+        if has("--disable-slash-commands") {
+            out.push("Slash commands: off".into());
+        }
+        out.push(if has("--no-session-persistence") {
+            "Conversation: not kept".into()
+        } else {
+            "Conversation: kept, [o] opens it as a chat".into()
+        });
+        out
+    }
     fn conversation(&self, value: &Value) -> Option<String> {
         (value["type"] == "system" && value["subtype"] == "init")
             .then(|| value["session_id"].as_str().map(str::to_owned))?
@@ -215,6 +255,29 @@ mod tests {
         std::fs::remove_file(schema).unwrap();
         assert!(Claude.args(&request).is_err(), "missing schema is an error");
         args
+    }
+
+    #[test]
+    fn limits_read_back_what_each_role_may_do() {
+        let reviewer = Claude.limits(&args(JobRole::Reviewer));
+        for line in [
+            "Tools: none",
+            "MCP servers: none (strict configuration)",
+            "Safe mode: no CLAUDE.md, skills, plugins or hooks",
+            "Conversation: not kept",
+        ] {
+            assert!(reviewer.iter().any(|l| l == line), "{line}: {reviewer:?}");
+        }
+        let implementer = Claude.limits(&args(JobRole::Implementer));
+        assert!(
+            implementer.contains(&"Tools: Read, Glob, Grep, Edit, Write (no shell)".to_owned())
+        );
+        assert!(
+            implementer
+                .iter()
+                .any(|l| l.starts_with("Permission mode: acceptEdits"))
+        );
+        assert!(implementer.contains(&"Conversation: kept, [o] opens it as a chat".to_owned()));
     }
 
     #[test]
