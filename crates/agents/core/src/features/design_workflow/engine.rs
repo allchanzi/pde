@@ -29,6 +29,13 @@ pub enum Effect {
     /// Hand the implementation prompt to the assistant session (pasted, not
     /// sent), or to the clipboard when no assistant runs.
     Implement(String),
+    /// Continue a finished job's conversation interactively in the agent terminal.
+    Chat {
+        provider: Provider,
+        model: Option<String>,
+        cwd: PathBuf,
+        resume: String,
+    },
 }
 
 /// Current working-tree identity compared to the frozen inputs.
@@ -476,6 +483,29 @@ impl Engine {
             &dir.join(crate::clients::capture::REQUESTS),
             8 * 1024 * 1024,
         ))
+    }
+    /// Continue a finished author or implementer job as a chat in `cwd`, where
+    /// it ran: the client finds its conversations by working directory.
+    pub fn open_chat(&mut self, job: &str, role: &Role, cwd: PathBuf) -> Result<()> {
+        let provider = role.provider();
+        let dir = self.store.job_dir(&self.wf()?.id, job)?;
+        let resume = crate::clients::conversation(
+            provider.client().jobs(),
+            &dir.join(crate::clients::EVENTS),
+        )
+        .ok_or(
+            "This job kept no conversation: reviewers never do, nor jobs from before this version.",
+        )?;
+        if !cwd.is_dir() {
+            return Err(format!("{} no longer exists.", cwd.display()));
+        }
+        self.effects.push(Effect::Chat {
+            provider,
+            model: role.model.clone(),
+            cwd,
+            resume,
+        });
+        Ok(())
     }
     /// The exact prompt the job sent to the provider on stdin.
     pub fn job_prompt(&self, job: &str) -> Result<String> {

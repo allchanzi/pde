@@ -11,7 +11,7 @@ mod codex_jobs;
 mod jobs;
 
 use crate::{Result, contracts::config::LaunchParameters};
-pub use jobs::{EVENTS, JobClient, JobStream, PROMPT, transcript};
+pub use jobs::{EVENTS, JobClient, JobStream, PROMPT, conversation, transcript};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{

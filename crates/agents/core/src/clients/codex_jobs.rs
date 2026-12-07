@@ -96,7 +96,6 @@ fn args(request: &JobRequest) -> Vec<String> {
     let mut args: Vec<String> = [
         "exec",
         "--json",
-        "--ephemeral",
         "--skip-git-repo-check",
         "--color",
         "never",
@@ -126,6 +125,9 @@ fn args(request: &JobRequest) -> Vec<String> {
         }
     }
     if request.role == JobRole::Reviewer {
+        // Authors and implementers keep their thread so it can be opened as a
+        // chat afterwards; a reviewer leaves nothing behind.
+        args.push("--ephemeral".into());
         // Keep project instruction files (AGENTS.md) out of reviewer context.
         args.push("--config".into());
         args.push("project_doc_max_bytes=0".into());
@@ -258,6 +260,14 @@ attempt seen in the stream or log voids the check. Input: frozen document, froze
     }
     fn log_tool_attempts(&self, log: &str) -> Vec<String> {
         log_tool_attempts(log)
+    }
+    fn conversation(&self, value: &Value) -> Option<String> {
+        (value.get("type").and_then(Value::as_str) == Some("thread.started")).then(|| {
+            value
+                .get("thread_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })?
     }
     fn transcript(&self, value: &Value, full: bool) -> Vec<String> {
         let max = |n: usize| if full { usize::MAX } else { n };
