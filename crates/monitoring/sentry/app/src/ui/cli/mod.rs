@@ -62,6 +62,9 @@ pub enum Command {
         /// Sentry search, e.g. `severity:error payment`
         #[arg(long, default_value = "")]
         query: String,
+        /// Text anywhere in the line: message and every text attribute (e.g. an e-mail)
+        #[arg(long)]
+        text: Option<String>,
         #[arg(long)]
         environment: Option<String>,
         #[arg(long, default_value = "24h", value_parser = issues::PERIODS)]
@@ -192,12 +195,20 @@ pub fn run(command: Command, json: bool) -> anyhow::Result<()> {
             org,
             project,
             query,
+            text,
             environment,
             period,
             cursor,
         } => {
             let org = find_org(c, host, &org)?;
             let project = find_project(c, host, &org, &project)?;
+            let search = match text {
+                Some(text) => Some(logs::TextSearch {
+                    keys: logs::string_keys(c, host, &org, &project, &period)?,
+                    text,
+                }),
+                None => None,
+            };
             let (items, next) = logs::list(
                 c,
                 host,
@@ -209,6 +220,7 @@ pub fn run(command: Command, json: bool) -> anyhow::Result<()> {
                     period,
                     ..Filters::default()
                 },
+                search.as_ref(),
                 cursor,
             )?;
             let page = serde_json::json!({ "logs": items, "next": next });

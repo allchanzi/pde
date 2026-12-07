@@ -167,8 +167,7 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
             issues::count(&d.issue.count),
             issues::state_label(&d.issue)
         ),
-        None if app.view_logs && app.logs.query.is_empty() => "Logs | all lines".into(),
-        None if app.view_logs => format!("Logs | {}", app.logs.query),
+        None if app.view_logs => format!("Logs | {}", app.logs.describe()),
         None => format!("Issues | {}", app.filters.query),
     };
     let updated = if app.view_logs {
@@ -390,11 +389,7 @@ fn draw_logs(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
         );
     }
     let logs = &app.logs;
-    let query = if logs.query.is_empty() {
-        "all lines"
-    } else {
-        logs.query.as_str()
-    };
+    let query = logs.describe();
     let mut head = vec![Line::styled(
         format!(
             "{query} - {} - last {} - {} loaded - {}",
