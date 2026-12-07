@@ -81,7 +81,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
                 Paragraph::new(format!(
                     "[{}] {}: {}",
                     panel + 1,
-                    panel_name(panel),
+                    panel_name(app, panel),
                     summary(app, panel)
                 ))
                 .style(theme::muted()),
@@ -114,8 +114,11 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     }
 }
 
-fn panel_name(panel: usize) -> &'static str {
-    ["Context", "Issues", "Details"][panel]
+fn panel_name(app: &App, panel: usize) -> &'static str {
+    match panel {
+        1 if app.view_logs => "Logs",
+        _ => ["Context", "Issues", "Details"][panel],
+    }
 }
 
 fn summary(app: &App, panel: usize) -> String {
@@ -129,6 +132,7 @@ fn summary(app: &App, panel: usize) -> String {
             ),
             None => "choose a project".into(),
         },
+        1 if app.view_logs => format!("{} loaded", app.logs.items.len()),
         1 => format!(
             "{} | {} loaded",
             app.issues.current().map_or("-", |i| i.short_id.as_str()),
@@ -163,11 +167,16 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
             issues::count(&d.issue.count),
             issues::state_label(&d.issue)
         ),
+        None if app.view_logs && app.logs.query.is_empty() => "Logs | all lines".into(),
+        None if app.view_logs => format!("Logs | {}", app.logs.query),
         None => format!("Issues | {}", app.filters.query),
     };
-    let updated = app
-        .issues
-        .updated
+    let updated = if app.view_logs {
+        &app.logs.updated
+    } else {
+        &app.issues.updated
+    };
+    let updated = updated
         .as_ref()
         .map(|t| format!(" | last updated {t}"))
         .unwrap_or_default();
@@ -179,8 +188,10 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
 }
 
 fn state(app: &App) -> &'static str {
-    let loading =
-        app.context.loading || app.issues.loading || app.detail.as_ref().is_some_and(|d| d.loading);
+    let loading = app.context.loading
+        || app.issues.loading
+        || app.logs.loading
+        || app.detail.as_ref().is_some_and(|d| d.loading);
     if loading { "Loading…" } else { "READY" }
 }
 
@@ -195,11 +206,12 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
                 .unwrap_or_default();
             format!("Event {id} - {} - list", d.section.label())
         }
+        (2, None) if app.view_logs => "Log line".to_owned(),
         (2, None) => format!(
             "Preview - {} - text",
             app.issues.current().map_or("-", |i| i.short_id.as_str())
         ),
-        _ => panel_name(panel).to_owned(),
+        _ => panel_name(app, panel).to_owned(),
     };
     let marker = if focused { "> " } else { "" };
     let color = if focused { theme::CYAN } else { theme::SUBTLE };
@@ -219,6 +231,7 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
     let matches = app.matches(panel);
     match panel {
         0 => draw_context(frame, app, inner, focused, &matches),
+        1 if app.view_logs => draw_logs(frame, app, inner, focused, &matches),
         1 => draw_issues(frame, app, inner, focused, &matches),
         _ => draw_detail(frame, app, inner, focused, &matches),
     }
@@ -368,6 +381,75 @@ fn draw_issues(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
     );
 }
 
+fn draw_logs(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {
+    if app.scope.is_none() {
+        return notice(
+            frame,
+            area,
+            vec![Line::styled("Choose a project in [1]", theme::muted())],
+        );
+    }
+    let logs = &app.logs;
+    let query = if logs.query.is_empty() {
+        "all lines"
+    } else {
+        logs.query.as_str()
+    };
+    let mut head = vec![Line::styled(
+        format!(
+            "{query} - {} - last {} - {} loaded - {}",
+            app.environment_label(),
+            app.filters.period,
+            logs.items.len(),
+            if logs.next.is_some() {
+                "more available"
+            } else {
+                "end of results"
+            }
+        ),
+        theme::muted(),
+    )];
+    if let Some(error) = &logs.error {
+        head.push(Line::styled(error.clone(), theme::error()));
+    }
+    let [top, rest] = Layout::vertical([
+        Constraint::Length(head.len() as u16 + 1),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+    frame.render_widget(Paragraph::new(head), top);
+    if logs.items.is_empty() {
+        let text = if logs.loading {
+            "Loading logs…".to_owned()
+        } else if logs.error.is_some() {
+            "[r]efresh to retry".to_owned()
+        } else {
+            format!(
+                "No log lines match in last {}  ·  [F] Search logs",
+                app.filters.period
+            )
+        };
+        return notice(frame, rest, vec![Line::styled(text, theme::muted())]);
+    }
+    let width = rest.width.saturating_sub(2) as usize;
+    let rows = (0..logs.len())
+        .map(|i| {
+            let style = match logs
+                .items
+                .get(i)
+                .map(|l| sentry_core::logs::field(l, "severity"))
+            {
+                Some(s) if matches!(s.as_str(), "error" | "fatal") => theme::error(),
+                Some(s) if s == "warning" || s == "warn" => theme::warn(),
+                Some(_) => Style::new().fg(theme::TEXT),
+                None => theme::muted(),
+            };
+            (logs.row_text(i, width), style)
+        })
+        .collect();
+    list(frame, rest, rows, &logs.cursor, focused, matches, |_| true);
+}
+
 fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {
     let Some(detail) = &app.detail else {
         let rows = app
@@ -492,6 +574,9 @@ fn hints_text(app: &App) -> String {
         Some(issue) if issue.status == "resolved" => "un[s]olve",
         _ => "re[s]olve",
     };
+    if app.view_logs && app.focus > 0 {
+        return "[Enter] Line / load more  [F] Search logs  [/] Find loaded  [r]efresh  [y]ank message  [Space] menu  [?] Help".into();
+    }
     match (app.focus, &app.detail) {
         (0, _) => "[Enter] Open  [r]efresh  [F] Filters  [Space] menu  [?] Help".into(),
         (2, Some(_)) => format!(

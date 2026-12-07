@@ -21,7 +21,7 @@ cargo run --release -- .        # or: sentui [DIR]
 | First project | Last project used in this git repository, else `SENTRY_ORG` + `SENTRY_PROJECT` |
 | Config | `$XDG_CONFIG_HOME/sentui/config.json` |
 
-The token needs `org:read`, `project:read`, `event:read`; resolving needs `event:write`.
+The token needs `org:read`, `project:read`, `event:read` (also for logs); resolving needs `event:write`.
 The token is never shown or logged.
 
 ```json
@@ -45,6 +45,7 @@ sentui orgs
 sentui projects ORG
 sentui environments ORG PROJECT
 sentui issues ORG PROJECT [--query 'is:unresolved'] [--environment E] [--period 24h] [--sort date] [--cursor C]
+sentui logs ORG PROJECT [--query 'severity:error payment'] [--environment E] [--period 24h] [--cursor C]
 sentui open ORG ISSUE_ID          # streams the newest event, then the event list
 sentui events ORG ISSUE_ID
 sentui event ORG PROJECT EVENT_ID
@@ -71,7 +72,8 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `Enter` | Open org/project/issue, toggle frame, show library frames |
 | `Esc`, `Ctrl+o` | Back: search highlight, previous section, close detail |
 | `/`, `n/N` | Search loaded rows |
-| `F` | Filters: Sentry query, environment, period, sort |
+| `F` | Filters: Sentry query, environment, period, sort; in Logs the log search |
+| `Space v l` / `Space v i` | Logs of the project (Sentry Logs) / back to issues |
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |

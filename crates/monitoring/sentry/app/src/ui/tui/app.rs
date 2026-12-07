@@ -11,11 +11,13 @@ use whichkey::{Outcome as WkOutcome, WhichKey};
 use crate::ui::tui::features::context::{Context, Row as CtxRow};
 use crate::ui::tui::features::event::{Detail, Section, Target};
 use crate::ui::tui::features::issues::Issues;
+use crate::ui::tui::features::logs::Logs;
 use sentry_core::config::{self, Auth, Config, Saved};
 use sentry_core::event::Locator;
 use sentry_core::issues::{Filters, SORTS};
+use sentry_core::logs::{LogLine, field};
 use sentry_core::sentry::{ApiResult, Client, Environment, Issue, Org, Project};
-use sentry_core::{context, event as core_event, issues as core_issues};
+use sentry_core::{context, event as core_event, issues as core_issues, logs as core_logs};
 
 use crate::ui::tui::shared::form::{Field, Form, Outcome as FormOutcome};
 use crate::ui::tui::shared::input::LineInput;
@@ -29,6 +31,7 @@ pub const ALL_ENVIRONMENTS: &str = "All environments";
 pub enum Action {
     Palette,
     Issues,
+    Logs,
     Section(Section),
     Resolve,
     Refresh,
@@ -46,6 +49,7 @@ pub fn leader() -> Vec<Def<Action>> {
         act(" ", "Actions", Action::Palette).also("palette command"),
         group("v", "Views"),
         act("vi", "Issues", Action::Issues),
+        act("vl", "Logs", Action::Logs).also("log lines search"),
         group("d", "Details sections"),
         act("ds", "Stack trace", Action::Section(Section::Stack)).also("frames exception"),
         act("db", "Breadcrumbs", Action::Section(Section::Breadcrumbs)),
@@ -73,6 +77,11 @@ pub enum Msg {
         seq: u64,
         append: bool,
         res: ApiResult<(Vec<Issue>, Option<String>)>,
+    },
+    Logs {
+        seq: u64,
+        append: bool,
+        res: ApiResult<(Vec<LogLine>, Option<String>)>,
     },
     EventIds {
         issue: String,
@@ -124,6 +133,9 @@ pub struct App {
     pub focus: usize,
     pub context: Context,
     pub issues: Issues,
+    pub logs: Logs,
+    /// `[2]` shows logs instead of issues.
+    pub view_logs: bool,
     pub detail: Option<Detail>,
     pub preview: crate::ui::tui::shared::list::Cursor,
     pub scope: Option<Scope>,
@@ -170,6 +182,8 @@ impl App {
             focus: 0,
             context: Context::default(),
             issues: Issues::default(),
+            logs: Logs::default(),
+            view_logs: false,
             detail: None,
             preview: Default::default(),
             scope: None,
@@ -227,6 +241,10 @@ impl App {
     fn activate(&mut self, org: Org, project: Project) {
         self.detail = None;
         self.issues = Issues::default();
+        self.logs = Logs {
+            query: std::mem::take(&mut self.logs.query),
+            ..Logs::default()
+        };
         let saved = Saved {
             org: org.slug.clone(),
             project: project.slug.clone(),
@@ -244,6 +262,9 @@ impl App {
         );
         self.spawn(move |c| Msg::Envs(seq, context::environments(&c, &host, &org, &project)));
         self.load_issues(false);
+        if self.view_logs {
+            self.load_logs(false);
+        }
         self.focus = 1;
     }
 
@@ -280,6 +301,30 @@ impl App {
         self.spawn(move |c| {
             let res = core_issues::list(&c, &host, &org, &project, &filters, cursor);
             Msg::Issues { seq, append, res }
+        });
+    }
+
+    fn load_logs(&mut self, append: bool) {
+        let Some(scope) = &self.scope else { return };
+        let cursor = if append {
+            let Some(cursor) = self.logs.next.clone() else {
+                return;
+            };
+            Some(cursor)
+        } else {
+            None
+        };
+        let (org, project, host) = (scope.org.clone(), scope.project.clone(), self.host.clone());
+        let filters = Filters {
+            query: self.logs.query.clone(),
+            ..self.filters.clone()
+        };
+        let seq = self.next_seq();
+        self.logs.seq = seq;
+        self.logs.loading = true;
+        self.spawn(move |c| {
+            let res = core_logs::list(&c, &host, &org, &project, &filters, cursor);
+            Msg::Logs { seq, append, res }
         });
     }
 
@@ -400,6 +445,27 @@ impl App {
                 }
             }
             Msg::Issues { .. } => {}
+            Msg::Logs { seq, append, res } if seq == self.logs.seq => {
+                self.logs.loading = false;
+                match res {
+                    Ok((items, next)) => {
+                        self.logs.error = None;
+                        self.logs.updated = Some(time::clock());
+                        if append {
+                            // The cursor moves to the first new line.
+                            self.logs.cursor.index = self.logs.items.len();
+                            self.logs.items.extend(items);
+                        } else {
+                            self.logs.items = items;
+                            self.logs.cursor.reset();
+                        }
+                        self.logs.next = next;
+                        self.logs.cursor.clamp(self.logs.len());
+                    }
+                    Err(e) => self.logs.error = Some(e.to_string()),
+                }
+            }
+            Msg::Logs { .. } => {}
             Msg::EventIds { issue, res } => {
                 let Some(detail) = self.detail.as_mut().filter(|d| d.issue.id == issue) else {
                     return;
@@ -462,6 +528,9 @@ impl App {
 
     /// The issue an issue action applies to: the opened one in [3], the cursor row in [2].
     fn target_issue(&self) -> Option<&Issue> {
+        if self.view_logs {
+            return None;
+        }
         match self.focus {
             2 => self
                 .detail
@@ -474,6 +543,13 @@ impl App {
     }
 
     pub fn cursor_label(&self) -> String {
+        if self.view_logs && self.focus > 0 {
+            return self
+                .logs
+                .current()
+                .map(|l| field(l, "timestamp"))
+                .unwrap_or_default();
+        }
         match self.focus {
             0 => self
                 .context
@@ -530,6 +606,9 @@ impl App {
                 .into_iter()
                 .map(|r| self.ctx_text(r))
                 .collect(),
+            1 if self.view_logs => (0..self.logs.len())
+                .map(|i| self.logs.row_text(i, 200))
+                .collect(),
             1 => (0..self.issues.len())
                 .map(|i| self.issues.row_text(i, 200))
                 .collect(),
@@ -541,6 +620,9 @@ impl App {
     }
 
     pub fn preview_rows(&self) -> Vec<String> {
+        if self.view_logs {
+            return self.logs.detail_rows();
+        }
         let Some(issue) = self.issues.current() else {
             return vec![if self.scope.is_none() {
                 "Choose a project in [1]".into()
@@ -572,6 +654,7 @@ impl App {
     fn set_panel_cursor(&mut self, panel: usize, index: usize) {
         match panel {
             0 => self.context.cursor.index = index,
+            1 if self.view_logs => self.logs.cursor.index = index,
             1 => self.issues.cursor.index = index,
             _ => match self.detail.as_mut() {
                 Some(d) => d.cursor.index = index,
@@ -583,6 +666,7 @@ impl App {
     fn panel_cursor(&self, panel: usize) -> usize {
         match panel {
             0 => self.context.cursor.index,
+            1 if self.view_logs => self.logs.cursor.index,
             1 => self.issues.cursor.index,
             _ => self
                 .detail
@@ -691,6 +775,11 @@ impl App {
                 let len = self.context.rows().len();
                 self.context.cursor.nav(nav, len);
             }
+            1 if self.view_logs => {
+                let len = self.logs.len();
+                self.logs.cursor.nav(nav, len);
+                self.preview.reset();
+            }
             1 => {
                 let len = self.issues.len();
                 self.issues.cursor.nav(nav, len);
@@ -744,6 +833,13 @@ impl App {
                 Some(CtxRow::Period) => self.open_filters(2),
                 None => {}
             },
+            1 if self.view_logs => {
+                if self.logs.on_more_row() {
+                    self.load_logs(true);
+                } else if self.logs.current().is_some() {
+                    self.focus = 2;
+                }
+            }
             1 => {
                 if self.issues.on_more_row() {
                     self.load_issues(true);
@@ -812,7 +908,18 @@ impl App {
             }
             Action::Issues => {
                 self.detail = None;
+                self.view_logs = false;
+                self.search[1].clear();
                 self.focus = 1;
+            }
+            Action::Logs => {
+                self.detail = None;
+                self.view_logs = true;
+                self.search[1].clear();
+                self.focus = 1;
+                if self.logs.seq == 0 {
+                    self.load_logs(false);
+                }
             }
             Action::Section(section) => match self.detail.as_mut() {
                 Some(detail) => {
@@ -824,6 +931,7 @@ impl App {
             Action::Resolve => self.resolve(),
             Action::Refresh => match self.focus {
                 0 => self.load_orgs(),
+                _ if self.view_logs => self.load_logs(false),
                 1 => self.load_issues(false),
                 _ => match self
                     .detail
@@ -894,6 +1002,7 @@ impl App {
 
     fn yank(&mut self) {
         let text = match (self.focus, self.detail.as_ref()) {
+            (1 | 2, _) if self.view_logs => self.logs.current().map(|l| field(l, "message")),
             (2, Some(d)) => match d.frame() {
                 Some(f) => Some(match (&f.local, f.line) {
                     (Some(path), Some(line)) => format!("{}:{line}", path.display()),
@@ -996,6 +1105,21 @@ impl App {
             ),
         ];
         let target = format!("{} / {}", scope.org.slug, scope.project.slug);
+        if self.view_logs {
+            // Query, environment and period only: logs are always newest first.
+            let mut fields: Vec<Field> = fields.into_iter().take(3).collect();
+            fields[0] = Field::text("Query", self.logs.query.clone());
+            let mut form = Form::new(
+                "Search logs",
+                target,
+                fields,
+                vec!["Cancel", "Clear", "Apply"],
+            )
+            .focus_field(field.min(2));
+            form.note = "Sentry search, e.g. severity:error payment".into();
+            self.form = Some(form);
+            return;
+        }
         let mut form = Form::new("Filters", target, fields, vec!["Cancel", "Clear", "Apply"])
             .focus_field(field);
         form.note = self.compose_note(&form);
@@ -1034,12 +1158,26 @@ impl App {
         };
         let outcome = form.key(key);
         match outcome {
+            FormOutcome::Keep if self.view_logs => {}
             FormOutcome::Keep => {
                 let form = self.form.as_ref().expect("open");
                 let note = self.compose_note(form);
                 self.form.as_mut().expect("open").note = note;
             }
             FormOutcome::Close | FormOutcome::Button("Cancel") => self.form = None,
+            FormOutcome::Button("Clear") if self.view_logs => {
+                self.form = None;
+                self.logs.query.clear();
+                self.apply_filters();
+            }
+            FormOutcome::Button(_) if self.view_logs => {
+                let form = self.form.take().expect("open");
+                self.logs.query = form.value(0).trim().to_owned();
+                let env = form.value(1);
+                self.filters.environment = (env != ALL_ENVIRONMENTS).then_some(env);
+                self.filters.period = form.value(2);
+                self.apply_filters();
+            }
             FormOutcome::Button("Clear") => {
                 self.form = None;
                 self.filters = Filters::default();
@@ -1066,6 +1204,9 @@ impl App {
         self.detail = None;
         self.issues.cursor.reset();
         self.load_issues(false);
+        if self.view_logs {
+            self.load_logs(false);
+        }
         self.focus = 1;
     }
 
@@ -1187,6 +1328,7 @@ impl App {
             "  [r]efresh  [F] filters  [o]pen web  [y]ank".into(),
             "  [e]ditor  open the LOCAL frame under the cursor".into(),
             "  J/K  older / newer event of the opened issue".into(),
+            "  Space v l  logs of the project; [F] searches them in Sentry, / in loaded".into(),
             String::new(),
             "Space menu".into(),
         ];
