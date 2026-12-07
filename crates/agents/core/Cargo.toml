@@ -12,4 +12,5 @@ libc.workspace = true
 portable-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+reqwest.workspace = true
 vt100.workspace = true

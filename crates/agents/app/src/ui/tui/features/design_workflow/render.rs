@@ -229,10 +229,6 @@ impl DesignWorkflow {
                 "Input sent to the model · [i] back to the overview",
                 heading,
             ),
-            Line::styled(
-                "Not shown: the CLI's own system prompt and tool definitions.",
-                dim,
-            ),
             Line::from(""),
             Line::styled(format!("Model · {}", role.label()), heading),
             Line::styled("Command", heading),
@@ -246,8 +242,23 @@ impl DesignWorkflow {
                 }
             )),
             Line::from(""),
-            Line::styled("Prompt (stdin, exact)", heading),
+            Line::styled("API requests the CLI sent (system prompt, tools)", heading),
         ];
+        match engine.job_requests(job, role.provider()) {
+            None => lines.push(Line::styled(
+                format!(
+                    "  Not captured for {}: its system prompt and tool definitions are not shown.",
+                    role.provider().name()
+                ),
+                dim,
+            )),
+            Some(requests) if requests.is_empty() => {
+                lines.push(Line::styled("  None captured yet.", dim))
+            }
+            Some(requests) => lines.extend(requests.into_iter().map(Line::from)),
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::styled("Prompt (stdin, exact)", heading));
         match engine.job_prompt(job) {
             Ok(prompt) => lines.extend(prompt.lines().map(|l| Line::from(l.to_owned()))),
             Err(error) => lines.push(Line::styled(format!("  {error}"), dim)),

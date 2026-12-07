@@ -80,5 +80,8 @@ name; it may also set the default team with `author`, `planner`,
 }
 ```
 
-In the Jobs and Tasks views, `i` shows what a job sent to the model.
+In the Jobs and Tasks views, `i` shows what a job sent to the model: for Claude
+jobs also the exact API requests (system prompt, tool list), recorded by a
+loopback proxy into the job's `requests.jsonl` without headers. Codex jobs are
+not captured yet.
 

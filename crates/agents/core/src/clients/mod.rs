@@ -3,6 +3,7 @@
 //! displayed. To add a client: write a module with a `Client` impl, add its
 //! `Provider` variant and list it in `Provider::ALL` and `Provider::client`.
 //! To remove one, do the reverse.
+pub mod capture;
 mod claude;
 mod claude_jobs;
 mod codex;

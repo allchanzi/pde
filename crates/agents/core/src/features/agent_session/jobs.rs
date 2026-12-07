@@ -285,6 +285,30 @@ pub fn run(
             Err(error) => return JobOutcome::Failed(error),
         };
     }
+    // Lives until this job's process is gone, below.
+    let _capture = match client.capture() {
+        Some((variable, default)) => {
+            let upstream = std::env::var(variable)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| default.into());
+            let log = request
+                .schema
+                .with_file_name(crate::clients::capture::REQUESTS);
+            match crate::clients::capture::Capture::start(upstream, log) {
+                Ok(capture) => {
+                    command.env(variable, &capture.url);
+                    Some(capture)
+                }
+                Err(error) => {
+                    return JobOutcome::Failed(format!(
+                        "Cannot start the request capture: {error}"
+                    ));
+                }
+            }
+        }
+        None => None,
+    };
     if request.role == JobRole::Implementer {
         // The only writable place besides the worktree.
         let temporary = request.schema.with_file_name("tmp");

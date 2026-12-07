@@ -123,6 +123,11 @@ impl JobClient for Claude {
             _ => {}
         }
     }
+    /// Verified live with Claude Code 2.1.337 and a subscription login: it
+    /// honours `ANTHROPIC_BASE_URL` and sends `/v1/messages` with a content-length body.
+    fn capture(&self) -> Option<(&'static str, &'static str)> {
+        Some(("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+    }
     fn transcript(&self, value: &Value, full: bool) -> Vec<String> {
         let max = |n: usize| if full { usize::MAX } else { n };
         let blocks = || value["message"]["content"].as_array().into_iter().flatten();
