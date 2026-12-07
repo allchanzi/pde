@@ -33,7 +33,7 @@ Implementovaná je etapa **M0 — čítanie** zo [sekcie 12](docs/UX_DESIGN.md#1
 - Requests (PR/MR) s detailom, konverzáciou, checks a read-only diffom; Issues s konverzáciou a doloženými related requests
 - CI/CD: runs/pipelines, workflows, jobs (GitLab stages ako nadpisy), logy s FOLLOW, environments a história deploymentov
 - Container Registry: GHCR packages/verzie (Linked/Owner scope, `UNLINKED`) a GitLab registry/tagy, digest a kopírovanie image/digest/pull reference
-- `/` hľadanie (smartcase, `n/N`, Wrapped, nulové zhody blokujú Enter), filtre `F` s explicitným `[Apply]`, `Load more`, refresh so stabilným ID
+- `/` hľadanie (smartcase, `n/N`, Wrapped, nulové zhody blokujú Enter), filtre `F` s explicitným `[Apply]` a uloženými šablónami (`Template`, `[Save as]`, `[Delete]`, pre každý typ zoznamu zvlášť), `Load more`, refresh so stabilným ID
 - Space which-key, vyhľadateľná paleta, kontextová pomoc a footer generované z jednej deklarácie akcií; Activity, Settings (len na čítanie), web/clipboard (OSC 52 cez SSH a tmux)
 
 Implementovaná je aj etapa **M1 — denné ovládanie**:

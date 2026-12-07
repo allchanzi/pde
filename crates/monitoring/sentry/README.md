@@ -74,6 +74,7 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `/`, `n/N` | Search loaded rows |
 | `F` | Filters: Sentry query, environment, period, sort; in Logs the log search |
 | `Enter` / `Ctrl+F` on a choice field | Dropdown: `j/k`, `gg/G`, `/` search, `n/N`, `Enter` pick, `Esc` close (as the PDE branch picker) |
+| `F` → `Template`, `[Save as]`, `[Delete]` | Saved filters: pick one to fill the form, then `[Apply]`; kept per form (issues, log search) in the config |
 | `Space v l` / `Space v i` | Logs of the project (Sentry Logs) / back to issues |
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |

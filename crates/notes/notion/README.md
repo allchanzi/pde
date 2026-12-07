@@ -63,7 +63,7 @@ Install from the PDE checkout: `./install.sh notion`.
 | `-` | Parent container in `[2]` |
 | `Esc`, `Ctrl+o` | Back: search highlight, previous page, leave blocks mode |
 | `/`, `n/N` | Search loaded rows; `Space s` searches the workspace |
-| `F` | Filters and sort for the data source (two conditions, and/or) |
+| `F` | Filters and sort for the data source (two conditions, and/or); `Template`, `[Save as]` and `[Delete]` keep saved filters per data source |
 | `a` | New item in the data source in `[2]`; `Space n i` adds to the Inbox |
 | `x` | Toggle a to-do block, or the only checkbox property of a row |
 | `o`, `y` | Open in browser, copy URL |
@@ -79,7 +79,7 @@ and pause for `Retry-After` after a rate limit.
 
 Implemented: design milestone M0 (reading, search, filters, pins, recent) plus
 quick capture, `--capture` and to-do/checkbox toggles from M1.
-Not yet: saved filters, editing text blocks, adding blocks, comments,
+Not yet: editing text blocks, adding blocks, comments,
 move to trash/restore, Activity with undo, people properties in forms.
 
 Verified: unit tests (including API tests against a local mock), clippy, and a tmux session against a mock Notion API

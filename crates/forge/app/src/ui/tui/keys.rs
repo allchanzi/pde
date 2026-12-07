@@ -813,7 +813,13 @@ impl App {
                     ),
                 };
                 self.overlays.push(Overlay::Filter {
-                    form: FilterForm::new(title, scope, filters),
+                    form: FilterForm::new(title.clone(), scope, filters).with_templates(
+                        self.store
+                            .filter_templates
+                            .get(&title)
+                            .cloned()
+                            .unwrap_or_default(),
+                    ),
                     target,
                 });
             }
@@ -1314,6 +1320,15 @@ impl App {
                         self.overlays.pop();
                         self.apply_filters(target, filters);
                     }
+                    FormOutcome::Templates => {
+                        let saved = form.templates.clone().unwrap_or_default();
+                        self.store
+                            .filter_templates
+                            .insert(form.title.clone(), saved);
+                        if let Err(e) = self.store.save() {
+                            form.note = Some(format!("Could not save template: {e}"));
+                        }
+                    }
                     FormOutcome::Close => {
                         self.overlays.pop();
                     }
@@ -1373,6 +1388,13 @@ impl App {
             ),
             TextLine::new("  [Apply]           the only way changes take effect"),
             TextLine::new("  [Clear]           reset every filter and apply"),
+            TextLine::new(
+                "  Template          pick saved filters; they fill the form, then [Apply]",
+            ),
+            TextLine::new(
+                "  [Save as]         save these filters under a name (same name updates)",
+            ),
+            TextLine::new("  [Delete]          delete the template picked in Template"),
             TextLine::new("  Esc / q in FILTER close and discard the draft"),
             TextLine::blank(),
             TextLine::tone(
@@ -1398,6 +1420,9 @@ impl App {
                 }
                 Overlay::Palette(_) => {
                     "Type to filter  [↑/↓] Move  [Enter] Run  [Esc] Browse/close".into()
+                }
+                Overlay::Filter { form, .. } if form.naming.is_some() => {
+                    "Type template name  [Enter] Save  [Esc] Cancel".into()
                 }
                 Overlay::Filter { form, .. } if form.inserting => {
                     "Typing is text  [Tab] Next  [Enter] Next field  [Esc] Leave field".into()

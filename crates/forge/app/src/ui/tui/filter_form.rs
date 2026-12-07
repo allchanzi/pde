@@ -1,5 +1,7 @@
 //! The form that edits list filters. Changes apply only through the explicit
 //! `[Apply]` button; Esc leaves a text field, a second Esc discards.
+use std::collections::BTreeMap;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use forge_core::shared::form::{Field, FieldKind, Filters};
@@ -7,11 +9,34 @@ use forge_core::shared::form::{Field, FieldKind, Filters};
 use super::input::{Edit, LineInput};
 
 const BUTTONS: [&str; 3] = ["Apply", "Clear", "Cancel"];
+const TEMPLATE_BUTTONS: [&str; 5] = ["Apply", "Save as", "Delete", "Clear", "Cancel"];
+const TEMPLATE: &str = "template";
+const NO_TEMPLATE: &str = "-";
+
+/// Saved filters of one form: template name -> field key -> value.
+pub type Templates = BTreeMap<String, BTreeMap<String, String>>;
+
+fn template_field(saved: &Templates, selected: &str) -> Field {
+    let names: Vec<&str> = std::iter::once(NO_TEMPLATE)
+        .chain(saved.keys().map(String::as_str))
+        .collect();
+    let mut field = Field::choice(TEMPLATE, "Template", &names);
+    if let FieldKind::Choice {
+        options,
+        selected: index,
+    } = &mut field.kind
+    {
+        *index = options.iter().position(|o| o == selected).unwrap_or(0);
+    }
+    field
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormOutcome {
     None,
     Apply(Filters),
+    /// A template was saved or deleted: persist `FilterForm::templates`.
+    Templates,
     Close,
     Help,
 }
@@ -30,6 +55,12 @@ pub struct FilterForm {
     pub inserting: bool,
     /// Open option list of a choice field and its highlighted option.
     pub dropdown: Option<usize>,
+    /// Saved filters, when offered; `draft` then starts with the `Template` field.
+    pub templates: Option<Templates>,
+    /// The name typed after `[Save as]`.
+    pub naming: Option<LineInput>,
+    /// What the last template action did, or why it could not.
+    pub note: Option<String>,
 }
 
 impl FilterForm {
@@ -51,17 +82,125 @@ impl FilterForm {
             focus: 0,
             inserting: false,
             dropdown: None,
+            templates: None,
+            naming: None,
+            note: None,
         };
         form.enter_field();
         form
     }
 
-    pub fn buttons() -> &'static [&'static str] {
-        &BUTTONS
+    /// Offer saved filters: a `Template` choice on top, `[Save as]` and `[Delete]` buttons.
+    /// Opens on `Template` when there are any.
+    pub fn with_templates(mut self, saved: Templates) -> Self {
+        let field = template_field(&saved, NO_TEMPLATE);
+        self.draft.fields.insert(0, field.clone());
+        self.original.fields.insert(0, field);
+        self.inputs.insert(0, None);
+        self.focus = if saved.is_empty() { 1 } else { 0 };
+        self.templates = Some(saved);
+        self.enter_field();
+        self
+    }
+
+    pub fn buttons(&self) -> &'static [&'static str] {
+        if self.templates.is_some() {
+            &TEMPLATE_BUTTONS
+        } else {
+            &BUTTONS
+        }
     }
 
     fn slots(&self) -> usize {
-        self.draft.fields.len() + BUTTONS.len()
+        self.draft.fields.len() + self.buttons().len()
+    }
+
+    fn selected_template(&self) -> Option<String> {
+        self.templates.as_ref()?;
+        Some(self.draft.get(TEMPLATE)).filter(|n| n != NO_TEMPLATE)
+    }
+
+    /// Filters as the list gets them, without the `Template` field.
+    fn applied(&self, mut filters: Filters) -> FormOutcome {
+        filters.fields.retain(|f| f.key != TEMPLATE);
+        FormOutcome::Apply(filters)
+    }
+
+    fn set_template_field(&mut self, selected: &str) {
+        let field = template_field(self.templates.as_ref().expect("offered"), selected);
+        self.draft.fields[0] = field;
+    }
+
+    /// Fill the draft from a template and go to `[Apply]`.
+    fn fill(&mut self, name: &str) {
+        let Some(values) = self.templates.as_ref().and_then(|t| t.get(name)).cloned() else {
+            return;
+        };
+        for (key, value) in &values {
+            self.draft.set(key, value);
+        }
+        for (i, field) in self.draft.fields.iter().enumerate() {
+            if let (FieldKind::Text(text), Some(slot)) = (&field.kind, self.inputs.get_mut(i)) {
+                *slot = Some(LineInput::new(text.as_str()));
+            }
+        }
+        self.focus = self.draft.fields.len();
+        self.inserting = false;
+    }
+
+    fn template_button(&mut self, button: &str) -> FormOutcome {
+        match (button, self.selected_template()) {
+            ("Save as", current) => {
+                self.naming = Some(LineInput::new(current.unwrap_or_default()));
+                self.note = None;
+            }
+            (_, None) => self.note = Some("Pick a template in the Template field first".into()),
+            (_, Some(name)) => {
+                self.templates.as_mut().expect("offered").remove(&name);
+                self.set_template_field(NO_TEMPLATE);
+                self.note = Some(format!("Deleted template {name}"));
+                return FormOutcome::Templates;
+            }
+        }
+        FormOutcome::None
+    }
+
+    fn naming_key(&mut self, key: KeyEvent) -> FormOutcome {
+        let input = self.naming.as_mut().expect("naming");
+        match key.code {
+            KeyCode::Esc => self.naming = None,
+            KeyCode::Enter => {
+                let name = input.value().trim().to_owned();
+                if name.is_empty() || name == NO_TEMPLATE {
+                    self.note = Some("Type a name for the template".into());
+                    return FormOutcome::None;
+                }
+                self.naming = None;
+                let values = self
+                    .draft
+                    .fields
+                    .iter()
+                    .filter(|f| f.key != TEMPLATE)
+                    .map(|f| (f.key.to_owned(), f.value()))
+                    .collect();
+                let replaced = self
+                    .templates
+                    .as_mut()
+                    .expect("offered")
+                    .insert(name.clone(), values)
+                    .is_some();
+                self.set_template_field(&name);
+                self.note = Some(format!(
+                    "{} template {name}",
+                    if replaced { "Updated" } else { "Saved" }
+                ));
+                return FormOutcome::Templates;
+            }
+            _ => {
+                let _: Edit = input.key(key);
+            }
+        }
+        FormOutcome::None
     }
 
     pub fn field(&self) -> Option<&Field> {
@@ -71,7 +210,7 @@ impl FilterForm {
     pub fn button(&self) -> Option<&'static str> {
         self.focus
             .checked_sub(self.draft.fields.len())
-            .and_then(|i| BUTTONS.get(i).copied())
+            .and_then(|i| self.buttons().get(i).copied())
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -103,6 +242,21 @@ impl FilterForm {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> FormOutcome {
+        if self.naming.is_some() {
+            return self.naming_key(key);
+        }
+        let before = self.selected_template();
+        let outcome = self.form_key(key);
+        let after = self.selected_template();
+        if after != before
+            && let Some(name) = after
+        {
+            self.fill(&name);
+        }
+        outcome
+    }
+
+    fn form_key(&mut self, key: KeyEvent) -> FormOutcome {
         if let Some(highlight) = self.dropdown {
             return self.dropdown_key(key, highlight);
         }
@@ -159,8 +313,9 @@ impl FilterForm {
     fn activate(&mut self) -> FormOutcome {
         if let Some(button) = self.button() {
             return match button {
-                "Apply" => FormOutcome::Apply(self.draft.clone()),
-                "Clear" => FormOutcome::Apply(self.draft.defaults()),
+                "Apply" => self.applied(self.draft.clone()),
+                "Clear" => self.applied(self.draft.defaults()),
+                "Save as" | "Delete" => self.template_button(button),
                 _ => FormOutcome::Close,
             };
         }
@@ -228,7 +383,11 @@ impl FilterForm {
     }
 
     pub fn mode(&self) -> &'static str {
-        if self.inserting { "INSERT" } else { "FILTER" }
+        if self.inserting || self.naming.is_some() {
+            "INSERT"
+        } else {
+            "FILTER"
+        }
     }
 }
 
@@ -270,6 +429,42 @@ mod tests {
             panic!("expected apply");
         };
         assert_eq!(applied.summary(), "CLOSED · author q?1/");
+    }
+
+    #[test]
+    fn templates_save_fill_apply_and_delete() {
+        let mut form = FilterForm::new("Filters", "x", filters()).with_templates(Templates::new());
+        assert_eq!(
+            form.field().map(|f| f.key),
+            Some("state"),
+            "none saved: opens on State"
+        );
+        form.key(key(KeyCode::Char('l'))); // Closed
+        form.focus = form.draft.fields.len() + 1; // [Save as]
+        form.key(key(KeyCode::Enter));
+        for ch in "closed q".chars() {
+            form.key(key(KeyCode::Char(ch)));
+        }
+        assert_eq!(form.key(key(KeyCode::Enter)), FormOutcome::Templates);
+        let saved = form.templates.clone().unwrap();
+        assert_eq!(saved["closed q"]["state"], "Closed");
+
+        let mut form = FilterForm::new("Filters", "x", filters()).with_templates(saved);
+        assert_eq!(form.field().map(|f| f.key), Some("template"));
+        form.key(key(KeyCode::Char('l')));
+        assert_eq!(form.button(), Some("Apply"), "picking goes to Apply");
+        let FormOutcome::Apply(applied) = form.key(key(KeyCode::Enter)) else {
+            panic!("expected apply");
+        };
+        assert_eq!(
+            applied.summary(),
+            "CLOSED",
+            "no Template field reaches the list"
+        );
+
+        form.focus = form.draft.fields.len() + 2; // [Delete]
+        assert_eq!(form.key(key(KeyCode::Enter)), FormOutcome::Templates);
+        assert!(form.templates.as_ref().unwrap().is_empty());
     }
 
     #[test]

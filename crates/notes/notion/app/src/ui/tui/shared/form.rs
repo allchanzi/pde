@@ -1,10 +1,14 @@
-use crossterm::event::{KeyCode, KeyEvent};
+use std::collections::BTreeMap;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
     layout::Rect,
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
+
+use tuikit::PickerSearch;
 
 use super::{input::LineInput, theme};
 
@@ -40,10 +44,34 @@ impl Field {
     }
 }
 
+/// The open list of a choice field: the PDE branch picker's keys (`j/k`, `gg/G`, `/`, `n/N`).
+#[derive(Default)]
+struct Dropdown {
+    selected: usize,
+    search: PickerSearch,
+    pending_g: bool,
+}
+
+/// Saved filters of one form: template name -> field label -> value.
+pub type Templates = BTreeMap<String, BTreeMap<String, String>>;
+
+const NO_TEMPLATE: &str = "-";
+const TEMPLATE: &str = "Template";
+const SAVE: &str = "Save as";
+const DELETE: &str = "Delete";
+
+fn template_names(saved: &Templates) -> Vec<String> {
+    std::iter::once(NO_TEMPLATE.to_owned())
+        .chain(saved.keys().cloned())
+        .collect()
+}
+
 pub enum Outcome {
     Keep,
     Close,
     Button(&'static str),
+    /// A template was saved or deleted: persist `Form::templates`.
+    Templates,
 }
 
 /// A form: text fields start in INSERT, Esc leaves to FORM, the next Esc closes.
@@ -60,6 +88,11 @@ pub struct Form {
     initial: Vec<String>,
     guard_dirty: bool,
     asking_discard: Option<bool>, // Some(focus on Discard)
+    dropdown: Option<Dropdown>,
+    /// Saved filters, when the form offers them; field 0 is then `Template`.
+    templates: Option<Templates>,
+    /// The name typed after `[Save as]`.
+    naming: Option<LineInput>,
 }
 
 impl Form {
@@ -82,19 +115,154 @@ impl Form {
             initial,
             guard_dirty: false,
             asking_discard: None,
+            dropdown: None,
+            templates: None,
+            naming: None,
         };
         form.set_focus(0);
         form
     }
 
-    /// Ask before closing when the user typed something.
+    /// Ask before closing when the user typed something. Kept identical in ntui, which uses it.
+    #[allow(dead_code)]
     pub fn guard_dirty(mut self) -> Self {
         self.guard_dirty = true;
         self
     }
 
+    /// Field indices the caller uses skip the `Template` field.
+    fn base(&self) -> usize {
+        usize::from(self.templates.is_some())
+    }
+
+    #[allow(dead_code)] // sentui opens a form on a given field
+    pub fn focus_field(mut self, index: usize) -> Self {
+        self.set_focus(index + self.base());
+        self
+    }
+
     pub fn value(&self, index: usize) -> String {
-        self.fields.get(index).map(Field::value).unwrap_or_default()
+        self.fields
+            .get(index + self.base())
+            .map(Field::value)
+            .unwrap_or_default()
+    }
+
+    #[allow(dead_code)] // ntui rebuilds operator choices through it
+    pub fn field_mut(&mut self, index: usize) -> Option<&mut Field> {
+        let base = self.base();
+        self.fields.get_mut(index + base)
+    }
+
+    /// Offer saved filters: a `Template` field on top and `[Save as]` `[Delete]` before the
+    /// last button. Opens on `Template` when there are any, else on the first field.
+    pub fn with_templates(mut self, saved: Templates) -> Self {
+        let has_any = !saved.is_empty();
+        self.fields.insert(
+            0,
+            Field::choice(TEMPLATE, template_names(&saved), NO_TEMPLATE),
+        );
+        self.templates = Some(saved);
+        let at = self.buttons.len().saturating_sub(1);
+        self.buttons.splice(at..at, [SAVE, DELETE]);
+        self.initial.insert(0, NO_TEMPLATE.into());
+        self.set_focus(if has_any { 0 } else { 1 });
+        self
+    }
+
+    pub fn templates(&self) -> Option<&Templates> {
+        self.templates.as_ref()
+    }
+
+    /// Current values by label, without the `Template` field.
+    fn values(&self) -> BTreeMap<String, String> {
+        self.fields[self.base()..]
+            .iter()
+            .map(|f| (f.label.clone(), f.value()))
+            .collect()
+    }
+
+    /// Fill fields by label; a choice value the list lacks (another project's environment) is added.
+    fn fill(&mut self, values: &BTreeMap<String, String>) {
+        let base = self.base();
+        for field in &mut self.fields[base..] {
+            let Some(value) = values.get(&field.label) else {
+                continue;
+            };
+            match &mut field.kind {
+                Kind::Text(input) => *input = LineInput::new(value.clone()),
+                Kind::Choice { options, index } => {
+                    *index = options.iter().position(|o| o == value).unwrap_or_else(|| {
+                        options.push(value.clone());
+                        options.len() - 1
+                    });
+                }
+            }
+        }
+    }
+
+    fn selected_template(&self) -> Option<String> {
+        let name = self.fields.first()?.value();
+        (self.templates.is_some() && name != NO_TEMPLATE).then_some(name)
+    }
+
+    fn reload_template_field(&mut self, selected: &str) {
+        let names = template_names(self.templates.as_ref().expect("offered"));
+        self.fields[0] = Field::choice(TEMPLATE, names, selected);
+    }
+
+    fn template_button(&mut self, button: &'static str) -> Outcome {
+        match (button, self.selected_template()) {
+            (SAVE, current) => {
+                self.naming = Some(LineInput::new(current.unwrap_or_default()));
+                self.error = None;
+                Outcome::Keep
+            }
+            (_, None) => {
+                self.error = Some("Pick a template in the Template field first".into());
+                Outcome::Keep
+            }
+            (_, Some(name)) => {
+                self.templates.as_mut().expect("offered").remove(&name);
+                self.reload_template_field(NO_TEMPLATE);
+                self.error = None;
+                self.note = format!("Deleted template {name}");
+                Outcome::Templates
+            }
+        }
+    }
+
+    fn naming_key(&mut self, key: KeyEvent) -> Outcome {
+        let input = self.naming.as_mut().expect("naming");
+        match key.code {
+            KeyCode::Esc => self.naming = None,
+            KeyCode::Enter => {
+                let name = input.text.trim().to_owned();
+                if name.is_empty() || name == NO_TEMPLATE {
+                    self.error = Some("Type a name for the template".into());
+                    return Outcome::Keep;
+                }
+                self.naming = None;
+                let values = self.values();
+                let replaced = self
+                    .templates
+                    .as_mut()
+                    .expect("offered")
+                    .insert(name.clone(), values)
+                    .is_some();
+                self.reload_template_field(&name);
+                self.error = None;
+                self.note = format!(
+                    "{} template {name}",
+                    if replaced { "Updated" } else { "Saved" }
+                );
+                return Outcome::Templates;
+            }
+            _ => {
+                input.key(key);
+            }
+        }
+        Outcome::Keep
     }
 
     pub fn dirty(&self) -> bool {
@@ -105,7 +273,68 @@ impl Form {
     }
 
     pub fn mode(&self) -> &'static str {
-        if self.editing { "INSERT" } else { "FORM" }
+        if self.naming.is_some() {
+            return "INSERT";
+        }
+        match &self.dropdown {
+            Some(d) if d.search.input().is_some() => "SEARCH",
+            Some(_) => "SELECT",
+            None if self.editing => "INSERT",
+            None => "FORM",
+        }
+    }
+
+    /// Footer hint for the focused part of the form.
+    pub fn hint(&self) -> &'static str {
+        if self.naming.is_some() {
+            return "Type template name  [Enter] Save  [Esc] Cancel";
+        }
+        match &self.dropdown {
+            Some(d) if d.search.input().is_some() => {
+                "Type search  [Enter] Find  [Esc] Cancel search"
+            }
+            Some(_) => {
+                "[Enter] Pick  [j/k] Move  [gg/G] First/last  [/] Search  [n/N] Match  [Esc] Close"
+            }
+            None => match self.fields.get(self.focus).map(|f| &f.kind) {
+                Some(Kind::Choice { .. }) => {
+                    "[Enter/Ctrl+F] Choose from list  [h/l] Previous/next  [Tab] Next field  [Esc] Close"
+                }
+                _ => "[Tab] Next field  [Esc] Leave field / close  [Enter] on a button acts",
+            },
+        }
+    }
+
+    /// Keys while the dropdown is open; picking sets the value and moves to the next field.
+    fn dropdown_key(&mut self, key: KeyEvent) {
+        let Some(Kind::Choice { options, index }) =
+            self.fields.get_mut(self.focus).map(|f| &mut f.kind)
+        else {
+            self.dropdown = None;
+            return;
+        };
+        let d = self.dropdown.as_mut().expect("open");
+        let pending_g = std::mem::take(&mut d.pending_g);
+        if d.search.handle_key(key.code, &mut d.selected, options) {
+            return;
+        }
+        let last = options.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.dropdown = None,
+            KeyCode::Char('g') if !pending_g => d.pending_g = true,
+            KeyCode::Char('g') | KeyCode::Home => d.selected = 0,
+            KeyCode::Char('G') | KeyCode::End => d.selected = last,
+            KeyCode::Char('j') | KeyCode::Down => d.selected = (d.selected + 1).min(last),
+            KeyCode::Char('k') | KeyCode::Up => d.selected = d.selected.saturating_sub(1),
+            KeyCode::Enter => {
+                if !options.is_empty() {
+                    *index = d.selected;
+                }
+                self.dropdown = None;
+                self.set_focus(self.focus + 1);
+            }
+            _ => {}
+        }
     }
 
     fn total(&self) -> usize {
@@ -143,6 +372,27 @@ impl Form {
             }
             return Outcome::Keep;
         }
+        if self.naming.is_some() {
+            return self.naming_key(key);
+        }
+        let template = self.selected_template();
+        let outcome = self.form_key(key);
+        // Picking a template fills the fields and goes to the last button (Apply).
+        let picked = self.selected_template();
+        if picked != template
+            && let Some(values) = picked.and_then(|n| self.templates.as_ref()?.get(&n).cloned())
+        {
+            self.fill(&values);
+            self.set_focus(self.total() - 1);
+        }
+        outcome
+    }
+
+    fn form_key(&mut self, key: KeyEvent) -> Outcome {
+        if self.dropdown.is_some() {
+            self.dropdown_key(key);
+            return Outcome::Keep;
+        }
         let total = self.total();
         match key.code {
             KeyCode::Tab => {
@@ -176,13 +426,28 @@ impl Form {
                 KeyCode::Right | KeyCode::Char('l' | ' ') if !options.is_empty() => {
                     *index = (*index + 1) % options.len()
                 }
-                KeyCode::Enter => self.set_focus(self.focus + 1),
+                KeyCode::Enter => {
+                    self.dropdown = Some(Dropdown {
+                        selected: *index,
+                        ..Dropdown::default()
+                    })
+                }
+                KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.dropdown = Some(Dropdown {
+                        selected: *index,
+                        ..Dropdown::default()
+                    })
+                }
                 KeyCode::Esc => return self.close(),
                 _ => self.move_focus(key),
             },
             None => match key.code {
                 KeyCode::Enter => {
-                    return Outcome::Button(self.buttons[self.focus - self.fields.len()]);
+                    let button = self.buttons[self.focus - self.fields.len()];
+                    if self.templates.is_some() && matches!(button, SAVE | DELETE) {
+                        return self.template_button(button);
+                    }
+                    return Outcome::Button(button);
                 }
                 KeyCode::Esc => return self.close(),
                 KeyCode::Left | KeyCode::Char('h') if self.focus > self.fields.len() => {
@@ -206,8 +471,12 @@ impl Form {
     pub fn render(&self, frame: &mut Frame<'_>, area: Rect) -> Rect {
         let width = area.width.saturating_sub(2).min(72);
         let note_rows = self.note.lines().count() as u16;
-        let height = (self.fields.len() as u16 + 6 + note_rows + u16::from(self.error.is_some()))
-            .min(area.height);
+        let height = (self.fields.len() as u16
+            + 6
+            + note_rows
+            + u16::from(self.error.is_some())
+            + u16::from(self.naming.is_some()))
+        .min(area.height);
         let rect = Rect::new(
             area.x + (area.width - width) / 2,
             area.y + (area.height - height) / 2,
@@ -250,9 +519,9 @@ impl Form {
                     format!("[ {text:<value_width$} ]")
                 }
                 Kind::Choice { .. } => format!(
-                    "[ {:<w$} < > ]",
+                    "[ {:<w$} ▾ < > ]",
                     field.value(),
-                    w = value_width.saturating_sub(4)
+                    w = value_width.saturating_sub(6)
                 ),
             };
             lines.push(Line::from(vec![
@@ -276,6 +545,18 @@ impl Form {
             row.push(Span::raw("  "));
         }
         lines.push(Line::from(row));
+        if let Some(input) = &self.naming {
+            let label = "Save as ";
+            let (text, x) = input.view(value_width);
+            cursor = Some((
+                inner.x + label.len() as u16 + 2 + x as u16,
+                inner.y + lines.len() as u16,
+            ));
+            lines.push(Line::from(vec![
+                Span::styled(label, theme::muted()),
+                Span::styled(format!("[ {text:<value_width$} ]"), theme::cursor()),
+            ]));
+        }
         if let Some(on_discard) = self.asking_discard {
             let style = |on| if on { theme::cursor() } else { theme::bold() };
             lines.push(Line::from(vec![
@@ -297,6 +578,59 @@ impl Form {
         if let Some(position) = cursor {
             frame.set_cursor_position(position);
         }
+        if let (Some(d), Some(Kind::Choice { options, .. })) =
+            (&self.dropdown, self.fields.get(self.focus).map(|f| &f.kind))
+        {
+            // Under the field's value, over the rest of the form and below it if needed.
+            let x = inner.x + label_width as u16;
+            let y = inner.y + 2 + self.focus as u16 + 1;
+            let width = (value_width as u16 + 4).min(area.right().saturating_sub(x));
+            let height = (options.len() as u16 + 3).min(area.bottom().saturating_sub(y));
+            return self.render_dropdown(frame, d, options, Rect::new(x, y, width, height));
+        }
+        inner
+    }
+
+    fn render_dropdown(
+        &self,
+        frame: &mut Frame<'_>,
+        d: &Dropdown,
+        options: &[String],
+        rect: Rect,
+    ) -> Rect {
+        let block = Block::bordered()
+            .title(format!(
+                " {} {}/{} ",
+                self.fields[self.focus].label,
+                d.selected + 1,
+                options.len()
+            ))
+            .border_style(theme::cursor().bg(theme::BASE));
+        let inner = block.inner(rect);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(block, rect);
+        let [list, search] = ratatui::layout::Layout::vertical([
+            ratatui::layout::Constraint::Min(0),
+            ratatui::layout::Constraint::Length(1),
+        ])
+        .areas(inner);
+        let rows = list.height as usize;
+        let start = d.selected.saturating_sub(rows.saturating_sub(1));
+        let lines: Vec<Line> = options
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(rows)
+            .map(|(i, o)| {
+                if i == d.selected {
+                    Line::styled(format!("> {o}"), theme::cursor())
+                } else {
+                    Line::styled(format!("  {o}"), theme::bold())
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), list);
+        d.search.render(frame, search, theme::muted(), true);
         inner
     }
 }
@@ -308,6 +642,94 @@ mod tests {
 
     fn press(form: &mut Form, code: KeyCode) -> Outcome {
         form.key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn templates_save_fill_and_delete_without_shifting_caller_indices() {
+        let new = |saved: Templates| {
+            Form::new(
+                "Filters",
+                "x",
+                vec![
+                    Field::text("Query", "is:unresolved"),
+                    Field::choice("Env", vec!["All".into(), "stage".into()], "All"),
+                ],
+                vec!["Cancel", "Apply"],
+            )
+            .with_templates(saved)
+        };
+        let mut form = new(Templates::new());
+        assert_eq!(form.value(0), "is:unresolved", "index 0 is still Query");
+        assert!(form.editing, "no templates yet: opens on Query");
+        press(&mut form, KeyCode::Enter); // Query -> Env
+        press(&mut form, KeyCode::Char('l')); // stage
+        press(&mut form, KeyCode::Tab); // Cancel
+        press(&mut form, KeyCode::Tab); // Save as
+        press(&mut form, KeyCode::Enter);
+        assert_eq!(form.mode(), "INSERT");
+        for c in "prod q".chars() {
+            press(&mut form, KeyCode::Char(c));
+        }
+        assert!(matches!(
+            press(&mut form, KeyCode::Enter),
+            Outcome::Templates
+        ));
+        let saved = form.templates().unwrap().clone();
+        assert_eq!(saved["prod q"]["Env"], "stage");
+
+        // A new form opens on Template; picking fills the fields and lands on Apply.
+        let mut form = new(saved);
+        assert_eq!(form.value(1), "All");
+        press(&mut form, KeyCode::Char('l'));
+        assert_eq!(form.value(1), "stage");
+        assert!(matches!(
+            press(&mut form, KeyCode::Enter),
+            Outcome::Button("Apply")
+        ));
+
+        // Delete removes the selected template.
+        press(&mut form, KeyCode::BackTab); // Delete
+        assert!(matches!(
+            press(&mut form, KeyCode::Enter),
+            Outcome::Templates
+        ));
+        assert!(form.templates().unwrap().is_empty());
+        assert!(matches!(press(&mut form, KeyCode::Enter), Outcome::Keep));
+        assert!(form.error.is_some(), "nothing selected to delete");
+    }
+
+    #[test]
+    fn dropdown_searches_picks_and_cancels_like_the_pde_picker() {
+        let envs = ["All", "stage", "a-production", "b-production"].map(String::from);
+        let mut form = Form::new(
+            "t",
+            "x",
+            vec![
+                Field::choice("Env", envs.to_vec(), "stage"),
+                Field::text("Q", ""),
+            ],
+            vec!["Apply"],
+        );
+        press(&mut form, KeyCode::Enter);
+        assert_eq!(form.mode(), "SELECT");
+        // `q` and `j` inside the search are text, not close or move
+        for c in "/prodq".chars() {
+            press(&mut form, KeyCode::Char(c));
+        }
+        press(&mut form, KeyCode::Backspace);
+        press(&mut form, KeyCode::Enter);
+        press(&mut form, KeyCode::Char('n'));
+        press(&mut form, KeyCode::Enter);
+        assert_eq!(form.value(0), "b-production");
+        assert!(form.editing, "picking moves to the next field");
+        // Esc closes without changing the value
+        press(&mut form, KeyCode::BackTab);
+        form.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+        press(&mut form, KeyCode::Char('g'));
+        press(&mut form, KeyCode::Char('g'));
+        press(&mut form, KeyCode::Esc);
+        assert_eq!(form.mode(), "FORM");
+        assert_eq!(form.value(0), "b-production");
     }
 
     #[test]

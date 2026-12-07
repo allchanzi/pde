@@ -1041,11 +1041,24 @@ impl App {
             .as_ref()
             .map(Container::label)
             .unwrap_or_default();
-        let mut form = Form::new("Filters", target, fields, vec!["Cancel", "Clear", "Apply"]);
+        // Templates belong to one data source: property names differ between databases.
+        let saved = self
+            .template_scope()
+            .and_then(|id| self.state.filter_templates.get(&id).cloned())
+            .unwrap_or_default();
+        let mut form = Form::new("Filters", target, fields, vec!["Cancel", "Clear", "Apply"])
+            .with_templates(saved);
         form.note = format!("Now: {}", self.items.filter.describe());
         self.filter_props = [prop(&c1), prop(&c2)];
         self.form = Some(form);
         self.form_kind = Some(FormKind::Filters);
+    }
+
+    fn template_scope(&self) -> Option<String> {
+        match &self.items.container {
+            Some(Container::DataSource(r)) => Some(r.id.clone()),
+            _ => None,
+        }
     }
 
     fn kind_of(&self, property: &str) -> String {
@@ -1107,11 +1120,22 @@ impl App {
                     let property = self.form.as_ref()?.value(p);
                     if property != self.filter_props[slot] {
                         let ops = self.ops_for(&property);
-                        let form = self.form.as_mut()?;
-                        form.fields[o] = Field::choice(form.fields[o].label.clone(), ops, "");
+                        // Keep the operator when the new property offers it (a template sets both).
+                        let field = self.form.as_mut()?.field_mut(o)?;
+                        let current = field.value();
+                        *field = Field::choice(field.label.clone(), ops, &current);
                         self.filter_props[slot] = property;
                     }
                 }
+                None
+            }
+            (FormOutcome::Templates, _) => {
+                let (Some(id), Some(form)) = (self.template_scope(), self.form.as_ref()) else {
+                    return None;
+                };
+                let templates = form.templates().cloned().unwrap_or_default();
+                self.state.filter_templates.insert(id, templates);
+                self.save_state();
                 None
             }
             (FormOutcome::Keep, _) => None,
