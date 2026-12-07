@@ -127,6 +127,9 @@ pub struct Org {
 pub struct Links {
     #[serde(default, rename = "regionUrl")]
     pub region_url: Option<String>,
+    /// Web address of the org, e.g. `https://acme.sentry.io`.
+    #[serde(default, rename = "organizationUrl")]
+    pub organization_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

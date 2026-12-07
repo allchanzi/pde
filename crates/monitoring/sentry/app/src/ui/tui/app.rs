@@ -1130,6 +1130,18 @@ impl App {
 
     fn open_web(&mut self) {
         let url = match (self.focus, self.detail.as_ref()) {
+            (1 | 2, _) if self.view_logs => {
+                self.logs
+                    .current()
+                    .zip(self.scope.as_ref())
+                    .map(|(l, scope)| {
+                        let web = match &scope.org.links.organization_url {
+                            Some(u) => u.trim_end_matches('/').to_owned(),
+                            None => format!("{}/organizations/{}", self.host, scope.org.slug),
+                        };
+                        format!("{web}/explore/traces/trace/{}/", field(l, "trace"))
+                    })
+            }
             (2, Some(d)) => d
                 .view
                 .as_ref()
@@ -1140,7 +1152,7 @@ impl App {
         match url.filter(|u| !u.is_empty()) {
             Some(url) if clip::open_url(&url) => self.say(format!("Opened {url}"), Tone::Ok),
             Some(url) => self.say(format!("Could not open browser: {url}"), Tone::Error),
-            None => self.say("No issue under the cursor", Tone::Info),
+            None => self.say("Nothing to open here", Tone::Info),
         }
     }
 
