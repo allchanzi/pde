@@ -62,7 +62,7 @@ pub enum Command {
         /// Sentry search, e.g. `severity:error payment`
         #[arg(long, default_value = "")]
         query: String,
-        /// Text anywhere in the line: message and every text attribute (e.g. an e-mail)
+        /// Text anywhere in the line: message and every text or list attribute (e.g. an e-mail)
         #[arg(long)]
         text: Option<String>,
         #[arg(long)]

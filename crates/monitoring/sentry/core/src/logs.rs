@@ -37,7 +37,7 @@ fn logs_url(org: &Org, host: &str) -> String {
     )
 }
 
-/// `message` and the text attributes logs of the project used in the period.
+/// `message` and the text and array attributes logs of the project used in the period.
 pub fn string_keys(
     c: &Client,
     host: &str,
@@ -50,26 +50,29 @@ pub fn string_keys(
         org_base(org, host),
         org.slug
     );
-    let (body, _) = c.get(
-        &url,
-        &[
-            ("itemType", "logs".into()),
-            ("attributeType", "string".into()),
-            ("project", project.id.clone()),
-            ("statsPeriod", period.to_owned()),
-        ],
-    )?;
-    let attrs: Vec<Value> = decode(body)?;
     let mut keys = vec!["message".to_owned()];
-    keys.extend(
-        attrs
-            .iter()
-            .filter_map(|a| a["key"].as_str())
-            // Internal `sentry.*` keys are listed as text but some are numbers.
-            // `project` is a reserved filter that takes no wildcard.
-            .filter(|k| !k.starts_with("sentry.") && !matches!(*k, "message" | "project"))
-            .map(str::to_owned),
-    );
+    // Array keys come as `tags[name,array]`, which Sentry searches with the same wildcard.
+    for kind in ["string", "array"] {
+        let (body, _) = c.get(
+            &url,
+            &[
+                ("itemType", "logs".into()),
+                ("attributeType", kind.into()),
+                ("project", project.id.clone()),
+                ("statsPeriod", period.to_owned()),
+            ],
+        )?;
+        let attrs: Vec<Value> = decode(body)?;
+        keys.extend(
+            attrs
+                .iter()
+                .filter_map(|a| a["key"].as_str())
+                // Internal `sentry.*` keys are listed as text but some are numbers.
+                // `project` is a reserved filter that takes no wildcard.
+                .filter(|k| !k.starts_with("sentry.") && !matches!(*k, "message" | "project"))
+                .map(str::to_owned),
+        );
+    }
     Ok(keys)
 }
 
