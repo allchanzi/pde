@@ -97,9 +97,9 @@ pub enum Msg {
     },
     Trace {
         seq: u64,
-        res: ApiResult<Vec<Span>>,
+        res: ApiResult<(Vec<Span>, Vec<LogLine>)>,
     },
-    SpanItem {
+    TraceItem {
         id: String,
         res: ApiResult<Vec<(String, String)>>,
     },
@@ -405,7 +405,7 @@ impl App {
         });
     }
 
-    /// `[2]` switches to the spans of the trace of the log line under the cursor.
+    /// `[2]` switches to the spans and log lines of the trace of the log line under the cursor.
     fn open_trace(&mut self) {
         let id = match (&self.trace, self.logs.current()) {
             (Some(t), _) => t.id.clone(),
@@ -428,26 +428,32 @@ impl App {
         self.focus = 1;
         self.spawn(move |c| Msg::Trace {
             seq,
-            res: core_trace::spans(&c, &host, &org, &id, &period),
+            res: core_trace::spans(&c, &host, &org, &id, &period)
+                .and_then(|spans| Ok((spans, core_logs::of_trace(&c, &host, &org, &id, &period)?))),
         });
     }
 
-    /// Every attribute of the span under the cursor, for `[3]`.
-    fn load_span_item(&mut self) {
+    /// Every attribute of the span or log line under the cursor, for `[3]`.
+    fn load_trace_item(&mut self) {
         let (Some(scope), Some(trace)) = (&self.scope, &self.trace) else {
             return;
         };
-        let Some(span) = trace.current() else { return };
-        if trace.item.as_ref().is_some_and(|(i, _)| *i == span.id) {
+        let Some(row) = trace.current() else { return };
+        let id = trace.row_id(row);
+        if trace.item.as_ref().is_some_and(|(i, _)| *i == id) {
             return;
         }
-        let (org, host) = (scope.org.clone(), self.host.clone());
-        let (id, project, trace_id) = (span.id.clone(), span.project.clone(), trace.id.clone());
+        let (kind, project) = match (trace.span(row), trace.log(row)) {
+            (Some(s), _) => ("spans", s.project.clone()),
+            (_, Some(l)) => ("logs", field(l, "project")),
+            _ => return,
+        };
+        let (org, host, trace_id) = (scope.org.clone(), self.host.clone(), trace.id.clone());
         let trace = self.trace.as_mut().expect("checked");
         trace.item = None;
         trace.item_loading = true;
-        self.spawn(move |c| Msg::SpanItem {
-            res: core_logs::item_attributes(&c, &host, &org, &project, "spans", &id, &trace_id),
+        self.spawn(move |c| Msg::TraceItem {
+            res: core_logs::item_attributes(&c, &host, &org, &project, kind, &id, &trace_id),
             id,
         });
     }
@@ -625,25 +631,25 @@ impl App {
                 };
                 trace.loading = false;
                 match res {
-                    Ok(spans) => {
+                    Ok((spans, logs)) => {
                         trace.error = None;
-                        // Land on the span of the log line the trace was opened from.
-                        let from = self.logs.current().map(|l| field(l, "span_id"));
+                        trace.set(spans, logs);
+                        // Land on the log line the trace was opened from, else its span.
+                        let from = self.logs.current();
+                        let (item, span) = from.map_or_else(Default::default, |l| {
+                            (field(l, "sentry.item_id"), field(l, "span_id"))
+                        });
                         trace.cursor.reset();
-                        trace.cursor.index = spans
-                            .iter()
-                            .position(|s| Some(&s.id) == from.as_ref())
-                            .unwrap_or(0);
-                        trace.spans = spans;
+                        trace.cursor.index = trace.position_of(&item, &span);
                     }
                     Err(e) => trace.error = Some(e.to_string()),
                 }
             }
-            Msg::SpanItem { id, res } => {
+            Msg::TraceItem { id, res } => {
                 let Some(trace) = self
                     .trace
                     .as_mut()
-                    .filter(|t| t.current().is_some_and(|s| s.id == id))
+                    .filter(|t| t.current().is_some_and(|r| t.row_id(r) == id))
                 else {
                     return; // the cursor moved on before it arrived
                 };
@@ -653,7 +659,7 @@ impl App {
                         trace.item = Some((id, attrs));
                         self.preview.reset();
                     }
-                    Err(e) => self.say(format!("Span: {e}"), Tone::Error),
+                    Err(e) => self.say(format!("Trace: {e}"), Tone::Error),
                 }
             }
             Msg::EventIds { issue, res } => {
@@ -734,7 +740,14 @@ impl App {
 
     pub fn cursor_label(&self) -> String {
         if let Some(trace) = self.trace.as_ref().filter(|_| self.focus > 0) {
-            return trace.current().map(|s| s.op.clone()).unwrap_or_default();
+            return trace
+                .current()
+                .map(|r| match (trace.span(r), trace.log(r)) {
+                    (Some(s), _) => s.op.clone(),
+                    (_, Some(l)) => field(l, "timestamp"),
+                    _ => String::new(),
+                })
+                .unwrap_or_default();
         }
         if self.view_logs && self.focus > 0 {
             return self
@@ -799,9 +812,9 @@ impl App {
                 .into_iter()
                 .map(|r| self.ctx_text(r))
                 .collect(),
-            1 if let Some(trace) = &self.trace => (0..trace.spans.len())
-                .map(|i| trace.row_text(i, 200))
-                .collect(),
+            1 if let Some(trace) = &self.trace => {
+                (0..trace.len()).map(|i| trace.row_text(i, 200)).collect()
+            }
             1 if self.view_logs => (0..self.logs.len())
                 .map(|i| self.logs.row_text(i, 200))
                 .collect(),
@@ -990,7 +1003,7 @@ impl App {
                 self.context.cursor.nav(nav, len);
             }
             1 if let Some(trace) = self.trace.as_mut() => {
-                let len = trace.spans.len();
+                let len = trace.len();
                 trace.cursor.nav(nav, len);
                 self.preview.reset();
             }
@@ -1056,7 +1069,7 @@ impl App {
             },
             1 if self.trace.is_some() => {
                 self.focus = 2;
-                self.load_span_item();
+                self.load_trace_item();
             }
             1 if self.view_logs => {
                 if self.logs.on_more_row() {
@@ -1236,7 +1249,13 @@ impl App {
     fn yank(&mut self) {
         let text = match (self.focus, self.detail.as_ref()) {
             (1 | 2, _) if let Some(trace) = &self.trace => {
-                trace.current().map(|s| s.description.clone())
+                trace
+                    .current()
+                    .map(|r| match (trace.span(r), trace.log(r)) {
+                        (Some(s), _) => s.description.clone(),
+                        (_, Some(l)) => field(l, "message"),
+                        _ => String::new(),
+                    })
             }
             (1 | 2, _) if self.view_logs => self.logs.current().map(|l| field(l, "message")),
             (2, Some(d)) => match d.frame() {
@@ -1606,7 +1625,9 @@ impl App {
             "  J/K  older / newer event of the opened issue".into(),
             "  [ ]  Issues / Logs view of [2] (also Space v i, Space v l)".into(),
             "  in Logs: [F] searches in Sentry (Text: anywhere in the line), / in loaded".into(),
-            "  in Logs: [t]race shows the spans of the line's trace, Enter a span's request; Esc back".into(),
+            "  in Logs: [t]race shows the line's trace: its spans as a tree, each log under its span".into(),
+            "    Enter: all attributes (a server span holds the request); Esc back to the logs".into(),
+            "    trace = one request across services; span = one timed step in it (DB query, HTTP call)".into(),
             String::new(),
             "Space menu".into(),
         ];

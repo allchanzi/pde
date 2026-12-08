@@ -78,7 +78,7 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `F` in Logs → `Text` | Text anywhere in a log line: the message and every text attribute (e.g. an e-mail in `message.parameter.*`). Sentry allows ~40 OR conditions per query, so the attributes are searched in parallel groups and merged newest first |
 | `Enter` on a log line | `[3]` loads all its attributes; rows with the searched text are highlighted, `n/N` jump |
 | `[` / `]`, `Space v l` / `Space v i` | Switch `[2]` between Issues and Logs; its title shows both, the active one underlined (as gtui's tabs) |
-| `t`, `Space v t` | On a log line: `[2]` shows the spans of its trace (all projects) as a tree; Enter shows a span's attributes in `[3]`, the request (`event.serialized_request`) first; Esc back to the logs |
+| `t`, `Space v t` | On a log line: `[2]` shows its trace (all projects): the spans as a tree, each log line under the span it was written in, lines without a span at the end. Enter shows the row's attributes in `[3]`, JSON first, so a server span's request (`event.serialized_request`) is on top; Esc back to the logs |
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |
@@ -95,3 +95,12 @@ Activity, PDE capability, and the release-vs-HEAD warning.
 Verified: unit tests, clippy, and a tmux session against a mock Sentry API
 (120×32, 80×24, 40×10, too small). Not verified against real sentry.io or a
 self-hosted instance.
+
+### Trace and span
+
+A **trace** is one request (or job) followed across every service it touches; all its
+spans and log lines share its trace ID. A **span** is one timed step inside it: the
+incoming HTTP request (`http.server`, which holds the request in
+`event.serialized_request`), a DB query, an outgoing HTTP call (`http.client`, URL and
+status only). A service that sends logs but no spans gives a trace with log lines only;
+sentui then shows just those lines.
