@@ -109,7 +109,7 @@ behind. The chat runs with the terminal's own permissions, not the job's.
    branch touched (`pants --changed-since=<merge base> --changed-dependents=transitive`)
    are built from the checkout (`pants package`, tag `factory-local`); services listed
    as `service=ref` are pulled at the branch slug or tag, or built from a temporary
-   worktree at a commit. A compose service maps to the target whose directory its
+   worktree at a commit; `service=repo:tag` pulls that exact image. A compose service maps to the target whose directory its
    `command` or Dockerfile names, else to the repository named like the service;
    services not in the compose file are added with just their image. The API tab of
    the PDE layout (`rtui . --changed`) shows the collections the branch touched;

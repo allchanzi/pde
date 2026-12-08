@@ -25,7 +25,7 @@ pub struct Stack {
 }
 
 /// A `docker_image` target and its registry repository.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Target {
     pub address: String,
     pub repository: String,
@@ -39,6 +39,15 @@ pub enum Source {
     Commit(String),
     /// Pulled with this tag.
     Registry(String),
+    /// Pulled as written (`repo:tag`, the version had a `:`).
+    Image(String),
+}
+
+/// A version naming a whole image; git refs cannot contain `:`.
+fn explicit(reference: &str) -> Option<Source> {
+    reference
+        .contains(':')
+        .then(|| Source::Image(reference.to_owned()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +126,9 @@ pub fn plan(
         let target = compose_target(name, &text, targets);
         let version = wanted.iter().find(|(s, _)| s == name);
         let source = match (target, version) {
+            (_, Some((_, reference))) if explicit(reference).is_some() => {
+                explicit(reference).unwrap()
+            }
             (Some(t), _) if touched.contains(&t.address) => Source::Checkout,
             (Some(_), Some((_, reference))) => classify(reference),
             (None, Some(_)) => {
@@ -126,7 +138,7 @@ pub fn plan(
         };
         planned.push(Planned {
             service: name.to_owned(),
-            target: target.unwrap().clone(),
+            target: target.cloned().unwrap_or_default(),
             source,
             in_compose: true,
         });
@@ -134,6 +146,15 @@ pub fn plan(
     for (service, reference) in &wanted {
         if planned.iter().any(|p| &p.service == service) || services.contains_key(service.as_str())
         {
+            continue;
+        }
+        if let Some(source) = explicit(reference) {
+            planned.push(Planned {
+                service: service.clone(),
+                target: Target::default(),
+                source,
+                in_compose: false,
+            });
             continue;
         }
         let target = by_repository(service, targets).ok_or(format!(
@@ -156,6 +177,7 @@ pub fn plan(
 
 pub fn image(planned: &Planned) -> String {
     let tag = match &planned.source {
+        Source::Image(image) => return image.clone(),
         Source::Checkout => LOCAL_TAG,
         Source::Commit(sha) | Source::Registry(sha) => sha,
     };
@@ -336,7 +358,7 @@ fn run_up(project: &Path, stack: &Stack, dir: &Path, log: &Path) -> Result<Strin
     }
     // Local builds first: a missing registry login then fails after the slow part.
     let mut order: Vec<&Planned> = planned.iter().collect();
-    order.sort_by_key(|p| matches!(p.source, Source::Registry(_)));
+    order.sort_by_key(|p| matches!(p.source, Source::Registry(_) | Source::Image(_)));
     for p in order {
         match &p.source {
             Source::Checkout => runner.run(
@@ -374,7 +396,9 @@ fn run_up(project: &Path, stack: &Stack, dir: &Path, log: &Path) -> Result<Strin
                 );
                 built?;
             }
-            Source::Registry(_) => runner.run(project, "docker", &["pull", &image(p)], &[])?,
+            Source::Registry(_) | Source::Image(_) => {
+                runner.run(project, "docker", &["pull", &image(p)], &[])?
+            }
         }
     }
     let override_path = dir.join("compose.override.yml");
@@ -541,6 +565,27 @@ services:
         assert!(yaml.contains("    volumes: !reset []\n"));
         assert!(!yaml.contains("redis") && !yaml.contains("web-api"));
         assert!(serde_yaml::from_str::<serde_yaml::Value>(&yaml).is_ok());
+
+        // A version with `:` is a whole image and wins, even over a touched target.
+        let explicit = plan(
+            &compose,
+            &targets(),
+            &touched,
+            "gate-api=reg/gate-dev:v1\nextra=reg/extra:2",
+            classify,
+        )
+        .unwrap();
+        let got: Vec<_> = explicit
+            .iter()
+            .map(|p| (p.service.as_str(), image(p)))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("gate-api", "reg/gate-dev:v1".into()),
+                ("extra", "reg/extra:2".into())
+            ]
+        );
 
         let error = plan(&compose, &targets(), &[], "nope=main", classify).unwrap_err();
         assert!(error.contains("nope"), "{error}");
