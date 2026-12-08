@@ -474,6 +474,12 @@ pub struct Workflow {
     /// roles until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<super::roles::Roles>,
+    /// Compose file and service versions of the QA test stack.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub stack: super::stack::Stack,
+}
+fn is_default(stack: &super::stack::Stack) -> bool {
+    *stack == super::stack::Stack::default()
 }
 impl Workflow {
     pub fn latest_revision(&self) -> Option<&Revision> {

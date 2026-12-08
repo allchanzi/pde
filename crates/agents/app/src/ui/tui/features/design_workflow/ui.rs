@@ -5,7 +5,7 @@
 //!   (`[`/`]` cycle). Digits only navigate; they never start a job.
 //! - Workflow steps are capital letters available in every view:
 //!   `W` write (draft, answers, revision), `R` review, `A` approve,
-//!   `I` implement. Paid or consequential steps always ask first.
+//!   `I` implement, `T` test stack. Paid or consequential steps always ask first.
 //! - Findings are decided directly from the list or the detail with
 //!   `a`/`r`/`d`/`u`; the cursor then moves to the next undecided finding.
 //!   `c` comments, `x` toggles inclusion, `e` cycles the resolution.
@@ -52,6 +52,8 @@ pub(crate) enum Page {
     Tasks,
     /// Who runs this workflow's jobs.
     Team,
+    /// QA test stack: compose file and service versions.
+    Stack,
 }
 
 /// The tabbed views, in digit order.
@@ -332,7 +334,9 @@ impl DesignWorkflow {
     /// True while typed characters belong to a text field.
     pub fn text_entry(&self) -> bool {
         match self.page {
-            Page::Brief | Page::Import | Page::Questions | Page::Feedback => self.form.editing,
+            Page::Brief | Page::Import | Page::Questions | Page::Feedback | Page::Stack => {
+                self.form.editing
+            }
             Page::Main => self.editing,
             _ => false,
         }
@@ -383,10 +387,11 @@ impl DesignWorkflow {
     /// Periodic refresh of the working document/evidence identity.
     pub fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);
-        if self.ticks.is_multiple_of(60)
-            && let Ok(engine) = self.engine.as_mut()
-        {
-            engine.refresh_live();
+        if let Ok(engine) = self.engine.as_mut() {
+            engine.poll_stack();
+            if self.ticks.is_multiple_of(60) {
+                engine.refresh_live();
+            }
         }
     }
 
@@ -581,6 +586,20 @@ impl DesignWorkflow {
                     )
                 });
             }
+            Page::Stack => {
+                let stack = self.workflow().map(|w| w.stack.clone()).unwrap_or_default();
+                self.form = Form::new(
+                    vec![
+                        TextField::new("Compose file", false, &stack.compose),
+                        TextField::new(
+                            "Versions of other services (service=branch|tag|commit, one per line)",
+                            true,
+                            &stack.versions,
+                        ),
+                    ],
+                    vec!["Save", "Start stack", "Cancel"],
+                );
+            }
             Page::Import => {
                 self.form = self.import_draft.take().unwrap_or_else(|| {
                     Form::new(
@@ -746,7 +765,7 @@ impl DesignWorkflow {
         }
         match self.page {
             Page::Start => self.start_key(key),
-            Page::Brief | Page::Import | Page::Questions | Page::Feedback => {
+            Page::Brief | Page::Import | Page::Questions | Page::Feedback | Page::Stack => {
                 self.form_key(key);
                 Outcome::None
             }
@@ -819,6 +838,7 @@ impl DesignWorkflow {
             KeyCode::Char('R') => self.command(Command::Review),
             KeyCode::Char('A') => self.command(Command::Approve),
             KeyCode::Char('I') => self.command(Command::Implement),
+            KeyCode::Char('T') => self.go(Page::Stack),
             KeyCode::Char('q') => {
                 self.flush();
                 return Some(Outcome::Close);
@@ -1110,8 +1130,32 @@ impl DesignWorkflow {
             }
             "Ship to tasks" => {
                 let request = self.form.text(0).to_owned();
-                engine.ship(&request).map(|revision| {
-                    Some(format!("Review notes added, v{revision} approved; task planning started (uses your provider allowance)."))
+                match engine.ship(&request) {
+                    Ok(revision) => {
+                        // Before implementation: the versions the test stack pulls.
+                        self.form.fields[0].text.clear();
+                        self.go(Page::Stack);
+                        self.say(format!("Review notes added, v{revision} approved; task planning started (uses your provider allowance). Set the test stack versions, or Esc."));
+                        return;
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            "Save" | "Start stack" => {
+                let stack = super::stack::Stack {
+                    compose: self.form.text(0).trim().to_owned(),
+                    versions: self.form.text(1).to_owned(),
+                };
+                engine.set_stack(stack).and_then(|()| {
+                    if label == "Save" {
+                        Ok(Some("Test stack saved.".into()))
+                    } else {
+                        engine.start_stack().map(|log| {
+                            Some(format!(
+                                "Test stack starting (Pants builds, Docker pulls); log: {log}"
+                            ))
+                        })
+                    }
                 })
             }
             "Export / copy" => {
@@ -1823,7 +1867,7 @@ impl DesignWorkflow {
         }
         match self.page {
             Page::Start => "[j/k] Select  [Enter] Choose  [?] Help  [Esc] Close".into(),
-            Page::Brief | Page::Import | Page::Questions | Page::Feedback => {
+            Page::Brief | Page::Import | Page::Questions | Page::Feedback | Page::Stack => {
                 let primary = self.form.buttons.first().copied().unwrap_or("Save");
                 if self.form.button().is_some() {
                     format!("[Enter] Activate  [h/l] Button  [Ctrl+s] {primary}  [Esc] Back")
@@ -1861,6 +1905,7 @@ impl DesignWorkflow {
             "Review and author jobs use your Codex allowance. They only start after an explicit confirmation or Submit/Continue. Jobs (4): s stops the selected job, t retries the checks that did not succeed, w writes the latest revision to the working document; each asks first where it matters.".into(),
             "Approval is blocked until every major/blocker finding on that revision is decided, and accepted ones are Resolved or recorded as accepted risks. Approve records the exact revision and content digest; changing the document afterwards shows that the approval no longer applies.".into(),
             "Implement (I) starts the realization of the approved plan: it shows the exact prompt, then pastes it into the running assistant session without sending it, so you read it and press Enter there. Without an assistant it copies the prompt to the clipboard. The handoff is recorded with the approved revision.".into(),
+            "Test stack (T) is the QA step: it saves the compose file and service=branch|tag|commit versions, then Start stack builds the services this branch touched (Pants dependents) from the checkout, pulls the others, and runs docker compose up -d with an override kept in the workflow store; lazydocker shows the containers.".into(),
             "Ship to tasks (in W) goes from a review straight to implementation: it appends the included accepted findings to the document as \"## Review notes\", saves that as a new revision, approves it and starts the task planner.".into(),
             "Tasks (5) splits the approved plan instead: p plans the tasks, r runs the selected one (or tries again), s stops it, m merges it, d deletes its worktree. Each task's agent works in its own git worktree and branch, started from your current commit; uncommitted changes are not included. Factory then runs the task's checks shown in its detail, unsandboxed, gives a failure back to the agent once, and commits what passed. Your checkout changes only when you merge, and only to a commit that was verified on top of your current branch.".into(),
             "Esc goes back: editing → detail → list → close. q closes from any view; ? shows this help. Closing the workflow leaves jobs running.".into(),
