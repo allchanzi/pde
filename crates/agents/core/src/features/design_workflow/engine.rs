@@ -1406,7 +1406,11 @@ impl Engine {
             ));
         }
         let (notes, ids) = self.feedback(request)?;
-        let left: Vec<String> = check.blocking.into_iter().filter(|b| !ids.contains(b)).collect();
+        let left: Vec<String> = check
+            .blocking
+            .into_iter()
+            .filter(|b| !ids.contains(b))
+            .collect();
         if !left.is_empty() {
             return Err(format!(
                 "Include, resolve or accept as risks first: {}.",
