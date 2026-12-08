@@ -1383,6 +1383,58 @@ impl Engine {
         Ok(shown)
     }
 
+    /// Review -> implementation in one step: append the included accepted
+    /// findings to the document as a new revision, approve it and start the
+    /// task planner. Checks first, so a refusal leaves the document untouched.
+    pub fn ship(&mut self, request: &str) -> Result<u32> {
+        self.refresh_live();
+        let check = self.approval_check()?;
+        if self.wf()?.busy() {
+            return Err("Wait for active jobs to finish before shipping.".into());
+        }
+        if !check.working_matches {
+            return Err(format!(
+                "The working document has edits that are not in v{}. Review them first.",
+                check.revision
+            ));
+        }
+        if !check.undecided.is_empty() {
+            return Err(format!(
+                "Decide first (Accept, Reject or Defer) the undecided major/blocker findings on v{}: {}.",
+                check.revision,
+                check.undecided.join(", ")
+            ));
+        }
+        let (notes, ids) = self.feedback(request)?;
+        let left: Vec<String> = check.blocking.into_iter().filter(|b| !ids.contains(b)).collect();
+        if !left.is_empty() {
+            return Err(format!(
+                "Include, resolve or accept as risks first: {}.",
+                left.join(", ")
+            ));
+        }
+        self.no_open_worktrees("shipping")?;
+        if !notes.trim().is_empty() {
+            self.record_feedback(request)?;
+            let text = format!(
+                "{}\n\n## Review notes (v{})\n\n{}\n",
+                self.revision_text(check.revision)?.trim_end(),
+                check.revision,
+                notes.trim_end()
+            );
+            let number =
+                self.add_revision(text.as_bytes(), RevisionSource::Revision, None, false)?;
+            for id in &ids {
+                self.finding_mut(id)?.resolution = Resolution::Resolved;
+            }
+            self.wf_mut()?.request_draft.clear();
+            self.write_working(number)?;
+        }
+        let revision = self.approve()?;
+        self.plan_tasks()?;
+        Ok(revision)
+    }
+
     pub fn refresh_live(&mut self) {
         let _ = self.load_roles();
         let Some(workflow) = self.workflow.as_ref() else {

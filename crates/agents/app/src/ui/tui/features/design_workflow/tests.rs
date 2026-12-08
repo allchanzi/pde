@@ -1854,3 +1854,46 @@ fn all_tabs_fit_the_smallest_window() {
     click(&mut wf, super::ui::Hit::Tab(4));
     assert_eq!(wf.page, Page::Tasks);
 }
+
+#[test]
+fn ship_appends_review_notes_approves_and_plans_tasks() {
+    let fx = Fixture::new();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(&fx.project.0)
+        .status();
+    assert!(git.unwrap().success());
+    let mut wf = reviewed(
+        &fx,
+        [
+            done(&review(&[("major", "Missing expiry")])),
+            done(&review(&[("major", "Undecided one")])),
+            done(&review(&[])),
+        ],
+    );
+    let (first, second) = {
+        let f = &workflow(&wf).findings;
+        (f[0].id.clone(), f[1].id.clone())
+    };
+    engine(&mut wf).decide(&first, Decision::Accepted).unwrap();
+    // An undecided major finding refuses before the document changes.
+    let error = engine(&mut wf).ship("").unwrap_err();
+    assert!(error.contains(&second), "{error}");
+    assert_eq!(fx.read("docs/a.md"), "# Doc\n");
+    engine(&mut wf).decide(&second, Decision::Rejected).unwrap();
+
+    wf.key(key(KeyCode::Char('W')));
+    assert_eq!(wf.page, Page::Feedback);
+    wf.form.focus = 2; // Ship to tasks
+    wf.key(key(KeyCode::Enter));
+    assert_eq!(wf.page, Page::Main, "{:?}", wf.form.error);
+    let doc = fx.read("docs/a.md");
+    assert!(doc.starts_with("# Doc\n\n## Review notes (v1)\n"), "{doc}");
+    assert!(doc.contains("Missing expiry") && !doc.contains("Undecided one"));
+    let w = workflow(&wf);
+    assert_eq!(w.revisions.len(), 2);
+    assert_eq!(w.approvals.last().unwrap().revision, 2);
+    assert_eq!(w.findings[0].resolution, Resolution::Resolved);
+    let planner = starts(&mut wf).pop().unwrap();
+    assert!(planner.prompt.contains("## Review notes (v1)"));
+}
