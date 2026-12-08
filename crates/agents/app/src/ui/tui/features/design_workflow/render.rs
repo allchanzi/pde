@@ -867,7 +867,7 @@ impl DesignWorkflow {
             }
             (Page::Brief, 2) | (Page::Import, 1) => Some(context.into()),
             (Page::Stack, 0) => Some("The project's compose file, e.g. tools/stack/docker-compose.yml. Services this branch touched (Pants dependents of the change) are built from the checkout; the ones below are pulled from the registry at the branch or tag, or built from the commit.".into()),
-            (Page::Stack, 1) => Some("e.g. auth=main or billing-api=v1.4.0 or worker=3f2c1ab. A service missing from the compose file is added by its image repository name.".into()),
+            (Page::Stack, 1) => Some("e.g. auth=main or billing-api=v1.4.0 or worker=3f2c1ab. A whole image (anything with `:`, e.g. auth=registry/auth-dev:v1.4.0) is pulled as written. A service missing from the compose file is added by its image repository name.".into()),
             (Page::Import, 0) => Some(
                 "An existing .md file in this project, e.g. docs/design/auth.md. It becomes v1 and is not modified."
                     .into(),
