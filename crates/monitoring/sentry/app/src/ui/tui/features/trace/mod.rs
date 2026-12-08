@@ -184,6 +184,50 @@ impl Trace {
     }
 }
 
+/// A row of the Trace tab opened with Enter: its attributes are listed under it.
+pub struct TraceOpen {
+    pub row: Row,
+    pub id: String,
+    /// `None` while they load.
+    pub attrs: Option<Result<Attrs, String>>,
+}
+
+impl Trace {
+    /// The Trace tab, each line with the tree row it shows: the summary, then the tree with
+    /// `▶` on row `mark` and the opened row's attributes under it.
+    pub fn tab_lines(
+        &self,
+        period: &str,
+        width: usize,
+        mark: usize,
+        open: Option<&TraceOpen>,
+    ) -> Vec<(String, Option<Row>)> {
+        let head = self.tab_rows(period, width);
+        let head_len = if self.rows.is_empty() {
+            head.len()
+        } else {
+            TRACE_HEAD
+        };
+        let mut out: Vec<(String, Option<Row>)> =
+            head.into_iter().take(head_len).map(|l| (l, None)).collect();
+        for (k, row) in self.rows.iter().enumerate() {
+            let mark = if k == mark { "▶ " } else { "  " };
+            out.push((format!("{mark}{}", self.row_text(*row, width)), Some(*row)));
+            let Some(open) = open.filter(|o| o.row == *row) else {
+                continue;
+            };
+            let lines = match &open.attrs {
+                None => vec!["Loading…".to_owned()],
+                Some(Err(e)) => vec![e.clone()],
+                Some(Ok(attrs)) => attribute_rows(attrs),
+            };
+            out.extend(lines.into_iter().map(|l| (format!("      {l}"), None)));
+            out.push((String::new(), None));
+        }
+        out
+    }
+}
+
 /// The Span tab: the span's name, then its attributes (JSON first).
 pub fn span_rows(span: &SpanItem) -> Vec<String> {
     let attrs = match &span.attrs {
@@ -299,6 +343,23 @@ mod tests {
         assert!(rows[TRACE_HEAD + 3].starts_with("log INFO  boot"));
         assert_eq!(trace.position_of("l2", ""), 2);
         assert_eq!(trace.position_of("none", "s2"), 1);
+    }
+
+    #[test]
+    fn tab_lines_mark_the_line_and_list_the_opened_row() {
+        let mut trace = Trace::default();
+        trace.set(vec![span("s1", 0)], vec![log("l1", "s1", "inside")]);
+        let open = TraceOpen {
+            row: Row::Span(0),
+            id: "s1".into(),
+            attrs: Some(Ok(vec![("k".into(), "v".into())])),
+        };
+        let lines = trace.tab_lines("24h", 60, 1, Some(&open));
+        assert_eq!(lines[TRACE_HEAD].1, Some(Row::Span(0)));
+        assert!(lines[TRACE_HEAD].0.starts_with("  http.server"));
+        assert_eq!(lines[TRACE_HEAD + 1], ("      k v".into(), None));
+        let log_line = lines.iter().find(|l| l.1 == Some(Row::Log(0))).unwrap();
+        assert!(log_line.0.starts_with("▶   log INFO  inside"));
     }
 
     #[test]

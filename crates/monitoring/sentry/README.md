@@ -77,8 +77,8 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `F` → `Template`, `[Save as]`, `[Delete]` | Saved filters: pick one to fill the form, then `[Apply]`; kept per form (issues, log search) in the config |
 | `F` in Logs → `Text` | Text anywhere in a log line: the message and every text attribute (e.g. an e-mail in `message.parameter.*`). Sentry allows ~40 OR conditions per query, so the attributes are searched in parallel groups and merged newest first |
 | `Enter` on a log line | `[3]` loads all its attributes; rows with the searched text are highlighted, `n/N` jump |
-| `[` / `]`, `Space v l` / `Space v i` | Switch `[2]` between Issues and Logs; its title shows both, the active one underlined (as gtui's tabs) |
-| `{` / `}`, `t` | In Logs, `[3]` has tabs `Log line | Span | Trace` (`t` opens Trace); Enter in `[2]` loads the tab for the line. Span: the request span of the line (the transaction's root, e.g. `http.server`), JSON first, so the request (`event.serialized_request`) is on top. Trace: the whole trace (all projects), spans as a tree, each log line under its span, `▶` on the line |
+| `[` / `]`, `Space v l` / `Space v i` | Switch the tabs of the focused panel: `[2]` between Issues and Logs, `[3]` of a log line between Log line, Span and Trace; titles show the tabs, the active one underlined (as gtui's tabs) |
+| `[` / `]` in `[3]`, `t` | In Logs, `[3]` has tabs `Log line | Span | Trace`, switched with `[`/`]` while `[3]` is focused (`t` opens Trace); Enter in `[2]` loads the tab for the line. Span: the request span of the line (the transaction's root, e.g. `http.server`), JSON first, so the request (`event.serialized_request`) is on top. Trace: the whole trace (all projects), spans as a tree, each log line under its span, `▶` on the line; in `[3]` j/k move between its rows and Enter lists a row's attributes under it (again hides them) |
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |
