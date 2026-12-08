@@ -78,7 +78,7 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `F` in Logs → `Text` | Text anywhere in a log line: the message and every text attribute (e.g. an e-mail in `message.parameter.*`). Sentry allows ~40 OR conditions per query, so the attributes are searched in parallel groups and merged newest first |
 | `Enter` on a log line | `[3]` loads all its attributes; rows with the searched text are highlighted, `n/N` jump |
 | `[` / `]`, `Space v l` / `Space v i` | Switch `[2]` between Issues and Logs; its title shows both, the active one underlined (as gtui's tabs) |
-| `t`, `Space v t` | On a log line: `[2]` shows its trace (all projects): the spans as a tree, each log line under the span it was written in, lines without a span at the end. Enter shows the row's attributes in `[3]`, JSON first, so a server span's request (`event.serialized_request`) is on top; Esc back to the logs |
+| `{` / `}`, `t` | In Logs, `[3]` has tabs `Log line | Span | Trace` (`t` opens Trace); Enter in `[2]` loads the tab for the line. Span: the request span of the line (the transaction's root, e.g. `http.server`), JSON first, so the request (`event.serialized_request`) is on top. Trace: the whole trace (all projects), spans as a tree, each log line under its span, `▶` on the line |
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |
@@ -103,4 +103,5 @@ spans and log lines share its trace ID. A **span** is one timed step inside it: 
 incoming HTTP request (`http.server`, which holds the request in
 `event.serialized_request`), a DB query, an outgoing HTTP call (`http.client`, URL and
 status only). A service that sends logs but no spans gives a trace with log lines only;
-sentui then shows just those lines.
+sentui then shows just those lines. Requests are sampled: one that kept only its logs has
+no span, so the Span tab says so.

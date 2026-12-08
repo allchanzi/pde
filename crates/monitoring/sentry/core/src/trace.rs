@@ -67,6 +67,38 @@ pub fn spans(c: &Client, host: &str, org: &Org, trace: &str, period: &str) -> Ap
     Ok(tree(rows.iter().map(span).collect()))
 }
 
+/// The request span (the transaction's root, e.g. `http.server`) holding `span`, with its
+/// project. Asked via `span` or its children, since Sentry may not keep `span` itself.
+pub fn request_span(
+    c: &Client,
+    host: &str,
+    org: &Org,
+    span: &str,
+    period: &str,
+) -> ApiResult<Option<(String, String)>> {
+    let url = format!(
+        "{}/api/0/organizations/{}/events/",
+        org_base(org, host),
+        org.slug
+    );
+    let mut params = vec![
+        ("dataset", "spans".to_owned()),
+        ("project", "-1".into()),
+        ("query", format!("(id:{span} OR parent_span:{span})")),
+        ("statsPeriod", period.to_owned()),
+        ("per_page", "1".into()),
+    ];
+    for f in ["id", "project", "transaction.span_id"] {
+        params.push(("field", f.into()));
+    }
+    let (body, _) = c.get(&url, &params)?;
+    let rows: Vec<LogLine> = decode(body["data"].clone())?;
+    Ok(rows.first().and_then(|r| {
+        let id = field(r, "transaction.span_id");
+        (!id.is_empty()).then(|| (id, field(r, "project")))
+    }))
+}
+
 fn span(row: &LogLine) -> Span {
     let number = |k: &str| row.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     Span {
