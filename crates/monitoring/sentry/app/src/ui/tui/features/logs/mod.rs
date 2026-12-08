@@ -2,6 +2,8 @@
 
 use crate::ui::tui::features::issues::fit;
 use crate::ui::tui::shared::list::Cursor;
+use crate::ui::tui::shared::styled::{self, Styled};
+use crate::ui::tui::shared::theme;
 use crate::ui::tui::shared::time;
 use sentry_core::logs::{FIELDS, LogLine, field};
 
@@ -66,35 +68,44 @@ impl Logs {
     }
 
     /// `[3]`: the message split at newlines, then every attribute once loaded (Enter),
-    /// else the listed fields.
-    pub fn detail_rows(&self) -> Vec<String> {
+    /// else the listed fields; colored, each line with what `y` copies.
+    pub fn detail_lines(&self) -> Vec<Styled> {
         let Some(line) = self.current() else {
-            return vec![String::new()];
+            return vec![Styled::blank()];
         };
-        let mut rows: Vec<String> = field(line, "message").lines().map(str::to_owned).collect();
-        rows.push(String::new());
+        let message = field(line, "message");
+        let mut rows: Vec<Styled> = message
+            .lines()
+            .map(|l| Styled::plain(l.to_owned(), styled::title()).yank(message.clone()))
+            .collect();
+        rows.push(Styled::blank());
         let id = field(line, "sentry.item_id");
         match &self.item {
-            Some((item, attrs)) if *item == id => {
-                let width = attrs.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
-                rows.extend(attrs.iter().map(|(k, v)| format!("{k:<width$} {v}")));
-            }
+            Some((item, attrs)) if *item == id => rows.extend(styled::attributes(attrs)),
             _ => {
-                rows.extend(
-                    FIELDS
-                        .iter()
-                        .filter(|f| **f != "message")
-                        .map(|f| format!("{f:<15} {}", field(line, f))),
-                );
-                rows.push(String::new());
-                rows.push(if self.item_loading {
-                    "Loading all attributes…".into()
-                } else {
-                    "[Enter] loads all attributes".into()
-                });
+                let fields: Vec<(String, String)> = FIELDS
+                    .iter()
+                    .filter(|f| **f != "message")
+                    .map(|f| (f.to_string(), field(line, f)))
+                    .collect();
+                rows.extend(styled::attributes(&fields));
+                rows.push(Styled::blank());
+                rows.push(Styled::plain(
+                    if self.item_loading {
+                        "Loading all attributes…"
+                    } else {
+                        "[Enter] loads all attributes"
+                    },
+                    theme::muted(),
+                ));
             }
         }
         rows
+    }
+
+    /// The text of `detail_lines`, for search.
+    pub fn detail_rows(&self) -> Vec<String> {
+        self.detail_lines().iter().map(Styled::text).collect()
     }
 }
 
@@ -135,6 +146,6 @@ mod tests {
         logs.item = Some(("other".into(), vec![("user.email".into(), "x".into())]));
         assert!(!logs.detail_rows().iter().any(|r| r.contains("user.email")));
         logs.item = Some((String::new(), vec![("user.email".into(), "a@b.c".into())]));
-        assert!(logs.detail_rows().contains(&"user.email a@b.c".to_owned()));
+        assert!(logs.detail_rows().contains(&"user.email  a@b.c".to_owned()));
     }
 }
