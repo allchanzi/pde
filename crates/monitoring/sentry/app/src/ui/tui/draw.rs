@@ -245,7 +245,7 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
                 Span::styled(" ", style),
             ])
         } else if panel == 2 && app.view_logs && app.detail.is_none() {
-            // `[3]` of a log line: Log line | Span | Trace; `{`/`}` switch.
+            // `[3]` of a log line: Log line | Span | Trace; `[`/`]` switch while `[3]` is focused.
             let mut spans = vec![Span::styled(format!(" {marker}[3] "), style)];
             for (i, t) in LogTab::ALL.iter().enumerate() {
                 if i > 0 {
@@ -489,7 +489,17 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
             .into_iter()
             .map(|r| (r, Style::new().fg(theme::TEXT)))
             .collect();
-        return list(frame, area, rows, &app.preview, false, matches, |_| false);
+        // A log line's tabs have a cursor in [3]; an issue preview is plain text.
+        let logs = app.view_logs;
+        return list(
+            frame,
+            area,
+            rows,
+            &app.preview,
+            focused && logs,
+            matches,
+            |_| logs,
+        );
     };
     let rows = detail.rows();
     let selectable: Vec<bool> = rows.iter().map(|r| detail.selectable(r)).collect();
@@ -606,6 +616,9 @@ fn hints_text(app: &App) -> String {
         Some(issue) if issue.status == "resolved" => "un[s]olve",
         _ => "re[s]olve",
     };
+    if app.view_logs && app.focus == 2 {
+        return "[ ] Log line / Span / Trace  [Enter] row in Trace  [t]race  [F] Search logs  [/] Find  [y]ank message  [o]pen web  [Space] menu  [?] Help".into();
+    }
     if app.view_logs && app.focus > 0 {
         return "[Enter] Line / load more  [F] Search logs  [ ] Issues  [/] Find loaded  [r]efresh  [y]ank message  [Space] menu  [?] Help".into();
     }
