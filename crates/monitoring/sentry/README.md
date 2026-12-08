@@ -82,6 +82,7 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |
+| `S` | On a log line: ship it to Factory for bugfixing. Loads all its attributes, the request span and the trace, then runs `factory brief` in the directory sentui was started in (a new workflow; Factory archives the previous one). Then run `factory` there and Draft |
 | `o`, `y` | Open in browser (on a log line: its trace), copy short ID / event ID / `path:line` / log message |
 | `Space` | Menu; `Space Space` searchable actions |
 | `?`, `q` | Help, close / quit |

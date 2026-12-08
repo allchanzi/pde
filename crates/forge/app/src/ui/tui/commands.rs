@@ -18,6 +18,7 @@ pub enum Command {
     YankUrl,
     MarkIssue,
     CopyIssues,
+    ShipIssues,
     ClearIssueMarks,
     Activity,
     Settings,
@@ -96,6 +97,13 @@ pub const DEFS: &[Def] = &[
         "unselect reset selection",
         Some("X"),
         Some("[X] Clear"),
+    ),
+    def(
+        Command::ShipIssues,
+        "Ship marked issues (else this one) to Factory",
+        "factory workflow bugfix agent task",
+        Some("S"),
+        Some("[S]hip"),
     ),
     def(
         Command::Diff,
@@ -389,6 +397,7 @@ mod tests {
     fn issue_marking_preserves_existing_menu_and_yank_keys() {
         assert_eq!(for_key('x'), Some(Command::MarkIssue));
         assert_eq!(for_key('Y'), Some(Command::CopyIssues));
+        assert_eq!(for_key('S'), Some(Command::ShipIssues));
         assert_eq!(for_key('X'), Some(Command::ClearIssueMarks));
         assert_eq!(for_key('y'), Some(Command::YankUrl));
         assert_eq!(for_key(' '), None);

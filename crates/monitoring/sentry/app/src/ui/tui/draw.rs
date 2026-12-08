@@ -649,10 +649,10 @@ fn hints_text(app: &App) -> String {
         _ => "re[s]olve",
     };
     if app.view_logs && app.focus == 2 {
-        return "[ ] Log line / Span / Trace  [Enter] Open  [Esc] Back  [y]ank  [r]efresh  [o]pen web  [/] Find  [Space] menu  [?] Help".into();
+        return "[ ] Log line / Span / Trace  [Enter] Open  [Esc] Back  [y]ank  [r]efresh  [o]pen web  [S]hip  [/] Find  [Space] menu  [?] Help".into();
     }
     if app.view_logs && app.focus > 0 {
-        return "[Enter] Line / load more  [F] Search logs  [ ] Issues  [/] Find loaded  [r]efresh  [y]ank message  [Space] menu  [?] Help".into();
+        return "[Enter] Line / load more  [F] Search logs  [ ] Issues  [/] Find loaded  [r]efresh  [y]ank message  [S]hip  [Space] menu  [?] Help".into();
     }
     match (app.focus, &app.detail) {
         (0, _) => "[Enter] Open  [r]efresh  [F] Filters  [Space] menu  [?] Help".into(),

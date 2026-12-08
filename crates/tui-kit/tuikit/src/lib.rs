@@ -1,6 +1,8 @@
 //! Interaction pieces shared by the terminal apps, so that the same key means the
 //! same thing everywhere. Application actions stay in the applications.
+mod factory;
 mod picker;
+pub use factory::ship_to_factory;
 mod selection;
 pub use picker::PickerSearch;
 pub use selection::{TextSelection, copy_text};

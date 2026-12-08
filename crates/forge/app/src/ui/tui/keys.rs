@@ -687,7 +687,10 @@ impl App {
                     Ok(())
                 }
             }
-            Command::MarkIssue | Command::CopyIssues | Command::ClearIssueMarks => {
+            Command::MarkIssue
+            | Command::CopyIssues
+            | Command::ShipIssues
+            | Command::ClearIssueMarks => {
                 let list = self
                     .current_list()
                     .filter(|list| self.focus == Panel::Work && list.markable)
@@ -700,6 +703,14 @@ impl App {
                         .filter(|row| row.is_object())
                         .map(|_| ())
                         .ok_or_else(|| "Move to an issue to mark it".into())
+                } else if *command == Command::ShipIssues {
+                    if list.marked.is_empty() && !list.selected().is_some_and(|r| r.is_object()) {
+                        return Err("Move to an issue or mark issues with x".into());
+                    }
+                    let repo = &self.active.as_ref().ok_or("No active repository")?.repo;
+                    self.local_path_of(repo).map(|_| ()).ok_or_else(|| {
+                        format!("No local checkout of {}: clone it first", repo.full())
+                    })
                 } else if list.marked.is_empty() {
                     Err("No marked issues: use x to mark an issue".into())
                 } else {
@@ -851,6 +862,31 @@ impl App {
                         format!("Copied {label} · task text in Space a · marks kept"),
                         Tone::Good,
                     );
+                }
+            }
+            Command::ShipIssues => {
+                if let Some(ws) = &self.active
+                    && let Some(state) = ws.current()
+                    && let Some(dir) = self.local_path_of(&ws.repo)
+                {
+                    let rows = match &state.list.marked[..] {
+                        [] => state
+                            .list
+                            .selected()
+                            .filter(|r| r.is_object())
+                            .into_iter()
+                            .cloned()
+                            .collect(),
+                        marked => marked.to_vec(),
+                    };
+                    let text = forge_core::features::issues::agent_task(&ws.repo, &rows);
+                    match tuikit::ship_to_factory(std::path::Path::new(&dir), &text) {
+                        Ok(_) => self.say(
+                            format!("Shipped {} issues to Factory in {dir}: open factory there and Draft", rows.len()),
+                            Tone::Good,
+                        ),
+                        Err(e) => self.say(format!("Factory: {e}"), Tone::Bad),
+                    }
                 }
             }
             Command::OpenWeb => {
@@ -1478,7 +1514,10 @@ impl App {
                     .filter(|def| {
                         matches!(
                             def.command,
-                            Command::MarkIssue | Command::CopyIssues | Command::ClearIssueMarks
+                            Command::MarkIssue
+                                | Command::CopyIssues
+                                | Command::ShipIssues
+                                | Command::ClearIssueMarks
                         )
                     })
                     .filter_map(|def| def.hint.map(str::to_owned)),
@@ -1494,6 +1533,7 @@ impl App {
                     | Command::OpenWeb
                     | Command::MarkIssue
                     | Command::CopyIssues
+                    | Command::ShipIssues
                     | Command::ClearIssueMarks
             ) {
                 continue;
@@ -1639,6 +1679,13 @@ mod tests {
         press(&mut app, KeyCode::Char('X'));
         assert!(app.current_list().unwrap().marked.is_empty());
         assert!(app.availability(&Command::CopyIssues).is_err());
+    }
+
+    #[test]
+    fn ship_needs_a_local_checkout_of_the_repository() {
+        let app = issue_app();
+        let err = app.availability(&Command::ShipIssues).unwrap_err();
+        assert!(err.starts_with("No local checkout of"), "{err}");
     }
 
     #[test]
