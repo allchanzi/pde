@@ -71,6 +71,12 @@ It defaults to the current directory, so inside a project you can simply run:
 rtui .
 ```
 
+Inside a git checkout, `rtui . --changed [BASE]` lists only the collections whose
+first two path components (e.g. `projects/api`) contain a file changed since the merge
+base with `BASE` (default `origin/HEAD`), committed, uncommitted or untracked. When none
+changed, all collections stay. The PDE `full-development` layout starts the `api` tab
+this way.
+
 Useful execution options:
 
 ```bash

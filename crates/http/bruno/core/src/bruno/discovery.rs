@@ -48,6 +48,70 @@ pub fn discover(root: &Path) -> Result<Vec<Collection>> {
     Ok(collections)
 }
 
+/// Keep only the collections the current branch touched: those sharing their first
+/// two path components (e.g. `projects/api`) with a file changed since the merge base
+/// with `base` (default: the remote's default branch), committed or not. When nothing
+/// matches, every collection stays. Returns a status line for the UI.
+// shortcut: the two-component owner is coarse in nested monorepos; use a build tool's
+// dependents when it shows too much.
+pub fn retain_changed(
+    root: &Path,
+    base: Option<&str>,
+    collections: &mut Vec<Collection>,
+) -> Result<String> {
+    let git = |args: &[&str]| -> Result<String> {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .context("cannot run git")?;
+        anyhow::ensure!(
+            out.status.success(),
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let base = match base {
+        Some(base) => base.to_owned(),
+        None => git(&["rev-parse", "--abbrev-ref", "origin/HEAD"])
+            .context("no --changed base and no origin/HEAD")?,
+    };
+    let top = PathBuf::from(git(&["rev-parse", "--show-toplevel"])?);
+    let top = top.canonicalize().unwrap_or(top);
+    let merge_base = git(&["merge-base", &base, "HEAD"])?;
+    let mut changed = git(&["diff", "--name-only", &merge_base])?;
+    changed.push('\n');
+    changed.push_str(&git(&["ls-files", "--others", "--exclude-standard"])?);
+    let changed: Vec<&Path> = changed
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(Path::new)
+        .collect();
+    let touched = |collection: &Collection| {
+        let path = collection
+            .path
+            .canonicalize()
+            .unwrap_or(collection.path.clone());
+        let Ok(relative) = path.strip_prefix(&top) else {
+            return false;
+        };
+        let owner: PathBuf = relative.components().take(2).collect();
+        changed.iter().any(|file| file.starts_with(&owner))
+    };
+    let total = collections.len();
+    let kept = collections.iter().filter(|c| touched(c)).count();
+    if kept == 0 {
+        return Ok(format!("no collection changed since {base}; showing all"));
+    }
+    collections.retain(|c| touched(c));
+    Ok(format!(
+        "{kept} of {total} collection(s) changed since {base}"
+    ))
+}
+
 /// Whether `entry` is the root of a linked git worktree, so its subtree (a duplicate
 /// checkout of collections that also live in the main working tree) can be skipped.
 /// A linked worktree has `.git` as a *file* pointing at the main repo, whereas the main
@@ -231,5 +295,42 @@ mod tests {
         // Only the main checkout's collection survives; the worktree duplicate is skipped.
         assert_eq!(collections.len(), 1);
         assert!(collections[0].path.ends_with("main"));
+    }
+    #[test]
+    fn retain_changed_keeps_collections_of_touched_components() {
+        let root = std::env::temp_dir().join(format!("rtui-changed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        write_collection(&root.join("svc/a/api/coll"), "A");
+        write_collection(&root.join("svc/b/api/coll"), "B");
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "init"]);
+        git(&["checkout", "-qb", "feature"]);
+
+        let mut all = discover(&root).unwrap();
+        let status = retain_changed(&root, Some("main"), &mut all).unwrap();
+        assert_eq!(all.len(), 2, "{status}");
+
+        fs::create_dir_all(root.join("svc/a/src")).unwrap();
+        fs::write(root.join("svc/a/src/lib.rs"), "").unwrap();
+        let mut some = discover(&root).unwrap();
+        let status = retain_changed(&root, Some("main"), &mut some).unwrap();
+        assert_eq!(
+            some.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["A"]
+        );
+        assert_eq!(status, "1 of 2 collection(s) changed since main");
+        fs::remove_dir_all(&root).unwrap();
     }
 }

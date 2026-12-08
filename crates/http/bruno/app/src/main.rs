@@ -38,6 +38,9 @@ fn run() -> Result<std::process::ExitCode> {
         }
         None => {
             let mut app = App::new(root, args.runner.into(), bruno)?;
+            if let Some(base) = &args.changed {
+                app.only_changed(Some(base.as_str()).filter(|b| !b.is_empty()));
+            }
             if let Some(request) = &args.request {
                 app.open_request(request)?;
             }

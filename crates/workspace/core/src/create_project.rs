@@ -708,7 +708,7 @@ pub fn full_development_layout() -> Vec<LayoutTab> {
         ide_tab(),
         split_tab("forge", &["gtui", "lazygit"]),
         command_tab("factory", "factory"),
-        command_tab("api", "rtui ."),
+        command_tab("api", "rtui . --changed"),
         command_tab("package-manager", "pantsui"),
         split_tab("observation", &["sentui", "lazydocker", "k9s"]),
     ]
