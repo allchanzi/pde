@@ -60,6 +60,8 @@ pub struct Engine {
     pub library: Result<Library>,
     /// The saved workflow could not be loaded; it stays on disk unchanged.
     pub load_error: Option<String>,
+    /// The test stack starting on a thread.
+    pub stack_run: Option<std::sync::mpsc::Receiver<Result<String>>>,
 }
 
 /// Clients used by `checks`, each once.
@@ -97,6 +99,7 @@ impl Engine {
             roles: Ok(Roles::default()),
             library: Ok(Library::default()),
             load_error: None,
+            stack_run: None,
         };
         match engine.store.load() {
             Ok(workflow) => engine.workflow = workflow,
@@ -285,6 +288,12 @@ impl Engine {
             handoffs: Vec::new(),
             split: None,
             team: None,
+            // The compose file and versions usually outlive one workflow.
+            stack: self
+                .workflow
+                .as_ref()
+                .map(|w| w.stack.clone())
+                .unwrap_or_default(),
         };
         // The previous record is archived (never deleted); on failure it stays in memory.
         let previous = self.workflow.replace(workflow);

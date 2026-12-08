@@ -1886,7 +1886,14 @@ fn ship_appends_review_notes_approves_and_plans_tasks() {
     assert_eq!(wf.page, Page::Feedback);
     wf.form.focus = 2; // Ship to tasks
     wf.key(key(KeyCode::Enter));
+    assert_eq!(wf.page, Page::Stack, "{:?}", wf.form.error);
+    // The stack versions asked before implementation are kept with the workflow.
+    wf.form.fields[0].text = "stack/compose.yml".into();
+    wf.form.fields[1].text = "auth=main".into();
+    wf.form.focus = 2; // Save
+    wf.key(key(KeyCode::Enter));
     assert_eq!(wf.page, Page::Main, "{:?}", wf.form.error);
+    assert_eq!(workflow(&wf).stack.versions, "auth=main");
     let doc = fx.read("docs/a.md");
     assert!(doc.starts_with("# Doc\n\n## Review notes (v1)\n"), "{doc}");
     assert!(doc.contains("Missing expiry") && !doc.contains("Undecided one"));
