@@ -4,5 +4,6 @@ pub mod input;
 pub mod leader;
 pub mod list;
 pub mod palette;
+pub mod styled;
 pub mod theme;
 pub mod time;

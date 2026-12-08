@@ -308,6 +308,33 @@ fn list(
     frame.render_widget(Paragraph::new(lines), area);
 }
 
+/// `list` for colored lines: the cursor and search matches restyle a whole line.
+fn styled_list(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    lines: Vec<Line<'static>>,
+    cursor: &Cursor,
+    focused: bool,
+    matches: &[usize],
+) {
+    let window = cursor.window(lines.len(), area.height as usize);
+    let shown: Vec<Line> = window
+        .map(|i| {
+            let selected = i == cursor.index;
+            let marker = if selected { "> " } else { "  " };
+            if selected || matches.contains(&i) {
+                let style = row_style(selected, focused, matches.contains(&i));
+                let text = crate::ui::tui::shared::styled::text(&lines[i]);
+                return Line::from(Span::styled(format!("{marker}{text}"), style));
+            }
+            let mut line = lines[i].clone();
+            line.spans.insert(0, Span::raw(marker));
+            line
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(shown), area);
+}
+
 fn notice(frame: &mut Frame<'_>, area: Rect, lines: Vec<Line<'static>>) {
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -483,6 +510,11 @@ fn draw_logs(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
 }
 
 fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {
+    if app.detail.is_none() && app.view_logs {
+        // A log line's tabs: colored, with a cursor.
+        let lines = app.log_tab_lines().into_iter().map(|l| l.line).collect();
+        return styled_list(frame, area, lines, &app.preview, focused, matches);
+    }
     let Some(detail) = &app.detail else {
         let rows = app
             .preview_rows()

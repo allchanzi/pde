@@ -96,6 +96,17 @@ Verified: unit tests, clippy, and a tmux session against a mock Sentry API
 (120×32, 80×24, 40×10, too small). Not verified against real sentry.io or a
 self-hosted instance.
 
+### Log line, Span and Trace in `[3]`
+
+Attributes are an aligned `key  value` list, values colored by kind (numbers, booleans,
+empty / `None`). JSON values get their own section as an indented tree: keys, strings,
+numbers, booleans and `null` in their colors, short lists and objects on one line. The
+request (`event.serialized_request`) is a `Request` section: `METHOD url` on top, then
+`data`, `env` and `headers` (as aligned `Name: value` lines). Span opens with the span's
+name and `op · duration · status`. Trace draws the tree with `├─` / `└─` guides: server
+requests in blue, outgoing calls in cyan, queries in yellow, slow steps (≥ 300 ms) yellow
+and very slow (≥ 1 s) red, log lines by severity.
+
 ### Trace and span
 
 A **trace** is one request (or job) followed across every service it touches; all its

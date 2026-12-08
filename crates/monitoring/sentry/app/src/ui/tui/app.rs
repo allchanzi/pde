@@ -30,7 +30,8 @@ use crate::ui::tui::shared::form::{Field, Form, Outcome as FormOutcome, Template
 use crate::ui::tui::shared::input::LineInput;
 use crate::ui::tui::shared::leader::{Def, act, group, keymap, palette_label};
 use crate::ui::tui::shared::palette::{Outcome as PaletteOutcome, Palette};
-use crate::ui::tui::shared::{clip, time};
+use crate::ui::tui::shared::styled::Styled;
+use crate::ui::tui::shared::{clip, theme, time};
 
 pub const ALL_ENVIRONMENTS: &str = "All environments";
 
@@ -516,7 +517,7 @@ impl App {
             return None;
         }
         let mark = trace.position_of(&field(line, "sentry.item_id"), &field(line, "span_id"));
-        Some(trace.tab_lines(&self.filters.period, 200, mark, self.trace_open.as_ref()))
+        Some(trace.tab_lines(&self.filters.period, mark, self.trace_open.as_ref()))
     }
 
     /// In the Trace tab, the `[3]` cursor goes to the log line's row of the tree.
@@ -526,7 +527,7 @@ impl App {
         }
         if let Some(at) = self
             .trace_lines()
-            .and_then(|lines| lines.iter().position(|l| l.text.starts_with('▶')))
+            .and_then(|lines| lines.iter().position(|l| l.text().starts_with('▶')))
         {
             self.preview.reset();
             self.preview.index = at;
@@ -585,38 +586,57 @@ impl App {
     }
 
     /// The Span tab's lines with what `y` copies on each.
-    fn span_tab_lines(&self) -> Vec<(String, Option<String>)> {
+    fn span_tab_lines(&self) -> Vec<Styled> {
         let id = self
             .logs
             .current()
             .map(|l| field(l, "span_id"))
             .unwrap_or_default();
+        let note = |text: &str| Styled::plain(text, theme::muted());
         match &self.span {
             _ if id.is_empty() => vec![
-                (
-                    "This log line was written outside any span: its service sends".into(),
-                    None,
-                ),
-                (
-                    "logs without tracing, so Sentry has no request for it.".into(),
-                    None,
-                ),
+                note("This log line was written outside any span: its service sends"),
+                note("logs without tracing, so Sentry has no request for it."),
             ],
             Some(span) if span.id == id => trace_tab::span_lines(span),
-            _ => vec![(format!("Loading span {id}…"), None)],
+            _ => vec![note(&format!("Loading span {id}…"))],
+        }
+    }
+
+    /// `[3]` in Logs, colored: the tab of the log line under the cursor.
+    pub fn log_tab_lines(&self) -> Vec<Styled> {
+        let Some(line) = self.logs.current() else {
+            return self.logs.detail_lines();
+        };
+        match self.log_tab {
+            LogTab::Line => self.logs.detail_lines(),
+            LogTab::Span => self.span_tab_lines(),
+            LogTab::Trace => match self.trace_lines() {
+                Some(lines) => lines.into_iter().map(|l| l.styled).collect(),
+                None => vec![Styled::plain(
+                    format!("Loading trace {}…", field(line, "trace")),
+                    theme::muted(),
+                )],
+            },
         }
     }
 
     /// What `y` copies in `[3]` of a log line: the row or value under the cursor.
     fn tab_yank(&self) -> Option<String> {
         let at = self.preview.index;
-        let line = || self.logs.current().map(|l| field(l, "message"));
         match self.log_tab {
-            LogTab::Line => line(),
-            LogTab::Span => self.span_tab_lines().into_iter().nth(at).and_then(|l| l.1),
-            LogTab::Trace => self
-                .trace_lines()
-                .and_then(|lines| lines.into_iter().nth(at))
+            // The message, unless the cursor is on an attribute.
+            LogTab::Line => self
+                .logs
+                .detail_lines()
+                .into_iter()
+                .nth(at)
+                .and_then(|l| l.yank)
+                .or_else(|| self.logs.current().map(|l| field(l, "message"))),
+            _ => self
+                .log_tab_lines()
+                .into_iter()
+                .nth(at)
                 .and_then(|l| l.yank),
         }
     }
@@ -981,19 +1001,9 @@ impl App {
         }
     }
 
-    /// `[3]` in Logs: the tab of the log line under the cursor.
+    /// `[3]` in Logs as text, for search and paging.
     fn log_tab_rows(&self) -> Vec<String> {
-        let Some(line) = self.logs.current() else {
-            return self.logs.detail_rows();
-        };
-        match self.log_tab {
-            LogTab::Line => self.logs.detail_rows(),
-            LogTab::Span => self.span_tab_lines().into_iter().map(|l| l.0).collect(),
-            LogTab::Trace => match self.trace_lines() {
-                Some(lines) => lines.into_iter().map(|l| l.text).collect(),
-                None => vec![format!("Loading trace {}…", field(line, "trace"))],
-            },
-        }
+        self.log_tab_lines().iter().map(Styled::text).collect()
     }
 
     pub fn preview_rows(&self) -> Vec<String> {
