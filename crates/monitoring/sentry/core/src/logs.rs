@@ -220,6 +220,50 @@ fn page(
     Ok((decode(body["data"].clone())?, next))
 }
 
+/// Pages of 100 lines a trace's log list reads at most.
+const TRACE_PAGES: usize = 10;
+
+/// Every log line of `trace` in `period`, oldest first, from every project (a trace crosses
+/// services); each line also carries its `project`.
+///
+/// shortcut: stops after 1000 lines, raise TRACE_PAGES if real traces get cut.
+pub fn of_trace(
+    c: &Client,
+    host: &str,
+    org: &Org,
+    trace: &str,
+    period: &str,
+) -> ApiResult<Vec<LogLine>> {
+    let mut lines = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..TRACE_PAGES {
+        let mut params = vec![
+            ("dataset", "logs".to_owned()),
+            ("project", "-1".into()),
+            ("query", format!("trace:{trace}")),
+            ("statsPeriod", period.to_owned()),
+            ("sort", "timestamp".into()),
+            ("per_page", "100".into()),
+        ];
+        params.extend(
+            FIELDS
+                .iter()
+                .chain(&["project"])
+                .map(|f| ("field", f.to_string())),
+        );
+        if let Some(cursor) = cursor.take() {
+            params.push(("cursor", cursor));
+        }
+        let (body, next) = c.get(&logs_url(org, host), &params)?;
+        lines.extend(decode::<Vec<LogLine>>(body["data"].clone())?);
+        match next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    Ok(lines)
+}
+
 /// Every attribute of one log line, by name, values as text.
 pub fn attributes(
     c: &Client,

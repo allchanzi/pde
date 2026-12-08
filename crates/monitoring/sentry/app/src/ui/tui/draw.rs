@@ -12,6 +12,7 @@ use rustline::{Rustline, Segment, Separators};
 use crate::ui::tui::app::{App, Tone};
 use crate::ui::tui::features::event::{Target, Tone as RowTone};
 use crate::ui::tui::features::issues;
+use crate::ui::tui::features::trace::Row;
 use crate::ui::tui::shared::list::Cursor;
 use crate::ui::tui::shared::theme;
 
@@ -133,7 +134,7 @@ fn summary(app: &App, panel: usize) -> String {
             ),
             None => "choose a project".into(),
         },
-        1 if let Some(t) = &app.trace => format!("{} spans", t.spans.len()),
+        1 if let Some(t) = &app.trace => format!("{} spans, {} logs", t.spans.len(), t.logs.len()),
         1 if app.view_logs => format!("{} loaded", app.logs.items.len()),
         1 => format!(
             "{} | {} loaded",
@@ -212,7 +213,10 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
                 .unwrap_or_default();
             format!("Event {id} - {} - list", d.section.label())
         }
-        (2, None) if app.trace.is_some() => "Span".to_owned(),
+        (2, None) if let Some(t) = &app.trace => match t.current() {
+            Some(Row::Log(_)) => "Log line".to_owned(),
+            _ => "Span".to_owned(),
+        },
         (2, None) if app.view_logs => "Log line".to_owned(),
         (2, None) => format!(
             "Preview - {} - text",
@@ -482,9 +486,10 @@ fn draw_trace(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, match
     let Some(trace) = &app.trace else { return };
     let mut head = vec![Line::styled(
         format!(
-            "trace {} - {} spans - [Enter] span  [o]pen web  [Esc] back to logs",
+            "trace {} - {} spans, {} logs - [Enter] attributes  [o]pen web  [Esc] back to logs",
             trace.id,
-            trace.spans.len()
+            trace.spans.len(),
+            trace.logs.len()
         ),
         theme::muted(),
     )];
@@ -497,17 +502,30 @@ fn draw_trace(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, match
     ])
     .areas(area);
     frame.render_widget(Paragraph::new(head), top);
-    if trace.spans.is_empty() {
+    if trace.rows.is_empty() {
         let text = if trace.loading {
-            "Loading spans…".to_owned()
+            "Loading spans and logs…".to_owned()
         } else {
-            format!("No spans of this trace in last {}", app.filters.period)
+            format!("Nothing of this trace in last {}", app.filters.period)
         };
         return notice(frame, rest, vec![Line::styled(text, theme::muted())]);
     }
     let width = rest.width.saturating_sub(2) as usize;
-    let rows = (0..trace.spans.len())
-        .map(|i| (trace.row_text(i, width), Style::new().fg(theme::TEXT)))
+    let rows = (0..trace.len())
+        .map(|i| {
+            // Spans in text color, log lines muted unless they are errors or warnings.
+            let style = match trace.rows[i] {
+                Row::Span(_) => Style::new().fg(theme::TEXT),
+                Row::Log(j) => {
+                    match sentry_core::logs::field(&trace.logs[j], "severity").as_str() {
+                        "error" | "fatal" => theme::error(),
+                        "warning" | "warn" => theme::warn(),
+                        _ => theme::muted(),
+                    }
+                }
+            };
+            (trace.row_text(i, width), style)
+        })
         .collect();
     list(frame, rest, rows, &trace.cursor, focused, matches, |_| true);
 }
