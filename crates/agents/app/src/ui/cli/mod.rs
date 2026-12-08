@@ -113,6 +113,19 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// QA test stack: set the compose file and versions; `--up` builds the touched
+    /// services, pulls the others and starts it (blocking).
+    Stack {
+        #[arg(long)]
+        compose: Option<String>,
+        /// `service=branch|tag|commit` lines.
+        #[arg(long)]
+        versions: Option<String>,
+        #[arg(long)]
+        up: bool,
+        #[arg(long)]
+        yes: bool,
+    },
     /// Save the feedback to a file without sending it.
     ExportFeedback {
         #[arg(long, default_value = "")]
@@ -322,6 +335,32 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
             confirm(yes, ALLOWANCE)?;
             engine.ship(&request)?;
             return follow(runner, json);
+        }
+        Command::Stack {
+            compose,
+            versions,
+            up,
+            yes,
+        } => {
+            let mut stack = engine.wf()?.stack.clone();
+            if let Some(compose) = compose {
+                stack.compose = compose;
+            }
+            if let Some(versions) = versions {
+                stack.versions = versions;
+            }
+            engine.set_stack(stack.clone())?;
+            let mut text = format!("compose: {}\nversions:\n{}", stack.compose, stack.versions);
+            let mut images = None;
+            if up {
+                confirm(yes, "This builds and pulls images and starts containers")?;
+                images = Some(engine.stack_up()?);
+                text = format!("Test stack up: {}.", images.as_deref().unwrap_or_default());
+            }
+            show(
+                serde_json::json!({ "compose": stack.compose, "versions": stack.versions, "images": images }),
+                text,
+            );
         }
         Command::ExportFeedback { request } => {
             let path = engine.export_feedback(&request)?;

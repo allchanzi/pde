@@ -6,6 +6,7 @@ pub mod engine;
 pub mod model;
 pub mod prompts;
 pub mod roles;
+pub mod stack;
 pub mod store;
 pub mod tasks;
 

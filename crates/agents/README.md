@@ -39,6 +39,8 @@ factory retry ATTEMPT --yes
 factory finding F1 --decision accept|reject|defer|undecided [--resolution resolved] [--include false] [--reason ...] [--comment ...]
 factory revise --request "..." --yes
 factory ship [--request "..."] --yes      # accepted findings -> "## Review notes" in the document, approve, plan tasks
+factory stack --compose stack/compose.yml --versions "$(printf 'auth=main\nworker=v1.2')"
+factory stack --up --yes                  # build touched services, pull the others, docker compose up -d
 factory export-feedback --request "..."
 factory write --yes                       # latest revision -> working document
 factory accept-risks --yes
@@ -94,3 +96,21 @@ in the agent terminal, in the directory it ran in (the project or the task's
 worktree). Reviewers keep no conversation: they start fresh and leave nothing
 behind. The chat runs with the terminal's own permissions, not the job's.
 
+
+## Planning → implementation → QA
+
+1. **Planning**: brief or import, `R` review, decide the findings.
+2. **Ship to tasks** (`W`, or `factory ship`): the included accepted findings go into
+   the document as `## Review notes (vN)`, that revision is approved and the planner
+   splits it into tasks. The Test stack form opens next.
+3. **Implementation**: run and merge the tasks (`5`).
+4. **QA**: `T` (or `factory stack --up`) starts the project's compose file with an
+   override kept in the workflow store. Services whose `docker_image` target the
+   branch touched (`pants --changed-since=<merge base> --changed-dependents=transitive`)
+   are built from the checkout (`pants package`, tag `factory-local`); services listed
+   as `service=ref` are pulled at the branch slug or tag, or built from a temporary
+   worktree at a commit. A compose service maps to the target whose directory its
+   `command` or Dockerfile names, else to the repository named like the service;
+   services not in the compose file are added with just their image. The API tab of
+   the PDE layout (`rtui . --changed`) shows the collections the branch touched;
+   lazydocker in the observation tab shows the containers.

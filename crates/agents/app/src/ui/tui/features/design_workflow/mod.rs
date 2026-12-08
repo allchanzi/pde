@@ -1,7 +1,7 @@
 //! Design workflow view: screen state, keys and drawing over the core engine.
 //! The app owns the provider processes; the engine emits typed effects and
 //! consumes events.
-use agents_core::features::design_workflow::{engine, model, roles, store};
+use agents_core::features::design_workflow::{engine, model, roles, stack, store};
 mod overlay;
 mod render;
 mod tasks_ui;
