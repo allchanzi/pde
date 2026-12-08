@@ -116,6 +116,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
 
 fn panel_name(app: &App, panel: usize) -> &'static str {
     match panel {
+        1 if app.trace.is_some() => "Trace",
         1 if app.view_logs => "Logs",
         _ => ["Context", "Issues", "Details"][panel],
     }
@@ -132,6 +133,7 @@ fn summary(app: &App, panel: usize) -> String {
             ),
             None => "choose a project".into(),
         },
+        1 if let Some(t) = &app.trace => format!("{} spans", t.spans.len()),
         1 if app.view_logs => format!("{} loaded", app.logs.items.len()),
         1 => format!(
             "{} | {} loaded",
@@ -167,6 +169,7 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
             issues::count(&d.issue.count),
             issues::state_label(&d.issue)
         ),
+        None if let Some(t) = &app.trace => format!("Trace {}", t.id),
         None if app.view_logs => format!("Logs | {}", app.logs.describe()),
         None => format!("Issues | {}", app.filters.query),
     };
@@ -190,6 +193,10 @@ fn state(app: &App) -> &'static str {
     let loading = app.context.loading
         || app.issues.loading
         || app.logs.loading
+        || app
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.loading || t.item_loading)
         || app.detail.as_ref().is_some_and(|d| d.loading);
     if loading { "Loading…" } else { "READY" }
 }
@@ -205,6 +212,7 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
                 .unwrap_or_default();
             format!("Event {id} - {} - list", d.section.label())
         }
+        (2, None) if app.trace.is_some() => "Span".to_owned(),
         (2, None) if app.view_logs => "Log line".to_owned(),
         (2, None) => format!(
             "Preview - {} - text",
@@ -237,7 +245,9 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
                 Span::styled(format!(" {marker}[2] "), style),
                 tab("Issues", !app.view_logs),
                 Span::styled(" | ", theme::muted()),
-                tab("Logs", app.view_logs),
+                tab("Logs", app.view_logs && app.trace.is_none()),
+                Span::styled(" | ", theme::muted()),
+                tab("Trace", app.trace.is_some()),
                 Span::styled(" ", style),
             ])
         } else {
@@ -252,6 +262,7 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
     let matches = app.matches(panel);
     match panel {
         0 => draw_context(frame, app, inner, focused, &matches),
+        1 if app.trace.is_some() => draw_trace(frame, app, inner, focused, &matches),
         1 if app.view_logs => draw_logs(frame, app, inner, focused, &matches),
         1 => draw_issues(frame, app, inner, focused, &matches),
         _ => draw_detail(frame, app, inner, focused, &matches),
@@ -465,6 +476,40 @@ fn draw_logs(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
         })
         .collect();
     list(frame, rest, rows, &logs.cursor, focused, matches, |_| true);
+}
+
+fn draw_trace(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {
+    let Some(trace) = &app.trace else { return };
+    let mut head = vec![Line::styled(
+        format!(
+            "trace {} - {} spans - [Enter] span  [o]pen web  [Esc] back to logs",
+            trace.id,
+            trace.spans.len()
+        ),
+        theme::muted(),
+    )];
+    if let Some(error) = &trace.error {
+        head.push(Line::styled(error.clone(), theme::error()));
+    }
+    let [top, rest] = Layout::vertical([
+        Constraint::Length(head.len() as u16 + 1),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+    frame.render_widget(Paragraph::new(head), top);
+    if trace.spans.is_empty() {
+        let text = if trace.loading {
+            "Loading spans…".to_owned()
+        } else {
+            format!("No spans of this trace in last {}", app.filters.period)
+        };
+        return notice(frame, rest, vec![Line::styled(text, theme::muted())]);
+    }
+    let width = rest.width.saturating_sub(2) as usize;
+    let rows = (0..trace.spans.len())
+        .map(|i| (trace.row_text(i, width), Style::new().fg(theme::TEXT)))
+        .collect();
+    list(frame, rest, rows, &trace.cursor, focused, matches, |_| true);
 }
 
 fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {

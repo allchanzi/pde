@@ -8,3 +8,4 @@ pub mod issues;
 pub mod logs;
 pub mod sentry;
 pub mod time;
+pub mod trace;

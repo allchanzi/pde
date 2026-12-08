@@ -7,12 +7,13 @@ use crate::issues::Filters;
 use crate::sentry::{ApiError, ApiResult, Client, Org, Project, decode};
 
 /// Columns requested for every log line; `[3]` shows them until the whole line is loaded.
-pub const FIELDS: [&str; 6] = [
+pub const FIELDS: [&str; 7] = [
     "sentry.item_id",
     "timestamp",
     "severity",
     "message",
     "trace",
+    "span_id",
     "environment",
 ];
 
@@ -227,18 +228,35 @@ pub fn attributes(
     project: &str,
     line: &LogLine,
 ) -> ApiResult<Vec<(String, String)>> {
+    item_attributes(
+        c,
+        host,
+        org,
+        project,
+        "logs",
+        &field(line, "sentry.item_id"),
+        &field(line, "trace"),
+    )
+}
+
+/// Every attribute of one trace item (`logs`, `spans`), by name, values as text.
+pub fn item_attributes(
+    c: &Client,
+    host: &str,
+    org: &Org,
+    project: &str,
+    item_type: &str,
+    id: &str,
+    trace: &str,
+) -> ApiResult<Vec<(String, String)>> {
     let url = format!(
-        "{}/api/0/projects/{}/{project}/trace-items/{}/",
+        "{}/api/0/projects/{}/{project}/trace-items/{id}/",
         org_base(org, host),
         org.slug,
-        field(line, "sentry.item_id")
     );
     let (body, _) = c.get(
         &url,
-        &[
-            ("item_type", "logs".into()),
-            ("trace_id", field(line, "trace")),
-        ],
+        &[("item_type", item_type.into()), ("trace_id", trace.into())],
     )?;
     let mut attrs: Vec<(String, String)> = body["attributes"]
         .as_array()
