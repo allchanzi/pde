@@ -6,7 +6,7 @@ pub mod parser;
 pub mod request;
 pub mod scripts;
 
-pub use discovery::{discover, resolve_root};
+pub use discovery::{discover, resolve_root, retain_changed};
 pub use dotenv::{
     is_gitignored_file as dotenv_file_is_gitignored, store_file as store_dotenv_file,
 };

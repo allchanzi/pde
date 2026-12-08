@@ -178,6 +178,13 @@ fn select_with(list: &mut ratatui::widgets::ListState, nav: Nav, len: usize, pag
 }
 
 impl App {
+    /// Keep only the collections the branch changed (`--changed`).
+    pub fn only_changed(&mut self, base: Option<&str>) {
+        self.message = match bruno::retain_changed(&self.root, base, &mut self.collections) {
+            Ok(status) => status,
+            Err(error) => format!("--changed: {error:#}; showing all collections"),
+        };
+    }
     pub fn new(root: PathBuf, runner: Runner, bruno_options: bruno_cli::Options) -> Result<Self> {
         let root_name = root
             .canonicalize()

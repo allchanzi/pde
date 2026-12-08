@@ -61,6 +61,10 @@ pub struct Args {
     /// Given as a positional argument; defaults to the current directory.
     #[arg(value_name = "ROOT", default_value = ".")]
     pub root: PathBuf,
+    /// Show only collections the branch changed since its merge base with BASE
+    /// (default: origin/HEAD); all of them when none changed.
+    #[arg(long, value_name = "BASE", num_args = 0..=1, default_missing_value = "")]
+    pub changed: Option<String>,
     /// Load a specific saved request without sending it.
     #[arg(long, value_name = "PATH")]
     pub request: Option<PathBuf>,
