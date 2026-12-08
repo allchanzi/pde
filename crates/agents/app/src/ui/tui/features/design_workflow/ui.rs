@@ -616,7 +616,12 @@ impl DesignWorkflow {
                         true,
                         &draft,
                     )],
-                    vec!["Submit to author", "Export / copy", "Cancel"],
+                    vec![
+                        "Submit to author",
+                        "Ship to tasks",
+                        "Export / copy",
+                        "Cancel",
+                    ],
                 );
                 self.preview_scroll = 0;
             }
@@ -1103,6 +1108,12 @@ impl DesignWorkflow {
                     .submit_feedback(&request)
                     .map(|()| Some("Feedback submitted. A revision job is running.".into()))
             }
+            "Ship to tasks" => {
+                let request = self.form.text(0).to_owned();
+                engine.ship(&request).map(|revision| {
+                    Some(format!("Review notes added, v{revision} approved; task planning started (uses your provider allowance)."))
+                })
+            }
             "Export / copy" => {
                 let request = self.form.text(0).to_owned();
                 match engine.export_feedback(&request) {
@@ -1119,7 +1130,7 @@ impl DesignWorkflow {
         };
         match result {
             Ok(message) => {
-                if label == "Submit to author" {
+                if label == "Submit to author" || label == "Ship to tasks" {
                     self.form.fields[0].text.clear();
                 }
                 self.focus = Stop::List;
@@ -1850,6 +1861,7 @@ impl DesignWorkflow {
             "Review and author jobs use your Codex allowance. They only start after an explicit confirmation or Submit/Continue. Jobs (4): s stops the selected job, t retries the checks that did not succeed, w writes the latest revision to the working document; each asks first where it matters.".into(),
             "Approval is blocked until every major/blocker finding on that revision is decided, and accepted ones are Resolved or recorded as accepted risks. Approve records the exact revision and content digest; changing the document afterwards shows that the approval no longer applies.".into(),
             "Implement (I) starts the realization of the approved plan: it shows the exact prompt, then pastes it into the running assistant session without sending it, so you read it and press Enter there. Without an assistant it copies the prompt to the clipboard. The handoff is recorded with the approved revision.".into(),
+            "Ship to tasks (in W) goes from a review straight to implementation: it appends the included accepted findings to the document as \"## Review notes\", saves that as a new revision, approves it and starts the task planner.".into(),
             "Tasks (5) splits the approved plan instead: p plans the tasks, r runs the selected one (or tries again), s stops it, m merges it, d deletes its worktree. Each task's agent works in its own git worktree and branch, started from your current commit; uncommitted changes are not included. Factory then runs the task's checks shown in its detail, unsandboxed, gives a failure back to the agent once, and commits what passed. Your checkout changes only when you merge, and only to a commit that was verified on top of your current branch.".into(),
             "Esc goes back: editing → detail → list → close. q closes from any view; ? shows this help. Closing the workflow leaves jobs running.".into(),
         ]

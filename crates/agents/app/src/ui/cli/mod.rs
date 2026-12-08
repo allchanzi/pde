@@ -106,6 +106,13 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Append the accepted findings to the document, approve it and plan tasks.
+    Ship {
+        #[arg(long, default_value = "")]
+        request: String,
+        #[arg(long)]
+        yes: bool,
+    },
     /// Save the feedback to a file without sending it.
     ExportFeedback {
         #[arg(long, default_value = "")]
@@ -309,6 +316,11 @@ pub(crate) fn run(cli: Cli) -> crate::Result<()> {
         Command::Revise { request, yes } => {
             confirm(yes, ALLOWANCE)?;
             engine.submit_feedback(&request)?;
+            return follow(runner, json);
+        }
+        Command::Ship { request, yes } => {
+            confirm(yes, ALLOWANCE)?;
+            engine.ship(&request)?;
             return follow(runner, json);
         }
         Command::ExportFeedback { request } => {

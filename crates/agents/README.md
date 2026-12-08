@@ -38,6 +38,7 @@ factory review --yes
 factory retry ATTEMPT --yes
 factory finding F1 --decision accept|reject|defer|undecided [--resolution resolved] [--include false] [--reason ...] [--comment ...]
 factory revise --request "..." --yes
+factory ship [--request "..."] --yes      # accepted findings -> "## Review notes" in the document, approve, plan tasks
 factory export-feedback --request "..."
 factory write --yes                       # latest revision -> working document
 factory accept-risks --yes
