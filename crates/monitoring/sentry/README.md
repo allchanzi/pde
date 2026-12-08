@@ -78,6 +78,7 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `F` in Logs → `Text` | Text anywhere in a log line: the message and every text attribute (e.g. an e-mail in `message.parameter.*`). Sentry allows ~40 OR conditions per query, so the attributes are searched in parallel groups and merged newest first |
 | `Enter` on a log line | `[3]` loads all its attributes; rows with the searched text are highlighted, `n/N` jump |
 | `[` / `]`, `Space v l` / `Space v i` | Switch `[2]` between Issues and Logs; its title shows both, the active one underlined (as gtui's tabs) |
+| `t`, `Space v t` | On a log line: `[2]` shows the spans of its trace (all projects) as a tree; Enter shows a span's attributes in `[3]`, the request (`event.serialized_request`) first; Esc back to the logs |
 | `s` | Resolve / unresolve (press again to undo) |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |
