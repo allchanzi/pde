@@ -196,6 +196,10 @@ pub fn ref_slug(reference: &str) -> String {
         .to_owned()
 }
 
+fn pairs(env: &[(String, String)]) -> Vec<(&str, &str)> {
+    env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
+}
+
 struct Runner {
     log: File,
 }
@@ -239,6 +243,35 @@ fn capture(cwd: &Path, program: &str, args: &[&str]) -> Result<String> {
 
 /// Build, pull and start the stack; progress goes to `log`. Blocking.
 pub fn up(project: &Path, stack: &Stack, dir: &Path, log: &Path) -> Result<String> {
+    run_up(project, stack, dir, log).map_err(|e| format!("{e} Log: {}", log.display()))
+}
+
+/// Build args of a local `pants package`: `GIT_TAG`, and the GitLab CI
+/// variables Dockerfiles commonly read, from git unless already set.
+fn build_env(cwd: &Path, tag: &str) -> Vec<(String, String)> {
+    let git = |args: &[&str]| capture(cwd, "git", args).unwrap_or_default();
+    let sha = git(&["rev-parse", "HEAD"]);
+    let branch = git(&["branch", "--show-current"]);
+    let reference = if branch.is_empty() {
+        sha.clone()
+    } else {
+        branch.clone()
+    };
+    let mut env = vec![("GIT_TAG".to_owned(), tag.to_owned())];
+    for (name, value) in [
+        ("CI_COMMIT_SHA", sha),
+        ("CI_COMMIT_BRANCH", branch),
+        ("CI_COMMIT_REF_NAME", reference),
+        ("CI_COMMIT_TAG", String::new()),
+    ] {
+        if std::env::var_os(name).is_none() {
+            env.push((name.to_owned(), value));
+        }
+    }
+    env
+}
+
+fn run_up(project: &Path, stack: &Stack, dir: &Path, log: &Path) -> Result<String> {
     if !project.join("pants.toml").is_file() {
         return Err("The test stack needs a Pants project (pants.toml).".into());
     }
@@ -301,13 +334,16 @@ pub fn up(project: &Path, stack: &Stack, dir: &Path, log: &Path) -> Result<Strin
     if planned.is_empty() {
         return Err("Nothing to start: no touched service and no versions given.".into());
     }
-    for p in &planned {
+    // Local builds first: a missing registry login then fails after the slow part.
+    let mut order: Vec<&Planned> = planned.iter().collect();
+    order.sort_by_key(|p| matches!(p.source, Source::Registry(_)));
+    for p in order {
         match &p.source {
             Source::Checkout => runner.run(
                 project,
                 "pants",
                 &["package", &p.target.address],
-                &[("GIT_TAG", LOCAL_TAG)],
+                &pairs(&build_env(project, LOCAL_TAG)),
             )?,
             Source::Commit(sha) => {
                 let tree = dir.join(format!("src-{sha}"));
@@ -328,7 +364,7 @@ pub fn up(project: &Path, stack: &Stack, dir: &Path, log: &Path) -> Result<Strin
                     &tree,
                     "pants",
                     &["package", &p.target.address],
-                    &[("GIT_TAG", sha)],
+                    &pairs(&build_env(&tree, sha)),
                 );
                 let _ = runner.run(
                     project,
@@ -509,6 +545,16 @@ services:
         let error = plan(&compose, &targets(), &[], "nope=main", classify).unwrap_err();
         assert!(error.contains("nope"), "{error}");
         assert!(plan(&compose, &targets(), &[], "auth=--help", classify).is_err());
+    }
+
+    #[test]
+    fn build_env_fills_ci_variables_from_git() {
+        let env = build_env(Path::new(env!("CARGO_MANIFEST_DIR")), "t");
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("GIT_TAG"), Some("t"));
+        if std::env::var_os("CI_COMMIT_SHA").is_none() {
+            assert_eq!(get("CI_COMMIT_SHA").map(str::len), Some(40));
+        }
     }
 
     #[test]
