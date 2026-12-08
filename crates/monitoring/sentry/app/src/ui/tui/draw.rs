@@ -12,7 +12,7 @@ use rustline::{Rustline, Segment, Separators};
 use crate::ui::tui::app::{App, Tone};
 use crate::ui::tui::features::event::{Target, Tone as RowTone};
 use crate::ui::tui::features::issues;
-use crate::ui::tui::features::trace::Row;
+use crate::ui::tui::features::trace::LogTab;
 use crate::ui::tui::shared::list::Cursor;
 use crate::ui::tui::shared::theme;
 
@@ -117,7 +117,6 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
 
 fn panel_name(app: &App, panel: usize) -> &'static str {
     match panel {
-        1 if app.trace.is_some() => "Trace",
         1 if app.view_logs => "Logs",
         _ => ["Context", "Issues", "Details"][panel],
     }
@@ -134,7 +133,6 @@ fn summary(app: &App, panel: usize) -> String {
             ),
             None => "choose a project".into(),
         },
-        1 if let Some(t) = &app.trace => format!("{} spans, {} logs", t.spans.len(), t.logs.len()),
         1 if app.view_logs => format!("{} loaded", app.logs.items.len()),
         1 => format!(
             "{} | {} loaded",
@@ -170,7 +168,6 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
             issues::count(&d.issue.count),
             issues::state_label(&d.issue)
         ),
-        None if let Some(t) = &app.trace => format!("Trace {}", t.id),
         None if app.view_logs => format!("Logs | {}", app.logs.describe()),
         None => format!("Issues | {}", app.filters.query),
     };
@@ -194,10 +191,8 @@ fn state(app: &App) -> &'static str {
     let loading = app.context.loading
         || app.issues.loading
         || app.logs.loading
-        || app
-            .trace
-            .as_ref()
-            .is_some_and(|t| t.loading || t.item_loading)
+        || app.trace.as_ref().is_some_and(|t| t.loading)
+        || app.span.as_ref().is_some_and(|s| s.attrs.is_none())
         || app.detail.as_ref().is_some_and(|d| d.loading);
     if loading { "Loading…" } else { "READY" }
 }
@@ -213,10 +208,6 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
                 .unwrap_or_default();
             format!("Event {id} - {} - list", d.section.label())
         }
-        (2, None) if let Some(t) = &app.trace => match t.current() {
-            Some(Row::Log(_)) => "Log line".to_owned(),
-            _ => "Span".to_owned(),
-        },
         (2, None) if app.view_logs => "Log line".to_owned(),
         (2, None) => format!(
             "Preview - {} - text",
@@ -230,30 +221,40 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
     if focused {
         style = style.add_modifier(Modifier::BOLD);
     }
+    // Tabs in a title, as gtui names its tabs: the active one underlined.
+    let tab = |name: &'static str, active: bool| {
+        if active {
+            Span::styled(
+                name,
+                Style::new()
+                    .fg(theme::CYAN)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            )
+        } else {
+            Span::styled(name, theme::muted())
+        }
+    };
     let block = Block::bordered()
         .title(if panel == 1 {
-            // `[2]` names both views, as gtui names its tabs; `[`/`]` switch.
-            let tab = |name: &'static str, active: bool| {
-                if active {
-                    Span::styled(
-                        name,
-                        Style::new()
-                            .fg(theme::CYAN)
-                            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-                    )
-                } else {
-                    Span::styled(name, theme::muted())
-                }
-            };
+            // `[2]` names both views; `[`/`]` switch.
             Line::from(vec![
                 Span::styled(format!(" {marker}[2] "), style),
                 tab("Issues", !app.view_logs),
                 Span::styled(" | ", theme::muted()),
-                tab("Logs", app.view_logs && app.trace.is_none()),
-                Span::styled(" | ", theme::muted()),
-                tab("Trace", app.trace.is_some()),
+                tab("Logs", app.view_logs),
                 Span::styled(" ", style),
             ])
+        } else if panel == 2 && app.view_logs && app.detail.is_none() {
+            // `[3]` of a log line: Log line | Span | Trace; `{`/`}` switch.
+            let mut spans = vec![Span::styled(format!(" {marker}[3] "), style)];
+            for (i, t) in LogTab::ALL.iter().enumerate() {
+                if i > 0 {
+                    spans.push(Span::styled(" | ", theme::muted()));
+                }
+                spans.push(tab(t.label(), *t == app.log_tab));
+            }
+            spans.push(Span::styled(" ", style));
+            Line::from(spans)
         } else {
             Line::styled(format!(" {marker}[{}] {title} ", panel + 1), style)
         })
@@ -266,7 +267,6 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
     let matches = app.matches(panel);
     match panel {
         0 => draw_context(frame, app, inner, focused, &matches),
-        1 if app.trace.is_some() => draw_trace(frame, app, inner, focused, &matches),
         1 if app.view_logs => draw_logs(frame, app, inner, focused, &matches),
         1 => draw_issues(frame, app, inner, focused, &matches),
         _ => draw_detail(frame, app, inner, focused, &matches),
@@ -480,54 +480,6 @@ fn draw_logs(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
         })
         .collect();
     list(frame, rest, rows, &logs.cursor, focused, matches, |_| true);
-}
-
-fn draw_trace(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {
-    let Some(trace) = &app.trace else { return };
-    let mut head = vec![Line::styled(
-        format!(
-            "trace {} - {} spans, {} logs - [Enter] attributes  [o]pen web  [Esc] back to logs",
-            trace.id,
-            trace.spans.len(),
-            trace.logs.len()
-        ),
-        theme::muted(),
-    )];
-    if let Some(error) = &trace.error {
-        head.push(Line::styled(error.clone(), theme::error()));
-    }
-    let [top, rest] = Layout::vertical([
-        Constraint::Length(head.len() as u16 + 1),
-        Constraint::Min(0),
-    ])
-    .areas(area);
-    frame.render_widget(Paragraph::new(head), top);
-    if trace.rows.is_empty() {
-        let text = if trace.loading {
-            "Loading spans and logs…".to_owned()
-        } else {
-            format!("Nothing of this trace in last {}", app.filters.period)
-        };
-        return notice(frame, rest, vec![Line::styled(text, theme::muted())]);
-    }
-    let width = rest.width.saturating_sub(2) as usize;
-    let rows = (0..trace.len())
-        .map(|i| {
-            // Spans in text color, log lines muted unless they are errors or warnings.
-            let style = match trace.rows[i] {
-                Row::Span(_) => Style::new().fg(theme::TEXT),
-                Row::Log(j) => {
-                    match sentry_core::logs::field(&trace.logs[j], "severity").as_str() {
-                        "error" | "fatal" => theme::error(),
-                        "warning" | "warn" => theme::warn(),
-                        _ => theme::muted(),
-                    }
-                }
-            };
-            (trace.row_text(i, width), style)
-        })
-        .collect();
-    list(frame, rest, rows, &trace.cursor, focused, matches, |_| true);
 }
 
 fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {

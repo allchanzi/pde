@@ -12,7 +12,7 @@ use crate::ui::tui::features::context::{Context, Row as CtxRow};
 use crate::ui::tui::features::event::{Detail, Section, Target};
 use crate::ui::tui::features::issues::Issues;
 use crate::ui::tui::features::logs::Logs;
-use crate::ui::tui::features::trace::Trace;
+use crate::ui::tui::features::trace::{self as trace_tab, LogTab, SpanItem, TRACE_HEAD, Trace};
 use sentry_core::config::{self, Auth, Config, Saved};
 use sentry_core::event::Locator;
 use sentry_core::issues::{Filters, SORTS};
@@ -55,7 +55,7 @@ pub fn leader() -> Vec<Def<Action>> {
         group("v", "Views"),
         act("vi", "Issues", Action::Issues),
         act("vl", "Logs", Action::Logs).also("log lines search"),
-        act("vt", "Trace of the log line", Action::Trace).also("spans request"),
+        act("vt", "Trace of the log line", Action::Trace).also("spans request span"),
         group("d", "Details sections"),
         act("ds", "Stack trace", Action::Section(Section::Stack)).also("frames exception"),
         act("db", "Breadcrumbs", Action::Section(Section::Breadcrumbs)),
@@ -99,9 +99,9 @@ pub enum Msg {
         seq: u64,
         res: ApiResult<(Vec<Span>, Vec<LogLine>)>,
     },
-    TraceItem {
+    SpanItem {
         id: String,
-        res: ApiResult<Vec<(String, String)>>,
+        res: ApiResult<Option<Vec<(String, String)>>>,
     },
     EventIds {
         issue: String,
@@ -156,8 +156,12 @@ pub struct App {
     pub logs: Logs,
     /// `[2]` shows logs instead of issues.
     pub view_logs: bool,
-    /// `[2]` shows the spans of a log line's trace instead of the logs.
+    /// The tab `[3]` shows for a log line.
+    pub log_tab: LogTab,
+    /// The last trace loaded for the Trace tab.
     pub trace: Option<Trace>,
+    /// The last span loaded for the Span tab.
+    pub span: Option<SpanItem>,
     pub detail: Option<Detail>,
     pub preview: crate::ui::tui::shared::list::Cursor,
     pub scope: Option<Scope>,
@@ -206,7 +210,9 @@ impl App {
             issues: Issues::default(),
             logs: Logs::default(),
             view_logs: false,
+            log_tab: LogTab::default(),
             trace: None,
+            span: None,
             detail: None,
             preview: Default::default(),
             scope: None,
@@ -405,17 +411,28 @@ impl App {
         });
     }
 
-    /// `[2]` switches to the spans and log lines of the trace of the log line under the cursor.
-    fn open_trace(&mut self) {
-        let id = match (&self.trace, self.logs.current()) {
-            (Some(t), _) => t.id.clone(),
-            (None, Some(line)) if self.view_logs => field(line, "trace"),
-            _ => return self.say("Choose a log line in Logs first", Tone::Info),
-        };
-        if id.is_empty() {
-            return self.say("This log line has no trace", Tone::Info);
+    /// Loads what the `[3]` tab needs for the log line under the cursor, unless loaded.
+    fn load_log_tab(&mut self) {
+        match self.log_tab {
+            LogTab::Line => self.load_log_item(),
+            LogTab::Span => self.load_span(),
+            LogTab::Trace => self.load_trace(false),
         }
-        let Some(scope) = &self.scope else { return };
+    }
+
+    /// The spans and log lines of the log line's trace, for the Trace tab.
+    fn load_trace(&mut self, again: bool) {
+        let (Some(scope), Some(line)) = (&self.scope, self.logs.current()) else {
+            return;
+        };
+        let id = field(line, "trace");
+        let loaded = self
+            .trace
+            .as_ref()
+            .is_some_and(|t| t.id == id && t.error.is_none());
+        if id.is_empty() || (loaded && !again) {
+            return self.land_on_line();
+        }
         let (org, host, period) = (
             scope.org.clone(),
             self.host.clone(),
@@ -423,9 +440,6 @@ impl App {
         );
         let seq = self.next_seq();
         self.trace = Some(Trace::new(id.clone(), seq));
-        self.search[1].clear();
-        self.preview.reset();
-        self.focus = 1;
         self.spawn(move |c| Msg::Trace {
             seq,
             res: core_trace::spans(&c, &host, &org, &id, &period)
@@ -433,29 +447,48 @@ impl App {
         });
     }
 
-    /// Every attribute of the span or log line under the cursor, for `[3]`.
-    fn load_trace_item(&mut self) {
-        let (Some(scope), Some(trace)) = (&self.scope, &self.trace) else {
+    /// The span the log line was written in, for the Span tab.
+    fn load_span(&mut self) {
+        let (Some(scope), Some(line)) = (&self.scope, self.logs.current()) else {
             return;
         };
-        let Some(row) = trace.current() else { return };
-        let id = trace.row_id(row);
-        if trace.item.as_ref().is_some_and(|(i, _)| *i == id) {
+        let (id, trace) = (field(line, "span_id"), field(line, "trace"));
+        if id.is_empty() || self.span.as_ref().is_some_and(|s| s.id == id) {
             return;
         }
-        let (kind, project) = match (trace.span(row), trace.log(row)) {
-            (Some(s), _) => ("spans", s.project.clone()),
-            (_, Some(l)) => ("logs", field(l, "project")),
-            _ => return,
-        };
-        let (org, host, trace_id) = (scope.org.clone(), self.host.clone(), trace.id.clone());
-        let trace = self.trace.as_mut().expect("checked");
-        trace.item = None;
-        trace.item_loading = true;
-        self.spawn(move |c| Msg::TraceItem {
-            res: core_logs::item_attributes(&c, &host, &org, &project, kind, &id, &trace_id),
+        let (org, host, period) = (
+            scope.org.clone(),
+            self.host.clone(),
+            self.filters.period.clone(),
+        );
+        self.span = Some(SpanItem {
+            id: id.clone(),
+            attrs: None,
+        });
+        self.spawn(move |c| Msg::SpanItem {
+            res: core_trace::request_span(&c, &host, &org, &id, &period).and_then(|found| {
+                found
+                    .map(|(span, project)| {
+                        core_logs::item_attributes(
+                            &c, &host, &org, &project, "spans", &span, &trace,
+                        )
+                    })
+                    .transpose()
+            }),
             id,
         });
+    }
+
+    /// In the Trace tab, the `[3]` cursor goes to the log line's row of the tree.
+    fn land_on_line(&mut self) {
+        let (Some(trace), Some(line)) = (&self.trace, self.logs.current()) else {
+            return;
+        };
+        if self.log_tab == LogTab::Trace && trace.id == field(line, "trace") {
+            self.preview.reset();
+            self.preview.index = TRACE_HEAD
+                + trace.position_of(&field(line, "sentry.item_id"), &field(line, "span_id"));
+        }
     }
 
     fn open_issue(&mut self, issue: Issue) {
@@ -631,35 +664,14 @@ impl App {
                 };
                 trace.loading = false;
                 match res {
-                    Ok((spans, logs)) => {
-                        trace.error = None;
-                        trace.set(spans, logs);
-                        // Land on the log line the trace was opened from, else its span.
-                        let from = self.logs.current();
-                        let (item, span) = from.map_or_else(Default::default, |l| {
-                            (field(l, "sentry.item_id"), field(l, "span_id"))
-                        });
-                        trace.cursor.reset();
-                        trace.cursor.index = trace.position_of(&item, &span);
-                    }
+                    Ok((spans, logs)) => trace.set(spans, logs),
                     Err(e) => trace.error = Some(e.to_string()),
                 }
+                self.land_on_line();
             }
-            Msg::TraceItem { id, res } => {
-                let Some(trace) = self
-                    .trace
-                    .as_mut()
-                    .filter(|t| t.current().is_some_and(|r| t.row_id(r) == id))
-                else {
-                    return; // the cursor moved on before it arrived
-                };
-                trace.item_loading = false;
-                match res {
-                    Ok(attrs) => {
-                        trace.item = Some((id, attrs));
-                        self.preview.reset();
-                    }
-                    Err(e) => self.say(format!("Trace: {e}"), Tone::Error),
+            Msg::SpanItem { id, res } => {
+                if let Some(span) = self.span.as_mut().filter(|s| s.id == id) {
+                    span.attrs = Some(res.map_err(|e| e.to_string()));
                 }
             }
             Msg::EventIds { issue, res } => {
@@ -739,16 +751,6 @@ impl App {
     }
 
     pub fn cursor_label(&self) -> String {
-        if let Some(trace) = self.trace.as_ref().filter(|_| self.focus > 0) {
-            return trace
-                .current()
-                .map(|r| match (trace.span(r), trace.log(r)) {
-                    (Some(s), _) => s.op.clone(),
-                    (_, Some(l)) => field(l, "timestamp"),
-                    _ => String::new(),
-                })
-                .unwrap_or_default();
-        }
         if self.view_logs && self.focus > 0 {
             return self
                 .logs
@@ -812,9 +814,6 @@ impl App {
                 .into_iter()
                 .map(|r| self.ctx_text(r))
                 .collect(),
-            1 if let Some(trace) = &self.trace => {
-                (0..trace.len()).map(|i| trace.row_text(i, 200)).collect()
-            }
             1 if self.view_logs => (0..self.logs.len())
                 .map(|i| self.logs.row_text(i, 200))
                 .collect(),
@@ -828,12 +827,55 @@ impl App {
         }
     }
 
-    pub fn preview_rows(&self) -> Vec<String> {
-        if let Some(trace) = &self.trace {
-            return trace.detail_rows();
-        }
-        if self.view_logs {
+    /// `[3]` in Logs: the tab of the log line under the cursor.
+    fn log_tab_rows(&self) -> Vec<String> {
+        let Some(line) = self.logs.current() else {
             return self.logs.detail_rows();
+        };
+        match self.log_tab {
+            LogTab::Line => self.logs.detail_rows(),
+            LogTab::Span => {
+                let id = field(line, "span_id");
+                match &self.span {
+                    _ if id.is_empty() => vec![
+                        "This log line was written outside any span: its service sends".into(),
+                        "logs without tracing, so Sentry has no request for it.".into(),
+                    ],
+                    Some(span) if span.id == id => trace_tab::span_rows(span),
+                    _ => vec![
+                        format!("span {id}"),
+                        String::new(),
+                        "[Enter] in [2] loads the span".into(),
+                    ],
+                }
+            }
+            LogTab::Trace => match &self.trace {
+                Some(t) if t.id == field(line, "trace") => {
+                    let at = TRACE_HEAD
+                        + t.position_of(&field(line, "sentry.item_id"), &field(line, "span_id"));
+                    // The tree is shifted by two so `▶` can mark the line's own row.
+                    t.tab_rows(&self.filters.period, 200)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, row)| match i {
+                            _ if i < TRACE_HEAD || t.rows.is_empty() => row,
+                            _ if i == at => format!("▶ {row}"),
+                            _ => format!("  {row}"),
+                        })
+                        .collect()
+                }
+                _ => vec![
+                    format!("trace {}", field(line, "trace")),
+                    String::new(),
+                    "[Enter] in [2] loads the trace".into(),
+                ],
+            },
+        }
+    }
+
+    pub fn preview_rows(&self) -> Vec<String> {
+        if self.view_logs {
+            return self.log_tab_rows();
         }
         let Some(issue) = self.issues.current() else {
             return vec![if self.scope.is_none() {
@@ -866,7 +908,6 @@ impl App {
     fn set_panel_cursor(&mut self, panel: usize, index: usize) {
         match panel {
             0 => self.context.cursor.index = index,
-            1 if let Some(trace) = self.trace.as_mut() => trace.cursor.index = index,
             1 if self.view_logs => self.logs.cursor.index = index,
             1 => self.issues.cursor.index = index,
             _ => match self.detail.as_mut() {
@@ -879,7 +920,6 @@ impl App {
     fn panel_cursor(&self, panel: usize) -> usize {
         match panel {
             0 => self.context.cursor.index,
-            1 if let Some(trace) = &self.trace => trace.cursor.index,
             1 if self.view_logs => self.logs.cursor.index,
             1 => self.issues.cursor.index,
             _ => self
@@ -974,6 +1014,12 @@ impl App {
             KeyCode::Char('s') => return self.run(Action::Resolve),
             KeyCode::Char('o') => return self.run(Action::OpenWeb),
             KeyCode::Char('t') => return self.run(Action::Trace),
+            // Switch the tab of [3] for a log line: Log line | Span | Trace.
+            KeyCode::Char(c @ ('{' | '}')) if self.view_logs => {
+                self.log_tab = self.log_tab.step(c == '{');
+                self.preview.reset();
+                self.load_log_tab();
+            }
             KeyCode::Char('y') => return self.run(Action::Yank),
             KeyCode::Char('e') => return self.run(Action::Editor),
             // Switch the view of [2] between Issues and Logs, like gtui's tabs.
@@ -1002,15 +1048,11 @@ impl App {
                 let len = self.context.rows().len();
                 self.context.cursor.nav(nav, len);
             }
-            1 if let Some(trace) = self.trace.as_mut() => {
-                let len = trace.len();
-                trace.cursor.nav(nav, len);
-                self.preview.reset();
-            }
             1 if self.view_logs => {
                 let len = self.logs.len();
                 self.logs.cursor.nav(nav, len);
                 self.preview.reset();
+                self.land_on_line();
             }
             1 => {
                 let len = self.issues.len();
@@ -1032,8 +1074,6 @@ impl App {
             self.search[self.focus].clear();
         } else if self.focus == 2 {
             self.back();
-        } else if self.focus == 1 && self.trace.take().is_some() {
-            self.preview.reset(); // back to the logs
         }
     }
 
@@ -1067,19 +1107,15 @@ impl App {
                 Some(CtxRow::Period) => self.open_filters(2),
                 None => {}
             },
-            1 if self.trace.is_some() => {
-                self.focus = 2;
-                self.load_trace_item();
-            }
             1 if self.view_logs => {
                 if self.logs.on_more_row() {
                     self.load_logs(true);
                 } else if self.logs.current().is_some() {
                     self.focus = 2;
-                    if !self.logs.text.trim().is_empty() {
+                    if !self.logs.text.trim().is_empty() && self.log_tab == LogTab::Line {
                         self.search[2] = self.logs.text.trim().to_owned();
                     }
-                    self.load_log_item();
+                    self.load_log_tab();
                 }
             }
             1 => {
@@ -1148,16 +1184,19 @@ impl App {
                     .collect();
                 self.palette = Some(Palette::new(items));
             }
-            Action::Trace => self.open_trace(),
+            Action::Trace if self.view_logs => {
+                self.log_tab = LogTab::Trace;
+                self.focus = 2;
+                self.load_trace(false);
+            }
+            Action::Trace => self.say("Choose a log line in Logs first", Tone::Info),
             Action::Issues => {
-                self.trace = None;
                 self.detail = None;
                 self.view_logs = false;
                 self.search[1].clear();
                 self.focus = 1;
             }
             Action::Logs => {
-                self.trace = None;
                 self.detail = None;
                 self.view_logs = true;
                 self.search[1].clear();
@@ -1176,7 +1215,7 @@ impl App {
             Action::Resolve => self.resolve(),
             Action::Refresh => match self.focus {
                 0 => self.load_orgs(),
-                _ if self.trace.is_some() => self.open_trace(),
+                2 if self.view_logs && self.log_tab == LogTab::Trace => self.load_trace(true),
                 _ if self.view_logs => self.load_logs(false),
                 1 => self.load_issues(false),
                 _ => match self
@@ -1248,15 +1287,6 @@ impl App {
 
     fn yank(&mut self) {
         let text = match (self.focus, self.detail.as_ref()) {
-            (1 | 2, _) if let Some(trace) = &self.trace => {
-                trace
-                    .current()
-                    .map(|r| match (trace.span(r), trace.log(r)) {
-                        (Some(s), _) => s.description.clone(),
-                        (_, Some(l)) => field(l, "message"),
-                        _ => String::new(),
-                    })
-            }
             (1 | 2, _) if self.view_logs => self.logs.current().map(|l| field(l, "message")),
             (2, Some(d)) => match d.frame() {
                 Some(f) => Some(match (&f.local, f.line) {
@@ -1281,10 +1311,7 @@ impl App {
     fn open_web(&mut self) {
         let url = match (self.focus, self.detail.as_ref()) {
             (1 | 2, _) if self.view_logs => {
-                let trace = match &self.trace {
-                    Some(t) => Some(t.id.clone()),
-                    None => self.logs.current().map(|l| field(l, "trace")),
-                };
+                let trace = self.logs.current().map(|l| field(l, "trace"));
                 trace.zip(self.scope.as_ref()).map(|(id, scope)| {
                     let web = match &scope.org.links.organization_url {
                         Some(u) => u.trim_end_matches('/').to_owned(),
@@ -1625,8 +1652,9 @@ impl App {
             "  J/K  older / newer event of the opened issue".into(),
             "  [ ]  Issues / Logs view of [2] (also Space v i, Space v l)".into(),
             "  in Logs: [F] searches in Sentry (Text: anywhere in the line), / in loaded".into(),
-            "  in Logs: [t]race shows the line's trace: its spans as a tree, each log under its span".into(),
-            "    Enter: all attributes (a server span holds the request); Esc back to the logs".into(),
+            "  in Logs: [3] has tabs Log line | Span | Trace, switched with { and }; Enter in [2] loads".into(),
+            "    Span: the span the line was written in (a server span holds the request)".into(),
+            "    Trace ([t]): the whole trace, spans as a tree, each log under its span".into(),
             "    trace = one request across services; span = one timed step in it (DB query, HTTP call)".into(),
             String::new(),
             "Space menu".into(),
