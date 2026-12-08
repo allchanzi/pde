@@ -13,7 +13,8 @@ use crate::ui::tui::features::event::{Detail, Section, Target};
 use crate::ui::tui::features::issues::Issues;
 use crate::ui::tui::features::logs::Logs;
 use crate::ui::tui::features::trace::{
-    self as trace_tab, Attrs, LogTab, Row as TraceRow, SpanItem, Trace, TraceOpen,
+    self as trace_tab, Attrs, Line as TraceLine, LogTab, Row as TraceRow, SpanItem, Trace,
+    TraceOpen,
 };
 use sentry_core::config::{self, Auth, Config, Saved};
 use sentry_core::event::Locator;
@@ -77,6 +78,9 @@ pub fn leader() -> Vec<Def<Action>> {
     ]
 }
 
+/// Items read from Sentry and whether it had more.
+type Cut<T> = (Vec<T>, bool);
+
 pub enum Msg {
     Orgs(ApiResult<Vec<Org>>),
     Projects(String, ApiResult<Vec<Project>>),
@@ -99,7 +103,8 @@ pub enum Msg {
     },
     Trace {
         seq: u64,
-        res: ApiResult<(Vec<Span>, Vec<LogLine>)>,
+        /// Spans and log lines, each with whether Sentry had more.
+        res: ApiResult<(Cut<Span>, Cut<LogLine>)>,
     },
     TraceItem {
         id: String,
@@ -170,6 +175,8 @@ pub struct App {
     pub span: Option<SpanItem>,
     /// The row of the Trace tab opened with Enter in `[3]`.
     pub trace_open: Option<TraceOpen>,
+    /// When the log cursor last moved with Span or Trace in `[3]`: the tab loads once it rests.
+    tab_due: Option<std::time::Instant>,
     pub detail: Option<Detail>,
     pub preview: crate::ui::tui::shared::list::Cursor,
     pub scope: Option<Scope>,
@@ -222,6 +229,7 @@ impl App {
             trace: None,
             span: None,
             trace_open: None,
+            tab_due: None,
             detail: None,
             preview: Default::default(),
             scope: None,
@@ -424,8 +432,20 @@ impl App {
     fn load_log_tab(&mut self) {
         match self.log_tab {
             LogTab::Line => self.load_log_item(),
-            LogTab::Span => self.load_span(),
+            LogTab::Span => self.load_span(false),
             LogTab::Trace => self.load_trace(false),
+        }
+    }
+
+    /// Called every loop turn: loads the Span or Trace tab once the log cursor has rested,
+    /// so holding j does not ask Sentry for every line passed.
+    pub fn tick(&mut self) {
+        const REST: std::time::Duration = std::time::Duration::from_millis(300);
+        if self.tab_due.is_some_and(|t| t.elapsed() >= REST) {
+            self.tab_due = None;
+            if self.view_logs && self.log_tab != LogTab::Line {
+                self.load_log_tab();
+            }
         }
     }
 
@@ -457,13 +477,13 @@ impl App {
         });
     }
 
-    /// The span the log line was written in, for the Span tab.
-    fn load_span(&mut self) {
+    /// The request span of the log line, for the Span tab; `again` reads it even if loaded.
+    fn load_span(&mut self, again: bool) {
         let (Some(scope), Some(line)) = (&self.scope, self.logs.current()) else {
             return;
         };
         let (id, trace) = (field(line, "span_id"), field(line, "trace"));
-        if id.is_empty() || self.span.as_ref().is_some_and(|s| s.id == id) {
+        if id.is_empty() || (!again && self.span.as_ref().is_some_and(|s| s.id == id)) {
             return;
         }
         let (org, host, period) = (
@@ -490,7 +510,7 @@ impl App {
     }
 
     /// The Trace tab of the log line under the cursor, when its trace is loaded.
-    fn trace_lines(&self) -> Option<Vec<(String, Option<TraceRow>)>> {
+    fn trace_lines(&self) -> Option<Vec<TraceLine>> {
         let (trace, line) = (self.trace.as_ref()?, self.logs.current()?);
         if trace.id != field(line, "trace") {
             return None;
@@ -506,7 +526,7 @@ impl App {
         }
         if let Some(at) = self
             .trace_lines()
-            .and_then(|lines| lines.iter().position(|(text, _)| text.starts_with('▶')))
+            .and_then(|lines| lines.iter().position(|l| l.text.starts_with('▶')))
         {
             self.preview.reset();
             self.preview.index = at;
@@ -517,11 +537,12 @@ impl App {
     fn toggle_trace_row(&mut self) {
         let Some(row) = self
             .trace_lines()
-            .and_then(|lines| lines.get(self.preview.index).and_then(|l| l.1))
+            .and_then(|lines| lines.get(self.preview.index).and_then(|l| l.row))
         else {
             return;
         };
-        if self.trace_open.as_ref().is_some_and(|o| o.row == row) {
+        let opening = !self.trace_open.as_ref().is_some_and(|o| o.row == row);
+        if !opening {
             self.trace_open = None;
         } else {
             let (Some(scope), Some(trace)) = (&self.scope, &self.trace) else {
@@ -553,9 +574,50 @@ impl App {
         // Keep the cursor on the row: opening or closing one above moves it.
         if let Some(at) = self
             .trace_lines()
-            .and_then(|lines| lines.iter().position(|l| l.1 == Some(row)))
+            .and_then(|lines| lines.iter().position(|l| l.row == Some(row)))
         {
             self.preview.index = at;
+        }
+        // An opened row goes to the top, so its attributes below are in view.
+        if opening {
+            self.preview.to_top();
+        }
+    }
+
+    /// The Span tab's lines with what `y` copies on each.
+    fn span_tab_lines(&self) -> Vec<(String, Option<String>)> {
+        let id = self
+            .logs
+            .current()
+            .map(|l| field(l, "span_id"))
+            .unwrap_or_default();
+        match &self.span {
+            _ if id.is_empty() => vec![
+                (
+                    "This log line was written outside any span: its service sends".into(),
+                    None,
+                ),
+                (
+                    "logs without tracing, so Sentry has no request for it.".into(),
+                    None,
+                ),
+            ],
+            Some(span) if span.id == id => trace_tab::span_lines(span),
+            _ => vec![(format!("Loading span {id}…"), None)],
+        }
+    }
+
+    /// What `y` copies in `[3]` of a log line: the row or value under the cursor.
+    fn tab_yank(&self) -> Option<String> {
+        let at = self.preview.index;
+        let line = || self.logs.current().map(|l| field(l, "message"));
+        match self.log_tab {
+            LogTab::Line => line(),
+            LogTab::Span => self.span_tab_lines().into_iter().nth(at).and_then(|l| l.1),
+            LogTab::Trace => self
+                .trace_lines()
+                .and_then(|lines| lines.into_iter().nth(at))
+                .and_then(|l| l.yank),
         }
     }
 
@@ -732,7 +794,11 @@ impl App {
                 };
                 trace.loading = false;
                 match res {
-                    Ok((spans, logs)) => trace.set(spans, logs),
+                    Ok(((spans, cut_spans), (logs, cut_logs))) => {
+                        trace.set(spans, logs);
+                        trace.cut_spans = cut_spans;
+                        trace.cut_logs = cut_logs;
+                    }
                     Err(e) => trace.error = Some(e.to_string()),
                 }
                 self.land_on_line();
@@ -740,6 +806,8 @@ impl App {
             Msg::TraceItem { id, res } => {
                 if let Some(open) = self.trace_open.as_mut().filter(|o| o.id == id) {
                     open.attrs = Some(res.map_err(|e| e.to_string()));
+                    // Now that the list is longer, the opened row can go to the top.
+                    self.preview.to_top();
                 }
             }
             Msg::SpanItem { id, res } => {
@@ -824,6 +892,19 @@ impl App {
     }
 
     pub fn cursor_label(&self) -> String {
+        // In the Trace tab, the row under the [3] cursor: a span's op, a line's time.
+        if self.view_logs && self.focus == 2 && self.log_tab == LogTab::Trace {
+            let row = self
+                .trace_lines()
+                .and_then(|lines| lines.into_iter().nth(self.preview.index))
+                .and_then(|l| l.row);
+            if let (Some(row), Some(trace)) = (row, &self.trace) {
+                return match row {
+                    TraceRow::Span(i) => trace.spans[i].op.clone(),
+                    TraceRow::Log(j) => field(&trace.logs[j], "timestamp"),
+                };
+            }
+        }
         if self.view_logs && self.focus > 0 {
             return self
                 .logs
@@ -907,28 +988,10 @@ impl App {
         };
         match self.log_tab {
             LogTab::Line => self.logs.detail_rows(),
-            LogTab::Span => {
-                let id = field(line, "span_id");
-                match &self.span {
-                    _ if id.is_empty() => vec![
-                        "This log line was written outside any span: its service sends".into(),
-                        "logs without tracing, so Sentry has no request for it.".into(),
-                    ],
-                    Some(span) if span.id == id => trace_tab::span_rows(span),
-                    _ => vec![
-                        format!("span {id}"),
-                        String::new(),
-                        "[Enter] in [2] loads the span".into(),
-                    ],
-                }
-            }
+            LogTab::Span => self.span_tab_lines().into_iter().map(|l| l.0).collect(),
             LogTab::Trace => match self.trace_lines() {
-                Some(lines) => lines.into_iter().map(|(text, _)| text).collect(),
-                None => vec![
-                    format!("trace {}", field(line, "trace")),
-                    String::new(),
-                    "[Enter] in [2] loads the trace".into(),
-                ],
+                Some(lines) => lines.into_iter().map(|l| l.text).collect(),
+                None => vec![format!("Loading trace {}…", field(line, "trace"))],
             },
         }
     }
@@ -1083,6 +1146,11 @@ impl App {
                 self.preview.reset();
                 self.load_log_tab();
             }
+            // [3] of an issue has no tabs; the views of [2] switch from there.
+            KeyCode::Char('[' | ']') if self.focus == 2 => self.say(
+                "[ ] switch Issues / Logs in [2]; Space v i / v l from anywhere",
+                Tone::Info,
+            ),
             KeyCode::Char('[' | ']') => {
                 let action = if self.view_logs {
                     Action::Issues
@@ -1113,6 +1181,9 @@ impl App {
                 self.logs.cursor.nav(nav, len);
                 self.preview.reset();
                 self.land_on_line();
+                if self.log_tab != LogTab::Line {
+                    self.tab_due = Some(std::time::Instant::now());
+                }
             }
             1 => {
                 let len = self.issues.len();
@@ -1132,6 +1203,17 @@ impl App {
     fn escape(&mut self) {
         if !self.search[self.focus].is_empty() {
             self.search[self.focus].clear();
+        } else if self.focus == 2 && self.view_logs && self.detail.is_none() {
+            // [3] of a log line, one step at a time: close the opened row, back to the
+            // Log line tab, then back to the list.
+            if self.trace_open.take().is_some() {
+                self.land_on_line();
+            } else if self.log_tab != LogTab::Line {
+                self.log_tab = LogTab::Line;
+                self.preview.reset();
+            } else {
+                self.focus = 1;
+            }
         } else if self.focus == 2 {
             self.back();
         }
@@ -1185,7 +1267,16 @@ impl App {
                     self.open_issue(issue);
                 }
             }
-            _ if self.view_logs && self.log_tab == LogTab::Trace => self.toggle_trace_row(),
+            _ if self.view_logs => match self.log_tab {
+                LogTab::Line => {
+                    if !self.logs.text.trim().is_empty() {
+                        self.search[2] = self.logs.text.trim().to_owned();
+                    }
+                    self.load_log_item();
+                }
+                LogTab::Span => self.load_span(true),
+                LogTab::Trace => self.toggle_trace_row(),
+            },
             _ => {
                 let Some(detail) = self.detail.as_mut() else {
                     return;
@@ -1277,6 +1368,7 @@ impl App {
             Action::Refresh => match self.focus {
                 0 => self.load_orgs(),
                 2 if self.view_logs && self.log_tab == LogTab::Trace => self.load_trace(true),
+                2 if self.view_logs && self.log_tab == LogTab::Span => self.load_span(true),
                 _ if self.view_logs => self.load_logs(false),
                 1 => self.load_issues(false),
                 _ => match self
@@ -1348,7 +1440,8 @@ impl App {
 
     fn yank(&mut self) {
         let text = match (self.focus, self.detail.as_ref()) {
-            (1 | 2, _) if self.view_logs => self.logs.current().map(|l| field(l, "message")),
+            (2, _) if self.view_logs => self.tab_yank(),
+            (1, _) if self.view_logs => self.logs.current().map(|l| field(l, "message")),
             (2, Some(d)) => match d.frame() {
                 Some(f) => Some(match (&f.local, f.line) {
                     (Some(path), Some(line)) => format!("{}:{line}", path.display()),
@@ -1713,7 +1806,10 @@ impl App {
             "  J/K  older / newer event of the opened issue".into(),
             "  [ ]  tabs of the focused panel: Issues / Logs in [2] (also Space v i, Space v l)".into(),
             "  in Logs: [F] searches in Sentry (Text: anywhere in the line), / in loaded".into(),
-            "  in Logs: [3] has tabs Log line | Span | Trace, [ ] there; Enter in [2] loads".into(),
+            "  in Logs: [3] has tabs Log line | Span | Trace, [ ] there; Span and Trace load by".into(),
+            "    themselves once the cursor in [2] rests. In [3]: Enter opens (a Trace row lists".into(),
+            "    its attributes under it), Esc steps back (row, Log line tab, [2]), y copies the".into(),
+            "    row or value under the cursor (inside JSON: the whole JSON), r reloads the tab".into(),
             "    Span: the span the line was written in (a server span holds the request)".into(),
             "    Trace ([t]): the whole trace, spans as a tree, each log under its span".into(),
             "    trace = one request across services; span = one timed step in it (DB query, HTTP call)".into(),

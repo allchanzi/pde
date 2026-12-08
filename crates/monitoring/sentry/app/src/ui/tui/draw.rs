@@ -617,7 +617,7 @@ fn hints_text(app: &App) -> String {
         _ => "re[s]olve",
     };
     if app.view_logs && app.focus == 2 {
-        return "[ ] Log line / Span / Trace  [Enter] row in Trace  [t]race  [F] Search logs  [/] Find  [y]ank message  [o]pen web  [Space] menu  [?] Help".into();
+        return "[ ] Log line / Span / Trace  [Enter] Open  [Esc] Back  [y]ank  [r]efresh  [o]pen web  [/] Find  [Space] menu  [?] Help".into();
     }
     if app.view_logs && app.focus > 0 {
         return "[Enter] Line / load more  [F] Search logs  [ ] Issues  [/] Find loaded  [r]efresh  [y]ank message  [Space] menu  [?] Help".into();

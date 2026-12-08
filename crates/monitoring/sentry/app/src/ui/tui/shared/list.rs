@@ -20,6 +20,11 @@ impl Cursor {
         self.index = self.index.min(len.saturating_sub(1));
     }
 
+    /// Scrolls so the cursor row is the first one shown.
+    pub fn to_top(&self) {
+        self.offset.set(self.index);
+    }
+
     pub fn reset(&mut self) {
         self.index = 0;
         self.offset.set(0);

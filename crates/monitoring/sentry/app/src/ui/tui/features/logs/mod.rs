@@ -90,7 +90,7 @@ impl Logs {
                 rows.push(if self.item_loading {
                     "Loading all attributes…".into()
                 } else {
-                    "[Enter] in [2] loads all attributes".into()
+                    "[Enter] loads all attributes".into()
                 });
             }
         }

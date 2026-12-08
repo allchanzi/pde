@@ -22,10 +22,15 @@ pub struct Span {
 /// Pages of 100 spans; a bigger trace is cut there.
 const MAX_PAGES: usize = 10;
 
-/// Every span of `trace` seen in `period`, parents before children, siblings by start.
-///
-/// shortcut: stops after 1000 spans, raise MAX_PAGES if real traces get cut.
-pub fn spans(c: &Client, host: &str, org: &Org, trace: &str, period: &str) -> ApiResult<Vec<Span>> {
+/// Every span of `trace` seen in `period`, parents before children, siblings by start, and
+/// whether it was cut at `MAX_PAGES` pages (the first 1000 spans by start).
+pub fn spans(
+    c: &Client,
+    host: &str,
+    org: &Org,
+    trace: &str,
+    period: &str,
+) -> ApiResult<(Vec<Span>, bool)> {
     let url = format!(
         "{}/api/0/organizations/{}/events/",
         org_base(org, host),
@@ -64,7 +69,8 @@ pub fn spans(c: &Client, host: &str, org: &Org, trace: &str, period: &str) -> Ap
             None => break,
         }
     }
-    Ok(tree(rows.iter().map(span).collect()))
+    // A cursor left over means pages remain.
+    Ok((tree(rows.iter().map(span).collect()), cursor.is_some()))
 }
 
 /// The request span (the transaction's root, e.g. `http.server`) holding `span`, with its
