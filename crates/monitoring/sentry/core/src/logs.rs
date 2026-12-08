@@ -224,16 +224,14 @@ fn page(
 const TRACE_PAGES: usize = 10;
 
 /// Every log line of `trace` in `period`, oldest first, from every project (a trace crosses
-/// services); each line also carries its `project`.
-///
-/// shortcut: stops after 1000 lines, raise TRACE_PAGES if real traces get cut.
+/// services); each line also carries its `project`. The flag: cut at `TRACE_PAGES` pages.
 pub fn of_trace(
     c: &Client,
     host: &str,
     org: &Org,
     trace: &str,
     period: &str,
-) -> ApiResult<Vec<LogLine>> {
+) -> ApiResult<(Vec<LogLine>, bool)> {
     let mut lines = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..TRACE_PAGES {
@@ -261,7 +259,8 @@ pub fn of_trace(
             None => break,
         }
     }
-    Ok(lines)
+    // A cursor left over means pages remain.
+    Ok((lines, cursor.is_some()))
 }
 
 /// Every attribute of one log line, by name, values as text.

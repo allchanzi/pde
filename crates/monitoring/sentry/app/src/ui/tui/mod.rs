@@ -33,6 +33,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> anyhow::
         while let Ok(msg) = app.rx.try_recv() {
             app.receive(msg);
         }
+        app.tick();
         terminal.draw(|frame| {
             draw::draw(frame, &app);
             selection.capture(frame.buffer_mut(), app.text_area.get());

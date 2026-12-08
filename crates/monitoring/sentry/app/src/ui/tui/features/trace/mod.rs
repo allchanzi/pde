@@ -73,6 +73,27 @@ pub struct Trace {
     pub loading: bool,
     pub error: Option<String>,
     pub seq: u64,
+    /// Sentry had more spans / log lines than were read.
+    pub cut_spans: bool,
+    pub cut_logs: bool,
+}
+
+/// A line of the Span or Trace tab: its text, the tree row it shows, and what `y` copies.
+#[derive(Debug, PartialEq)]
+pub struct Line {
+    pub text: String,
+    pub row: Option<Row>,
+    pub yank: Option<String>,
+}
+
+impl Line {
+    fn text(text: String) -> Self {
+        Self {
+            text,
+            row: None,
+            yank: None,
+        }
+    }
 }
 
 /// Rows above the tree in the Trace tab.
@@ -163,12 +184,19 @@ impl Trace {
 
     /// The Trace tab: `TRACE_HEAD` rows of summary, then the tree.
     pub fn tab_rows(&self, period: &str, width: usize) -> Vec<String> {
+        let count = |n: usize, cut: bool, what: &str| {
+            if cut {
+                format!("{n}+ {what} (first {n})")
+            } else {
+                format!("{n} {what}")
+            }
+        };
         let mut rows = vec![
             format!(
-                "trace {} - {} spans, {} logs",
+                "trace {} - {}, {}",
                 self.id,
-                self.spans.len(),
-                self.logs.len()
+                count(self.spans.len(), self.cut_spans, "spans"),
+                count(self.logs.len(), self.cut_logs, "logs")
             ),
             String::new(),
         ];
@@ -177,10 +205,20 @@ impl Trace {
         } else if self.loading {
             rows.push("Loading spans and logs…".into());
         } else if self.rows.is_empty() {
-            rows.push(format!("Nothing of this trace in last {period}"));
+            rows.push(format!("Nothing of this trace in last {period}."));
+            rows.push("New lines take about a minute to index: [r]efresh,".into());
+            rows.push("or search a longer period: [F].".into());
         }
         rows.extend(self.rows.iter().map(|r| self.row_text(*r, width)));
         rows
+    }
+
+    /// What `y` copies on a tree row: a span's description, a log line's message.
+    fn row_yank(&self, row: Row) -> String {
+        match row {
+            Row::Span(i) => self.spans[i].description.clone(),
+            Row::Log(j) => field(&self.logs[j], "message"),
+        }
     }
 }
 
@@ -201,40 +239,48 @@ impl Trace {
         width: usize,
         mark: usize,
         open: Option<&TraceOpen>,
-    ) -> Vec<(String, Option<Row>)> {
+    ) -> Vec<Line> {
         let head = self.tab_rows(period, width);
         let head_len = if self.rows.is_empty() {
             head.len()
         } else {
             TRACE_HEAD
         };
-        let mut out: Vec<(String, Option<Row>)> =
-            head.into_iter().take(head_len).map(|l| (l, None)).collect();
+        let mut out: Vec<Line> = head.into_iter().take(head_len).map(Line::text).collect();
         for (k, row) in self.rows.iter().enumerate() {
             let mark = if k == mark { "▶ " } else { "  " };
-            out.push((format!("{mark}{}", self.row_text(*row, width)), Some(*row)));
+            out.push(Line {
+                text: format!("{mark}{}", self.row_text(*row, width)),
+                row: Some(*row),
+                yank: Some(self.row_yank(*row)),
+            });
             let Some(open) = open.filter(|o| o.row == *row) else {
                 continue;
             };
             let lines = match &open.attrs {
-                None => vec!["Loading…".to_owned()],
-                Some(Err(e)) => vec![e.clone()],
-                Some(Ok(attrs)) => attribute_rows(attrs),
+                None => vec![("Loading…".to_owned(), None)],
+                Some(Err(e)) => vec![(e.clone(), None)],
+                Some(Ok(attrs)) => attribute_lines(attrs),
             };
-            out.extend(lines.into_iter().map(|l| (format!("      {l}"), None)));
-            out.push((String::new(), None));
+            out.extend(lines.into_iter().map(|(text, yank)| Line {
+                text: format!("      {text}"),
+                row: None,
+                yank,
+            }));
+            out.push(Line::text(String::new()));
         }
         out
     }
 }
 
-/// The Span tab: the span's name, then its attributes (JSON first).
-pub fn span_rows(span: &SpanItem) -> Vec<String> {
+/// The Span tab: the span's name, then its attributes (JSON first), with what `y` copies.
+pub fn span_lines(span: &SpanItem) -> Vec<(String, Option<String>)> {
+    let plain = |rows: Vec<String>| rows.into_iter().map(|r| (r, None)).collect();
     let attrs = match &span.attrs {
-        None => return vec!["Loading the span…".into()],
-        Some(Err(e)) => return vec![format!("Span: {e}")],
+        None => return plain(vec!["Loading the span…".into()]),
+        Some(Err(e)) => return plain(vec![format!("Span: {e}")]),
         Some(Ok(None)) => {
-            return vec![
+            return plain(vec![
                 format!(
                     "Sentry has no span of this request (log line's span {}).",
                     span.id
@@ -242,7 +288,7 @@ pub fn span_rows(span: &SpanItem) -> Vec<String> {
                 String::new(),
                 "Only some requests keep their spans (sampling); this one kept just its logs."
                     .into(),
-            ];
+            ]);
         }
         Some(Ok(Some(attrs))) => attrs,
     };
@@ -262,24 +308,36 @@ pub fn span_rows(span: &SpanItem) -> Vec<String> {
         ));
     }
     rows.push(String::new());
-    rows.extend(attribute_rows(attrs));
-    rows
+    let mut lines: Vec<(String, Option<String>)> = rows
+        .into_iter()
+        .map(|r| {
+            let yank = (!r.is_empty()).then(|| r.clone());
+            (r, yank)
+        })
+        .collect();
+    lines.extend(attribute_lines(attrs));
+    lines
 }
 
 /// JSON values (the request) first, pretty-printed and indented, then the plain ones aligned.
-pub fn attribute_rows(attrs: &[(String, String)]) -> Vec<String> {
+/// Each line carries what `y` copies there: a plain value, or the whole JSON of its block.
+pub fn attribute_lines(attrs: &[(String, String)]) -> Vec<(String, Option<String>)> {
     let width = attrs.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
     let mut rows = Vec::new();
     let mut plain = Vec::new();
     for (k, v) in attrs {
         match serde_json::from_str::<Value>(v) {
             Ok(json @ (Value::Object(_) | Value::Array(_))) => {
-                rows.push(format!("{k}:"));
                 let pretty = serde_json::to_string_pretty(&json).unwrap_or_default();
-                rows.extend(pretty.lines().map(|l| format!("  {l}")));
-                rows.push(String::new());
+                rows.push((format!("{k}:"), Some(pretty.clone())));
+                rows.extend(
+                    pretty
+                        .lines()
+                        .map(|l| (format!("  {l}"), Some(pretty.clone()))),
+                );
+                rows.push((String::new(), None));
             }
-            _ => plain.push(format!("{k:<width$} {v}")),
+            _ => plain.push((format!("{k:<width$} {v}"), Some(v.clone()))),
         }
     }
     rows.extend(plain);
@@ -355,11 +413,25 @@ mod tests {
             attrs: Some(Ok(vec![("k".into(), "v".into())])),
         };
         let lines = trace.tab_lines("24h", 60, 1, Some(&open));
-        assert_eq!(lines[TRACE_HEAD].1, Some(Row::Span(0)));
-        assert!(lines[TRACE_HEAD].0.starts_with("  http.server"));
-        assert_eq!(lines[TRACE_HEAD + 1], ("      k v".into(), None));
-        let log_line = lines.iter().find(|l| l.1 == Some(Row::Log(0))).unwrap();
-        assert!(log_line.0.starts_with("▶   log INFO  inside"));
+        assert_eq!(lines[TRACE_HEAD].row, Some(Row::Span(0)));
+        assert!(lines[TRACE_HEAD].text.starts_with("  http.server"));
+        assert_eq!(lines[TRACE_HEAD].yank.as_deref(), Some("POST /register"));
+        assert_eq!(lines[TRACE_HEAD + 1].text, "      k v");
+        assert_eq!(lines[TRACE_HEAD + 1].yank.as_deref(), Some("v"));
+        let log_line = lines.iter().find(|l| l.row == Some(Row::Log(0))).unwrap();
+        assert!(log_line.text.starts_with("▶   log INFO  inside"));
+        assert_eq!(log_line.yank.as_deref(), Some("inside"));
+        // A cut trace says so in its summary.
+        trace.cut_spans = true;
+        assert!(trace.tab_rows("24h", 60)[0].contains("1+ spans (first 1), 1 logs"));
+        // An empty trace says what to do next.
+        let empty = Trace::default();
+        assert!(
+            empty
+                .tab_rows("24h", 60)
+                .iter()
+                .any(|r| r.contains("[r]efresh"))
+        );
     }
 
     #[test]
@@ -376,7 +448,13 @@ mod tests {
                 ("span.description".into(), "POST /register".into()),
             ]))),
         };
-        let rows = span_rows(&item);
+        let lines = span_lines(&item);
+        let json = lines
+            .iter()
+            .find(|l| l.0 == "event.serialized_request:")
+            .unwrap();
+        assert!(json.1.as_deref().unwrap().contains("\"a\": 1"));
+        let rows: Vec<String> = lines.into_iter().map(|l| l.0).collect();
         assert_eq!(rows[0], "POST /register");
         assert_eq!(rows[2], "the log line was written in span inner inside it");
         assert_eq!(rows[4], "event.serialized_request:");
