@@ -282,6 +282,19 @@ fn row_style(selected: bool, focused: bool, matched: bool) -> Style {
     }
 }
 
+/// A list row with a `●` column while anything is marked for Send to factory.
+fn marked(app: &App, key: Option<String>, text: impl Fn(usize) -> String, width: usize) -> String {
+    if app.marks.is_empty() {
+        return text(width);
+    }
+    let mark = if key.is_some_and(|k| app.marked(&k)) {
+        "● "
+    } else {
+        "  "
+    };
+    format!("{mark}{}", text(width.saturating_sub(2)))
+}
+
 /// Draw rows in a window that follows the cursor; `>` marks the cursor without color.
 fn list(
     frame: &mut Frame<'_>,
@@ -430,7 +443,14 @@ fn draw_issues(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
                 Some(_) => Style::new().fg(theme::TEXT),
                 None => theme::muted(),
             };
-            (list_state.row_text(i, width), style)
+            let key = list_state
+                .items
+                .get(i)
+                .map(|issue| format!("issue:{}", issue.id));
+            (
+                marked(app, key, |w| list_state.row_text(i, w), width),
+                style,
+            )
         })
         .collect();
     list(
@@ -503,7 +523,11 @@ fn draw_logs(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
                 Some(_) => Style::new().fg(theme::TEXT),
                 None => theme::muted(),
             };
-            (logs.row_text(i, width), style)
+            let key = logs
+                .items
+                .get(i)
+                .map(|l| format!("log:{}", sentry_core::logs::field(l, "sentry.item_id")));
+            (marked(app, key, |w| logs.row_text(i, w), width), style)
         })
         .collect();
     list(frame, rest, rows, &logs.cursor, focused, matches, |_| true);
@@ -652,7 +676,7 @@ fn hints_text(app: &App) -> String {
         return "[ ] Log line / Span / Trace  [Enter] Open  [Esc] Back  [y]ank  [r]efresh  [o]pen web  [/] Find  [Space] menu  [?] Help".into();
     }
     if app.view_logs && app.focus > 0 {
-        return "[Enter] Line / load more  [F] Search logs  [ ] Issues  [/] Find loaded  [r]efresh  [y]ank message  [Space] menu  [?] Help".into();
+        return "[Enter] Line / load more  [F] Search logs  [ ] Issues  [/] Find loaded  [r]efresh  [y]ank message  [x] Mark  [S] Fix in factory  [Space] menu  [?] Help".into();
     }
     match (app.focus, &app.detail) {
         (0, _) => "[Enter] Open  [r]efresh  [F] Filters  [Space] menu  [?] Help".into(),
@@ -660,7 +684,7 @@ fn hints_text(app: &App) -> String {
             "[Enter] Toggle  [e]ditor  [J/K] Event  {resolve}  [y]ank  [o]pen web  [Space] menu  [?] Help"
         ),
         _ => format!(
-            "[Enter] Details  {resolve}  [o]pen web  [y]ank  [F] Filters  [ ] Logs  [Space] menu  [?] Help"
+            "[Enter] Details  {resolve}  [o]pen web  [y]ank  [x] Mark  [S] Fix in factory  [F] Filters  [ ] Logs  [Space] menu  [?] Help"
         ),
     }
 }

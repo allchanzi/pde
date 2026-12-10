@@ -18,6 +18,7 @@ pub enum Command {
     YankUrl,
     MarkIssue,
     CopyIssues,
+    SendIssues,
     ClearIssueMarks,
     Activity,
     Settings,
@@ -89,6 +90,13 @@ pub const DEFS: &[Def] = &[
         "yank clipboard selected tasks prompt",
         Some("Y"),
         Some("[Y] Copy marked"),
+    ),
+    def(
+        Command::SendIssues,
+        "Send marked issues to factory",
+        "fix bug queue temporal inbox agent",
+        Some("S"),
+        Some("[S] Send to factory"),
     ),
     def(
         Command::ClearIssueMarks,
@@ -389,6 +397,7 @@ mod tests {
     fn issue_marking_preserves_existing_menu_and_yank_keys() {
         assert_eq!(for_key('x'), Some(Command::MarkIssue));
         assert_eq!(for_key('Y'), Some(Command::CopyIssues));
+        assert_eq!(for_key('S'), Some(Command::SendIssues));
         assert_eq!(for_key('X'), Some(Command::ClearIssueMarks));
         assert_eq!(for_key('y'), Some(Command::YankUrl));
         assert_eq!(for_key(' '), None);

@@ -687,7 +687,10 @@ impl App {
                     Ok(())
                 }
             }
-            Command::MarkIssue | Command::CopyIssues | Command::ClearIssueMarks => {
+            Command::MarkIssue
+            | Command::CopyIssues
+            | Command::SendIssues
+            | Command::ClearIssueMarks => {
                 let list = self
                     .current_list()
                     .filter(|list| self.focus == Panel::Work && list.markable)
@@ -851,6 +854,26 @@ impl App {
                         format!("Copied {label} · task text in Space a · marks kept"),
                         Tone::Good,
                     );
+                }
+            }
+            Command::SendIssues => {
+                if let Some(ws) = &self.active
+                    && let Some(state) = ws.current()
+                {
+                    let marked = &state.list.marked;
+                    let fix = fixes::Fix {
+                        source: format!("gtui {} issues", ws.repo.provider.name()),
+                        title: format!("{} issue(s) in {}", marked.len(), ws.repo.full()),
+                        body: forge_core::features::issues::agent_task(&ws.repo, marked),
+                        project: ws.local_path.clone().unwrap_or_default(),
+                    };
+                    match fixes::Queue::from_env().send(&fix) {
+                        Ok(id) => self.say(
+                            format!("Sent {} to factory as {id} · marks kept", fix.title),
+                            Tone::Good,
+                        ),
+                        Err(error) => self.say(error, Tone::Bad),
+                    }
                 }
             }
             Command::OpenWeb => {
@@ -1478,7 +1501,10 @@ impl App {
                     .filter(|def| {
                         matches!(
                             def.command,
-                            Command::MarkIssue | Command::CopyIssues | Command::ClearIssueMarks
+                            Command::MarkIssue
+                                | Command::CopyIssues
+                                | Command::SendIssues
+                                | Command::ClearIssueMarks
                         )
                     })
                     .filter_map(|def| def.hint.map(str::to_owned)),
@@ -1494,6 +1520,7 @@ impl App {
                     | Command::OpenWeb
                     | Command::MarkIssue
                     | Command::CopyIssues
+                    | Command::SendIssues
                     | Command::ClearIssueMarks
             ) {
                 continue;
@@ -1660,6 +1687,6 @@ mod tests {
         press(&mut app, KeyCode::Char('x'));
         assert_eq!(app.current_list().unwrap().marked.len(), 1);
         let hints = app.hints().join("  ");
-        assert!(hints.starts_with("[x] Mark  [Y] Copy marked  [X] Clear"));
+        assert!(hints.starts_with("[x] Mark  [Y] Copy marked  [S] Send to factory  [X] Clear"));
     }
 }

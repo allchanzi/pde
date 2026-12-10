@@ -9,6 +9,7 @@ dependencies = [
  "agents-core",
  "clap",
  "crossterm",
+ "fixes",
  "libc",
  "panels",
  "portable-pty",
@@ -618,6 +619,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
 
 [[package]]
+name = "fixes"
+version = "0.3.1"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -636,6 +646,7 @@ dependencies = [
  "anyhow",
  "clap",
  "crossterm",
+ "fixes",
  "forge-core",
  "ratatui",
  "rustline",
@@ -2045,6 +2056,7 @@ dependencies = [
  "anyhow",
  "clap",
  "crossterm",
+ "fixes",
  "panels",
  "ratatui",
  "rustline",

@@ -47,6 +47,9 @@ pub enum Action {
     Find,
     Filters,
     Yank,
+    Mark,
+    ClearMarks,
+    Send,
     OpenWeb,
     Editor,
     Help,
@@ -74,6 +77,10 @@ pub fn leader() -> Vec<Def<Action>> {
         act("f", "Find", Action::Find).also("search /"),
         act("F", "Filters", Action::Filters).also("query environment period sort"),
         act("y", "Yank", Action::Yank).also("copy clipboard"),
+        group("x", "Fix in factory"),
+        act("xx", "Mark / unmark", Action::Mark).also("select toggle issue log"),
+        act("xs", "Send marked to factory", Action::Send).also("fix bug queue temporal"),
+        act("xc", "Clear marks", Action::ClearMarks).also("unselect reset"),
         act("?", "Help", Action::Help),
         act("q", "Close / quit", Action::Quit).also("exit"),
     ]
@@ -194,6 +201,8 @@ pub struct App {
     pub search: [String; 3],
     pub search_input: Option<SearchInput>,
     pub message: Option<(String, Tone)>,
+    /// Issues and log lines marked for Send to factory: (key, text for the fixer).
+    pub marks: Vec<(String, String)>,
 }
 
 impl App {
@@ -250,6 +259,7 @@ impl App {
             search: Default::default(),
             search_input: None,
             message: None,
+            marks: Vec::new(),
         };
         app.load_orgs();
         Ok(app)
@@ -1148,6 +1158,9 @@ impl App {
             KeyCode::Char('o') => return self.run(Action::OpenWeb),
             KeyCode::Char('t') => return self.run(Action::Trace),
             KeyCode::Char('y') => return self.run(Action::Yank),
+            KeyCode::Char('x') => return self.run(Action::Mark),
+            KeyCode::Char('X') => return self.run(Action::ClearMarks),
+            KeyCode::Char('S') => return self.run(Action::Send),
             KeyCode::Char('e') => return self.run(Action::Editor),
             // [ ] switch the tabs of the focused panel, like gtui's: in [3] of a log line
             // Log line | Span | Trace, elsewhere the Issues | Logs view of [2].
@@ -1402,6 +1415,13 @@ impl App {
             }
             Action::Filters => self.open_filters(0),
             Action::Yank => self.yank(),
+            Action::Mark => match self.mark_target() {
+                Some((key, _)) if self.marked(&key) => self.marks.retain(|(k, _)| *k != key),
+                Some(mark) => self.marks.push(mark),
+                None => self.say("Move to an issue or a log line to mark it", Tone::Info),
+            },
+            Action::ClearMarks => self.marks.clear(),
+            Action::Send => self.send_marked(),
             Action::OpenWeb => self.open_web(),
             Action::Editor => return self.editor(),
             Action::Help => self.help = Some(ScrollPopup::default()),
@@ -1446,6 +1466,63 @@ impl App {
             let res = core_issues::set_status(&c, &host, &org, &id, status);
             Msg::Status { id, res }
         });
+    }
+
+    pub fn marked(&self, key: &str) -> bool {
+        self.marks.iter().any(|(k, _)| k == key)
+    }
+
+    /// The issue or log line under the cursor, as a mark.
+    fn mark_target(&self) -> Option<(String, String)> {
+        if self.view_logs {
+            let line = self.logs.current()?;
+            return Some((
+                format!("log:{}", field(line, "sentry.item_id")),
+                log_text(line),
+            ));
+        }
+        let issue = self.target_issue()?;
+        let view = self
+            .detail
+            .as_ref()
+            .filter(|d| d.issue.id == issue.id)
+            .and_then(|d| d.view.as_ref());
+        Some((format!("issue:{}", issue.id), issue_text(issue, view)))
+    }
+
+    /// Queue the marked items, or the one under the cursor, as one fix for factory.
+    fn send_marked(&mut self) {
+        let items: Vec<(String, String)> = if self.marks.is_empty() {
+            self.mark_target().into_iter().collect()
+        } else {
+            self.marks.clone()
+        };
+        let Some((_, first)) = items.first() else {
+            return self.say("Mark issues or log lines with x first", Tone::Info);
+        };
+        let title = match (items.len(), &self.scope) {
+            (1, _) => first.lines().next().unwrap_or_default().to_owned(),
+            (n, Some(s)) => format!("{n} Sentry items in {}/{}", s.org.slug, s.project.slug),
+            (n, None) => format!("{n} Sentry items"),
+        };
+        let body: Vec<&str> = items.iter().map(|(_, text)| text.as_str()).collect();
+        let fix = fixes::Fix {
+            source: "sentui".into(),
+            title,
+            body: body.join("\n\n"),
+            project: self
+                .root
+                .as_ref()
+                .map(|r| r.display().to_string())
+                .unwrap_or_default(),
+        };
+        match fixes::Queue::from_env().send(&fix) {
+            Ok(id) => {
+                self.marks.clear();
+                self.say(format!("Sent to factory as {id}: {}", fix.title), Tone::Ok);
+            }
+            Err(error) => self.say(error, Tone::Error),
+        }
     }
 
     fn yank(&mut self) {
@@ -1812,6 +1889,7 @@ impl App {
             "Actions".into(),
             "  re[s]olve  toggles Resolved / Unresolved (s again undoes)".into(),
             "  [r]efresh  [F] filters  [o]pen web  [y]ank".into(),
+            "  [x] mark an issue or log line, [X] clear, [S] send marked (or the current one) to factory".into(),
             "  [e]ditor  open the LOCAL frame under the cursor".into(),
             "  J/K  older / newer event of the opened issue".into(),
             "  [ ]  tabs of the focused panel: Issues / Logs in [2] (also Space v i, Space v l)".into(),
@@ -1858,4 +1936,97 @@ fn is_action_key(key: KeyEvent) -> bool {
         KeyCode::Char('s' | 'r' | 'o' | 'e' | 'y' | 'q' | 'F' | 'J' | 'K' | '[' | ']')
             | KeyCode::Enter
     )
+}
+
+/// An issue for the fixer: summary, link and, when loaded, the event's stack trace.
+fn issue_text(issue: &Issue, view: Option<&sentry_core::event::EventView>) -> String {
+    let mut text = format!(
+        "Sentry issue {}: {}\nCulprit: {} · level {} · {} events, {} users · last seen {}\n{}",
+        issue.short_id,
+        issue.title,
+        issue.culprit,
+        issue.level,
+        issue.count,
+        issue.user_count,
+        issue.last_seen,
+        issue.permalink,
+    );
+    if let Some(view) = view {
+        text.push_str(&format!(
+            "\nEvent {}: {} {}\nStack trace:",
+            view.id, view.title, view.meta
+        ));
+        for frame in &view.frames {
+            let file = frame
+                .local
+                .as_ref()
+                .map_or(frame.file.clone(), |p| p.display().to_string());
+            let line = frame.line.map(|l| format!(":{l}")).unwrap_or_default();
+            let library = if frame.in_app { "" } else { " (library)" };
+            text.push_str(&format!("\n  {file}{line} in {}{library}", frame.function));
+        }
+    }
+    text
+}
+
+/// A log line for the fixer: its message first, then every attribute.
+fn log_text(line: &LogLine) -> String {
+    let mut text = format!(
+        "Sentry log {} {}: {}",
+        field(line, "timestamp"),
+        field(line, "severity"),
+        field(line, "message")
+    );
+    for key in line.keys() {
+        text.push_str(&format!("\n  {key}: {}", field(line, key)));
+    }
+    text
+}
+
+#[cfg(test)]
+mod fix_tests {
+    use super::*;
+    use sentry_core::event::{EventView, Frame};
+
+    #[test]
+    fn issue_text_carries_link_and_the_loaded_stack_trace() {
+        let issue: Issue = serde_json::from_value(serde_json::json!({
+            "id": "1", "shortId": "API-7", "title": "KeyError: x", "culprit": "app.view",
+            "level": "error", "count": "12", "permalink": "https://sentry/issues/1/"
+        }))
+        .unwrap();
+        let frame = |in_app| Frame {
+            file: "app/view.py".into(),
+            function: "get".into(),
+            line: Some(42),
+            in_app,
+            context: Vec::new(),
+            local: None,
+        };
+        let view = EventView {
+            id: "e1".into(),
+            title: "KeyError".into(),
+            meta: String::new(),
+            frames: vec![frame(true), frame(false)],
+            breadcrumbs: Vec::new(),
+            tags: Vec::new(),
+            context: Vec::new(),
+        };
+        let text = issue_text(&issue, Some(&view));
+        assert!(text.starts_with("Sentry issue API-7: KeyError: x\n"));
+        assert!(text.contains("https://sentry/issues/1/"));
+        assert!(text.contains("\n  app/view.py:42 in get\n  app/view.py:42 in get (library)"));
+        assert!(!issue_text(&issue, None).contains("Stack trace"));
+    }
+
+    #[test]
+    fn log_text_starts_with_the_message() {
+        let line: LogLine = serde_json::from_value(serde_json::json!({
+            "message": "db down", "severity": "error", "timestamp": "t", "trace": "abc"
+        }))
+        .unwrap();
+        let text = log_text(&line);
+        assert!(text.starts_with("Sentry log t error: db down"));
+        assert!(text.contains("\n  trace: abc"));
+    }
 }

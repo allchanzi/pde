@@ -11,6 +11,7 @@ path = "src/main.rs"
 clap.workspace = true
 crossterm.workspace = true
 agents-core.workspace = true
+fixes.workspace = true
 libc.workspace = true
 panels.workspace = true
 ratatui.workspace = true

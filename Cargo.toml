@@ -19,6 +19,7 @@ members = [
     "crates/monitoring/sentry/app",
     "crates/notes/notion/core",
     "crates/notes/notion/app",
+    "crates/fixes",
 ]
 
 [workspace.package]
@@ -38,6 +39,7 @@ forge-core = { path = "crates/forge/core" }
 bruno-core = { path = "crates/http/bruno/core" }
 sentry-core = { path = "crates/monitoring/sentry/core" }
 notion-core = { path = "crates/notes/notion/core" }
+fixes = { path = "crates/fixes" }
 # TUI kit
 panels = { path = "crates/tui-kit/panels" }
 rustline = { path = "crates/tui-kit/rustline" }

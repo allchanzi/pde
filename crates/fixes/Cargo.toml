@@ -1,0 +1,10 @@
+[package]
+name = "fixes"
+version.workspace = true
+edition.workspace = true
+description = "Fix requests from sentui and gtui to factory, queued in Temporal"
+
+[dependencies]
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
