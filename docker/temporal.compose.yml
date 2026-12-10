@@ -1,0 +1,19 @@
+# Temporal dev server for the fix queue (sentui/gtui -> factory).
+#   docker compose -f docker/temporal.compose.yml up -d
+# UI: http://127.0.0.1:8233  HTTP API: 127.0.0.1:7243 (PDE_TEMPORAL_HTTP)
+# The dev server has no auth: ports stay on localhost.
+name: pde-temporal
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    command: server start-dev --ip 0.0.0.0 --http-port 7243 --db-filename /home/temporal/temporal.db
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:7243:7243"
+      - "127.0.0.1:8233:8233"
+    volumes:
+      # Mounted on the image's home so the volume is owned by its temporal user.
+      - data:/home/temporal
+volumes:
+  data:

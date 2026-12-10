@@ -829,7 +829,34 @@ impl DesignWorkflow {
                 lines.push(Line::styled(part, style));
             }
         }
-        for (index, option) in self.start_options().iter().enumerate() {
+        let options = self.start_options();
+        let mut rows: Vec<String> = options.iter().map(|o| (*o).to_owned()).collect();
+        for pending in &self.fixes {
+            let fix = &pending.fix;
+            let started = pending.started.get(..16).unwrap_or(&pending.started);
+            let place = if self.fix_elsewhere(fix) {
+                format!(" · for {}", fix.project)
+            } else {
+                String::new()
+            };
+            rows.push(format!("{} · {} · {started}{place}", fix.title, fix.source));
+        }
+        let (text, color) = match &self.fixes_error {
+            Some(error) => (format!("Fix inbox: {error}"), theme.subtle),
+            None => (
+                format!(
+                    "Fix inbox ({}) — sent from sentui and gtui",
+                    self.fixes.len()
+                ),
+                theme.text,
+            ),
+        };
+        // Goes above the first fix, or last when the inbox is empty.
+        let mut heading = Some([Line::raw(""), Line::styled(text, Style::new().fg(color))]);
+        for (index, option) in rows.iter().enumerate() {
+            if index == options.len() {
+                lines.extend(heading.take().into_iter().flatten());
+            }
             let focused = index == self.start_cursor;
             let row = inner.y.saturating_add(lines.len() as u16);
             if row < inner.bottom() {
@@ -844,6 +871,7 @@ impl DesignWorkflow {
                 },
             ));
         }
+        lines.extend(heading.into_iter().flatten());
         frame.render_widget(Paragraph::new(lines), inner);
     }
 

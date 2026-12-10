@@ -208,6 +208,11 @@ pub(crate) struct DesignWorkflow {
     /// Unsaved New brief / Existing document input, kept across navigation.
     brief_draft: Option<Form>,
     import_draft: Option<Form>,
+    /// Fixes queued in Temporal by sentui and gtui, listed on the Start page.
+    pub fixes: Vec<fixes::Pending>,
+    pub fixes_error: Option<String>,
+    /// The fix the New brief came from; closed in Temporal once the brief is saved.
+    taking: Option<String>,
     pub focus: Stop,
     /// Pane that editing returns to.
     return_focus: Stop,
@@ -257,6 +262,17 @@ pub(super) fn ctrl(key: &KeyEvent, ch: char) -> bool {
 }
 pub(super) const HALF_PAGE: u16 = 10;
 
+fn brief_form(task: &str) -> Form {
+    Form::new(
+        vec![
+            TextField::new("Task description", true, task),
+            TextField::new("Document path (optional)", false, ""),
+            TextField::new("Context files (optional, one per line)", true, ""),
+        ],
+        vec!["Save brief", "Save and draft", "Cancel"],
+    )
+}
+
 impl DesignWorkflow {
     /// Open the project's workflow store. Errors stay visible on the Start page.
     pub fn open(state: PathBuf, project: PathBuf, program: PathBuf) -> Self {
@@ -278,6 +294,9 @@ impl DesignWorkflow {
             form: Form::default(),
             brief_draft: None,
             import_draft: None,
+            fixes: Vec::new(),
+            fixes_error: None,
+            taking: None,
             focus: Stop::List,
             return_focus: Stop::List,
             advance_from: None,
@@ -324,6 +343,60 @@ impl DesignWorkflow {
         self.confirm = None;
         self.page = Page::Start;
         self.start_cursor = 0;
+        self.load_fixes();
+    }
+    /// Read the fix inbox from Temporal; a failure is shown on the Start page.
+    pub fn load_fixes(&mut self) {
+        if cfg!(test) {
+            return; // tests set `fixes` themselves and must not reach a local server
+        }
+        match fixes::Queue::from_env().pending() {
+            Ok(list) => {
+                self.fixes = list;
+                self.fixes_error = None;
+            }
+            Err(error) => self.fixes_error = Some(error),
+        }
+        let last = self.start_options().len() + self.fixes.len() - 1;
+        self.start_cursor = self.start_cursor.min(last);
+    }
+    /// The fix names a checkout other than this workflow's project.
+    pub fn fix_elsewhere(&self, fix: &fixes::Fix) -> bool {
+        let canonical = |p: &std::path::Path| p.canonicalize().ok();
+        !fix.project.is_empty()
+            && canonical(fix.project.as_ref()).is_none_or(|p| Some(p) != canonical(&self.project))
+    }
+    /// Open the fix as a prefilled New brief; saving the brief closes it in Temporal.
+    fn take_fix(&mut self, index: usize) {
+        let Some(pending) = self.fixes.get(index).cloned() else {
+            return;
+        };
+        if self.fix_elsewhere(&pending.fix) {
+            self.fail(format!(
+                "This fix is for {}: open Factory there to take it.",
+                pending.fix.project
+            ));
+        } else if self.brief_draft.is_some() {
+            self.fail("An unsaved New brief is open: save or cancel it first.");
+        } else if self.can_mutate() {
+            self.brief_draft = Some(brief_form(&pending.fix.brief()));
+            self.taking = Some(pending.id);
+            self.go(Page::Brief);
+            self.say("Fix loaded into the brief. Saving it removes the fix from the inbox.");
+        }
+    }
+    fn dismiss_fix(&mut self, index: usize) {
+        let Some(id) = self.fixes.get(index).map(|p| p.id.clone()) else {
+            return;
+        };
+        match fixes::Queue::from_env().close(&id, "dismissed in factory") {
+            Ok(()) => {
+                self.fixes.remove(index);
+                self.start_cursor = self.start_cursor.saturating_sub(1);
+                self.say(format!("Fix {id} dismissed."));
+            }
+            Err(error) => self.fail(error),
+        }
     }
     pub fn take_effects(&mut self) -> Vec<Effect> {
         match self.engine.as_mut() {
@@ -575,16 +648,7 @@ impl DesignWorkflow {
         self.form.editing = false;
         match page {
             Page::Brief => {
-                self.form = self.brief_draft.take().unwrap_or_else(|| {
-                    Form::new(
-                        vec![
-                            TextField::new("Task description", true, ""),
-                            TextField::new("Document path (optional)", false, ""),
-                            TextField::new("Context files (optional, one per line)", true, ""),
-                        ],
-                        vec!["Save brief", "Save and draft", "Cancel"],
-                    )
-                });
+                self.form = self.brief_draft.take().unwrap_or_else(|| brief_form(""));
             }
             Page::Stack => {
                 let stack = self.workflow().map(|w| w.stack.clone()).unwrap_or_default();
@@ -934,16 +998,30 @@ impl DesignWorkflow {
 
     fn start_key(&mut self, key: KeyEvent) -> Outcome {
         let options = self.start_options();
+        // Rows: the options, then the fix inbox.
+        let rows = options.len() + self.fixes.len();
+        let fix = self.start_cursor.checked_sub(options.len());
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => return Outcome::Close,
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
-                self.start_cursor = (self.start_cursor + 1) % options.len();
+                self.start_cursor = (self.start_cursor + 1) % rows;
             }
             KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
-                self.start_cursor = (self.start_cursor + options.len() - 1) % options.len();
+                self.start_cursor = (self.start_cursor + rows - 1) % rows;
             }
             KeyCode::Char('g') | KeyCode::Home => self.start_cursor = 0,
-            KeyCode::Char('G') | KeyCode::End => self.start_cursor = options.len() - 1,
+            KeyCode::Char('G') | KeyCode::End => self.start_cursor = rows - 1,
+            KeyCode::Char('r') => {
+                self.load_fixes();
+                self.say(format!("Fix inbox: {} waiting.", self.fixes.len()));
+            }
+            KeyCode::Char('d') => match fix {
+                Some(index) => self.dismiss_fix(index),
+                None => self.fail("Move to a fix in the inbox to dismiss it."),
+            },
+            KeyCode::Enter | KeyCode::Char('l' | ' ') if fix.is_some() => {
+                self.take_fix(fix.unwrap_or_default());
+            }
             KeyCode::Enter | KeyCode::Char('l' | ' ') => {
                 match options.get(self.start_cursor).copied() {
                     Some("Continue saved workflow") => {
@@ -1082,6 +1160,7 @@ impl DesignWorkflow {
                 // An explicit Cancel discards an unsaved brief; Esc keeps it.
                 if matches!(self.page, Page::Brief | Page::Import) {
                     self.form = Form::default();
+                    self.taking = None;
                 }
                 self.back();
                 return;
@@ -1092,8 +1171,21 @@ impl DesignWorkflow {
                     self.form.text(1).to_owned(),
                     self.form.text(2).to_owned(),
                 );
-                engine
-                    .create_brief(&brief, &document, &evidence)
+                let saved = engine.create_brief(&brief, &document, &evidence);
+                // The brief now holds the fix; a failed close leaves it in the inbox to dismiss.
+                let closed = match (&saved, self.taking.take()) {
+                    (Ok(()), Some(id)) => fixes::Queue::from_env()
+                        .close(&id, &format!("brief saved in {}", self.project.display()))
+                        .err()
+                        .map(|e| format!(" The fix stays in the inbox: {e}"))
+                        .unwrap_or_default(),
+                    (Err(_), taking) => {
+                        self.taking = taking;
+                        String::new()
+                    }
+                    (Ok(()), None) => String::new(),
+                };
+                saved
                     .and_then(|()| {
                         if label == "Save and draft" {
                             engine.start_author(None).map(|()| {
@@ -1103,6 +1195,7 @@ impl DesignWorkflow {
                             Ok(Some("Brief saved and skeleton created. Edit it yourself, or [W]rite draft lets the author write it (uses your provider allowance).".into()))
                         }
                     })
+                    .map(|message: Option<String>| message.map(|m| m + &closed))
             }
             "Import" => {
                 let (document, evidence) =
@@ -1866,7 +1959,10 @@ impl DesignWorkflow {
             return "[y/Enter] Confirm  [n/Esc] Cancel".into();
         }
         match self.page {
-            Page::Start => "[j/k] Select  [Enter] Choose  [?] Help  [Esc] Close".into(),
+            Page::Start if self.start_cursor >= self.start_options().len() => {
+                "[j/k] Select  [Enter] Brief from fix  [d] Dismiss fix  [r] Reload inbox  [Esc] Close".into()
+            }
+            Page::Start => "[j/k] Select  [Enter] Choose  [r] Reload inbox  [?] Help  [Esc] Close".into(),
             Page::Brief | Page::Import | Page::Questions | Page::Feedback | Page::Stack => {
                 let primary = self.form.buttons.first().copied().unwrap_or("Save");
                 if self.form.button().is_some() {

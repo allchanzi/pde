@@ -52,6 +52,7 @@ presets/allc/dotfiles/lazygit/state.yml
 !/docker/Dockerfile.remote.dockerignore
 !/docker/Dockerfile.rust
 !/docker/Dockerfile.rust.dockerignore
+!/docker/temporal.compose.yml
 !/docker/pde/
 /docker/pde/*
 !/docker/pde/entrypoint.sh

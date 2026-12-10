@@ -1904,3 +1904,47 @@ fn ship_appends_review_notes_approves_and_plans_tasks() {
     let planner = starts(&mut wf).pop().unwrap();
     assert!(planner.prompt.contains("## Review notes (v1)"));
 }
+
+#[test]
+fn fix_inbox_lists_fixes_and_opens_this_projects_fix_as_a_brief() {
+    let fx = Fixture::new();
+    let mut wf = fx.open();
+    let pending = |id: &str, title: &str, project: &std::path::Path| fixes::Pending {
+        id: id.into(),
+        started: "2026-12-10T16:42:38.288Z".into(),
+        fix: fixes::Fix {
+            source: "sentui".into(),
+            title: title.into(),
+            body: "KeyError in app/view.py:42".into(),
+            project: project.display().to_string(),
+        },
+    };
+    wf.fixes = vec![
+        pending("fix-1", "KeyError: x", &fx.project.0),
+        pending(
+            "fix-2",
+            "Elsewhere",
+            std::path::Path::new("/nonexistent/repo"),
+        ),
+    ];
+    let text = screen(&mut wf, 120, 32);
+    assert!(text.contains("Fix inbox (2)"), "{text}");
+    assert!(
+        text.contains("KeyError: x · sentui · 2026-12-10T16:42"),
+        "{text}"
+    );
+    assert!(text.contains("Elsewhere · sentui · 2026-12-10T16:42 · for /nonexistent/repo"));
+    // New brief, Existing document, then the fixes.
+    wf.key(key(KeyCode::Char('G')));
+    wf.key(key(KeyCode::Enter));
+    assert_eq!(wf.page, Page::Start);
+    assert!(wf.notice.contains("open Factory there"), "{}", wf.notice);
+    wf.key(key(KeyCode::Char('k')));
+    wf.key(key(KeyCode::Enter));
+    assert_eq!(wf.page, Page::Brief);
+    assert!(
+        wf.form.fields[0]
+            .text
+            .starts_with("Fix: KeyError: x\n\nFrom sentui.\n\nKeyError in app/view.py:42")
+    );
+}

@@ -96,6 +96,23 @@ in the agent terminal, in the directory it ran in (the project or the task's
 worktree). Reviewers keep no conversation: they start fresh and leave nothing
 behind. The chat runs with the terminal's own permissions, not the job's.
 
+## Fix inbox
+
+sentui (`x` mark issues or log lines, `S` send) and gtui (`x` mark issues, `S`
+send) queue fixes in Temporal. Each fix is a running `FixRequest` workflow on
+the `pde-fixes` task queue; the request is in its memo. No worker runs it.
+
+```sh
+docker compose -f docker/temporal.compose.yml up -d   # dev server; UI at http://127.0.0.1:8233
+```
+
+The Start page of the Design workflow (`w`) lists the waiting fixes under
+**Fix inbox**. `Enter` opens a fix of this project as a prefilled New brief;
+saving the brief terminates the workflow with the reason `brief saved in …`.
+`d` dismisses a fix, `r` reloads. A fix for another checkout says where to open
+Factory. `PDE_TEMPORAL_HTTP` (default `http://127.0.0.1:7243`) and
+`PDE_TEMPORAL_NAMESPACE` (default `default`) point all three tools elsewhere.
+
 
 ## Planning → implementation → QA
 
