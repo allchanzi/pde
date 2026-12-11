@@ -1,7 +1,9 @@
 //! Read-only communication map; no provider or MCP requests originate here.
 
 mod inspector;
+mod picture;
 use agents_core::features::communication_map::projection;
+pub(crate) use picture::detect as detect_graphics;
 mod route;
 use crate::contracts::{MapAction as Action, Snapshot as Observation};
 use crate::presentation::{theme::Theme, vim_text::Text};
@@ -66,6 +68,10 @@ pub(crate) struct Map {
     tools: bool,
     /// Every tool gets its own card instead of the busiest few (`x`).
     tools_expanded: bool,
+    /// Every sub-agent gets its own text card instead of the busiest few (`x`).
+    agents_expanded: bool,
+    /// The map drawn as an image, on terminals with a graphics protocol.
+    picture: Option<picture::Picture>,
     connections: bool,
     connections_node: String,
     channel: String,
@@ -112,6 +118,8 @@ impl Default for Map {
             expanded: BTreeSet::new(),
             tools: true,
             tools_expanded: false,
+            agents_expanded: false,
+            picture: None,
             workflow_expanded: false,
             connections: false,
             connections_node: String::new(),
@@ -225,6 +233,13 @@ impl Map {
                 self.tools_expanded = !self.tools_expanded;
                 self.reproject();
             }
+            "expand"
+                if self.selected == MORE_AGENTS
+                    || (self.agents_expanded && self.selected == "agent:main") =>
+            {
+                self.agents_expanded = !self.agents_expanded;
+                self.reproject();
+            }
             "expand" => {
                 self.expanded.insert(self.selected.clone());
             }
@@ -290,6 +305,16 @@ impl Map {
     fn install(&mut self, mut graph: Graph) {
         if !self.tools_expanded {
             group_tools(&mut graph);
+        }
+        // The picture has room for every agent; text cards do not.
+        if !self.agents_expanded && !picture::available() {
+            group_agents(&mut graph);
+        }
+        if !graph.nodes.iter().any(|n| n.id == self.selected)
+            && self.selected.starts_with("agent:")
+            && graph.nodes.iter().any(|n| n.id == MORE_AGENTS)
+        {
+            self.selected = MORE_AGENTS.into();
         }
         // A tool folded into (or unfolded from) the summary card keeps a selection.
         if !graph.nodes.iter().any(|n| n.id == self.selected)
@@ -869,6 +894,81 @@ fn group_tools(graph: &mut Graph) {
         parent: String::new(),
     });
 }
+/// Sub-agent text cards drawn before the rest fold into one summary card.
+const AGENT_CARDS: usize = 3;
+const MORE_AGENTS: &str = "agent:+more";
+/// Keep the busiest sub-agents of the main session as cards and fold the others
+/// into `+N agents` with merged links, so text cards still fit the screen.
+fn group_agents(graph: &mut Graph) {
+    let traffic = |id: &str| {
+        graph
+            .edges
+            .iter()
+            .filter(|e| e.from == id || e.to == id)
+            .map(|e| e.events.len())
+            .sum::<usize>()
+    };
+    let mut agents = graph
+        .nodes
+        .iter()
+        .filter(|n| n.kind == "[A]" && n.id != "agent:main")
+        .filter(|n| n.parent.is_empty() || n.parent == "agent:main")
+        .map(|n| (traffic(&n.id), n.id.clone()))
+        .collect::<Vec<_>>();
+    if agents.len() <= AGENT_CARDS + 1 {
+        return;
+    }
+    agents.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let hidden = agents
+        .split_off(AGENT_CARDS)
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect::<BTreeSet<_>>();
+    let names = graph
+        .nodes
+        .iter()
+        .filter(|n| hidden.contains(&n.id))
+        .map(|n| n.name.clone())
+        .collect::<Vec<_>>();
+    graph.nodes.retain(|n| !hidden.contains(&n.id));
+    let fold = |id: &str| {
+        if hidden.contains(id) {
+            MORE_AGENTS.to_owned()
+        } else {
+            id.to_owned()
+        }
+    };
+    let mut merged = BTreeMap::<String, projection::Edge>::new();
+    let mut kept = Vec::new();
+    for edge in std::mem::take(&mut graph.edges) {
+        let (from, to) = (fold(&edge.from), fold(&edge.to));
+        if from == edge.from && to == edge.to {
+            kept.push(edge);
+        } else if from != to {
+            let into = projection::edge(&mut merged, &from, &to, edge.evidence);
+            into.pending += edge.pending;
+            into.error |= edge.error;
+            into.events.extend(edge.events);
+        }
+    }
+    for edge in merged.values_mut() {
+        edge.events.sort_by_key(|e| e.time);
+    }
+    kept.extend(merged.into_values());
+    graph.edges = kept;
+    graph.nodes.push(projection::Node {
+        id: MORE_AGENTS.into(),
+        name: format!("+{} agents", names.len()),
+        kind: "[A]",
+        summary: "less active sub-agents · [x] show all".into(),
+        details: format!(
+            "Agents: {}\nType: less active sub-agents, shown together\nSource: captured events / public transcript.",
+            names.join(", ")
+        ),
+        observed: true,
+        parent: "agent:main".into(),
+    });
+}
 fn spatial(hits: &[(String, Rect)], selected: &str, ch: char) -> Option<String> {
     let (_, rect) = hits.iter().find(|(id, _)| id == selected)?;
     let center = (
@@ -993,7 +1093,33 @@ pub(crate) fn draw(
             && inner.height as usize >= required
             && weight <= 8
             && !state.connections;
-        if graphical {
+        let pictured =
+            picture::available() && !state.connections && inner.width >= 40 && inner.height >= 8;
+        if pictured {
+            let cards = nodes
+                .iter()
+                .map(|n| picture::Card {
+                    id: n.id.clone(),
+                    label: format!("{} {}", n.kind, n.name),
+                    color: if state.selected == n.id {
+                        theme.text
+                    } else if !n.observed {
+                        theme.subtle
+                    } else if n.kind == "[A]" {
+                        theme.blue
+                    } else if is_tool(&n.id) {
+                        theme.yellow
+                    } else {
+                        theme.pink
+                    },
+                    selected: state.selected == n.id,
+                })
+                .collect::<Vec<_>>();
+            let [image, legend_row] =
+                Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
+            draw_picture(frame, state, cards, image, theme);
+            frame.render_widget(Paragraph::new(legend(theme)), legend_row);
+        } else if graphical {
             // The gutter between the columns carries the arrows; give it room on wide screens.
             let gutter = (inner.width / 5).clamp(15, 40);
             let card_width = (inner.width.saturating_sub(gutter)) / 2;
@@ -1193,19 +1319,7 @@ pub(crate) fn draw(
             let used = placements.values().map(|r| r.bottom()).max().unwrap_or(0);
             if used < inner.bottom() {
                 frame.render_widget(
-                    Paragraph::new(ratatui::text::Line::from(vec![
-                        ratatui::text::Span::styled("═ A2A messages", Style::new().fg(theme.green)),
-                        ratatui::text::Span::raw("   "),
-                        ratatui::text::Span::styled("─ MCP calls", Style::new().fg(theme.pink)),
-                        ratatui::text::Span::raw("   "),
-                        ratatui::text::Span::styled("─ tool calls", Style::new().fg(theme.yellow)),
-                        ratatui::text::Span::raw("   "),
-                        ratatui::text::Span::styled("┄ parent", Style::new().fg(theme.subtle)),
-                        ratatui::text::Span::styled(
-                            "   (number = messages in that direction; × = tool calls)",
-                            Style::new().fg(theme.subtle),
-                        ),
-                    ])),
+                    Paragraph::new(legend(theme)),
                     Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
                 );
             }
@@ -1326,6 +1440,128 @@ pub(crate) fn draw(
         )
     };
     frame.render_widget(Paragraph::new(theme.shortcuts(&hint)), hints);
+}
+/// Line styles of the map, one row.
+fn legend(theme: &Theme) -> ratatui::text::Line<'static> {
+    use ratatui::text::{Line, Span};
+    Line::from(vec![
+        Span::styled("═ A2A messages", Style::new().fg(theme.green)),
+        Span::raw("   "),
+        Span::styled("─ MCP calls", Style::new().fg(theme.pink)),
+        Span::raw("   "),
+        Span::styled("─ tool calls", Style::new().fg(theme.yellow)),
+        Span::raw("   "),
+        Span::styled("┄ parent", Style::new().fg(theme.subtle)),
+        Span::styled(
+            "   (number = messages in that direction; × = tool calls)",
+            Style::new().fg(theme.subtle),
+        ),
+    ])
+}
+/// Links of the picture, one per direction and kind, like the text cards draw them.
+fn picture_links(state: &Map, theme: &Theme) -> Vec<picture::Link> {
+    let mut groups = BTreeMap::<(String, String, u8), (usize, bool, bool)>::new();
+    for edge in state
+        .graph
+        .edges
+        .iter()
+        .filter(|e| state.objects.contains(&e.id))
+    {
+        let tool = is_tool(&edge.to);
+        let class = match edge.evidence {
+            "parent" => 0,
+            "delegation" | "agent message" => 1,
+            _ if tool => 3,
+            _ => 2,
+        };
+        // A tool link counts calls; a result is part of its call.
+        let messages = if tool {
+            edge.events
+                .iter()
+                .filter(|e| e.id.ends_with(":input"))
+                .count()
+        } else {
+            edge.events.len()
+        };
+        let group = groups
+            .entry((edge.from.clone(), edge.to.clone(), class))
+            .or_default();
+        group.0 += messages;
+        group.1 |= edge.error;
+        group.2 |= state.selected == edge.id;
+    }
+    groups
+        .into_iter()
+        .map(|((from, to, class), (count, error, selected))| {
+            let (label, color) = match class {
+                0 => (String::new(), theme.subtle),
+                1 => (format!("A2A {count}"), theme.green),
+                3 => (format!("{count}×"), theme.yellow),
+                _ => (format!("MCP {count}"), theme.pink),
+            };
+            picture::Link {
+                from,
+                to,
+                label: if error { format!("{label} !") } else { label },
+                color: if selected {
+                    theme.text
+                } else if error {
+                    theme.red
+                } else {
+                    color
+                },
+                dashed: class == 0,
+            }
+        })
+        .collect()
+}
+/// Draw the map as one image; its cards stay clickable.
+fn draw_picture(
+    frame: &mut Frame<'_>,
+    state: &mut Map,
+    cards: Vec<picture::Card>,
+    area: Rect,
+    theme: &Theme,
+) {
+    let links = picture_links(state, theme);
+    // Size and selection redraw at once; new traffic waits (see below).
+    let prefix = format!("{}x{}|{}|", area.width, area.height, state.selected);
+    let key = format!(
+        "{prefix}{}|{}",
+        cards
+            .iter()
+            .map(|c| format!("{}:{}", c.id, c.label))
+            .collect::<Vec<_>>()
+            .join(","),
+        links
+            .iter()
+            .map(|l| format!("{}>{}:{}:{:?}", l.from, l.to, l.label, l.color))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let rebuild = match &state.picture {
+        None => true,
+        Some(old) if !old.key.starts_with(&prefix) => true,
+        // shortcut: new traffic redraws at most once a second, since Kitty resends the
+        // whole image each time; the next draw after that second shows it.
+        Some(old) => old.key != key && old.built.elapsed() >= Duration::from_secs(1),
+    };
+    if rebuild {
+        let colors = (theme.base, theme.surface, theme.text);
+        state.picture = picture::build(key, &cards, &links, area, colors).or(state.picture.take());
+    }
+    let Some(picture) = &state.picture else {
+        frame.render_widget(
+            Paragraph::new("The map picture could not be drawn.").style(Style::new().fg(theme.red)),
+            area,
+        );
+        return;
+    };
+    frame.render_widget(ratatui_image::Image::new(&picture.protocol), area);
+    for (id, rect) in &picture.hits {
+        let rect = Rect::new(area.x + rect.x, area.y + rect.y, rect.width, rect.height);
+        state.hits.push((id.clone(), rect.intersection(area)));
+    }
 }
 /// Draw a line-drawing character, merging with what is already in the cell
 /// (a vertical line crossing a horizontal one becomes ┼).
@@ -1660,6 +1896,74 @@ mod tests {
         let mut map = Map::default();
         map.install(tool_graph(&tools[..4]));
         assert!(!map.graph.nodes.iter().any(|n| n.id == MORE_TOOLS));
+    }
+
+    #[test]
+    fn busy_sessions_fold_quiet_agents_into_one_card_that_x_unfolds() {
+        let agents = || {
+            let mut graph = graph(false);
+            let template = graph.edges[0].events[0].clone();
+            for n in 1..=5 {
+                let id = format!("agent:sub{n}");
+                graph.nodes.push(Node {
+                    id: id.clone(),
+                    name: format!("sub{n}"),
+                    kind: "[A]",
+                    summary: String::new(),
+                    details: String::new(),
+                    observed: true,
+                    parent: "agent:main".into(),
+                });
+                graph.edges.push(Edge {
+                    id: format!("agent:main\u{1f}{id}\u{1f}delegation"),
+                    from: "agent:main".into(),
+                    to: id,
+                    evidence: "delegation",
+                    pending: 0,
+                    error: false,
+                    events: (0..n)
+                        .map(|i| Event {
+                            id: format!("sub{n}-{i}"),
+                            ..template.clone()
+                        })
+                        .collect(),
+                });
+            }
+            graph
+        };
+        let names = |map: &Map| {
+            map.graph
+                .nodes
+                .iter()
+                .filter(|n| n.kind == "[A]")
+                .map(|n| n.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut map = Map {
+            selected: "agent:sub1".into(),
+            ..Default::default()
+        };
+        map.install(agents());
+        assert_eq!(names(&map), ["Main", "sub3", "sub4", "sub5", "+3 agents"]);
+        let more = map
+            .graph
+            .edges
+            .iter()
+            .find(|e| e.to == MORE_AGENTS)
+            .unwrap();
+        assert_eq!((more.from.as_str(), more.events.len()), ("agent:main", 3));
+        assert_eq!(
+            map.selected, MORE_AGENTS,
+            "a folded agent selects its summary card"
+        );
+        // x on the summary unfolds every agent; x on main folds them again.
+        map.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), 10);
+        map.install(agents());
+        assert_eq!(names(&map).len(), 7);
+        map.selected = "agent:main".into();
+        map.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), 10);
+        map.install(agents());
+        assert_eq!(names(&map).len(), 5);
     }
 
     #[test]
