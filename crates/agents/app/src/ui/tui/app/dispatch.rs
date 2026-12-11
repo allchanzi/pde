@@ -30,10 +30,8 @@ pub(super) struct Session {
 impl Session {
     pub fn start(config: Config, version: String, rows: u16, cols: u16) -> Result<Self> {
         let provider = config.launch.provider.ok_or("choose a provider first")?;
-        if provider == Provider::Claude
-            && let Some(resume) = config.launch.resume.as_deref()
-        {
-            crate::clients::release_background(resume)?;
+        if let Some(resume) = config.launch.resume.as_deref() {
+            provider.client().before_resume(resume)?;
         }
         let journal = agent_session::Session::prepare((&config).into(), version.clone())?;
         let mut observation = Observation::new(

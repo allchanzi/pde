@@ -5,7 +5,6 @@
 //! To remove one, do the reverse.
 pub mod capture;
 mod claude;
-pub use claude::release_background;
 mod claude_jobs;
 mod codex;
 mod codex_jobs;
@@ -112,6 +111,10 @@ pub trait Client: Sync {
     /// can be resumed and observed before the CLI reports an ID itself.
     fn session_id_is_conversation(&self) -> bool {
         false
+    }
+    /// Free the conversation for `--resume` when something else holds it.
+    fn before_resume(&self, _conversation: &str) -> Result<()> {
+        Ok(())
     }
     /// Hook events this client has beyond the ones every client reports.
     fn extra_hook_events(&self) -> &'static [&'static str];

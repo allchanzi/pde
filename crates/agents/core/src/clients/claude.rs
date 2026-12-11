@@ -55,6 +55,9 @@ impl Client for Claude {
     fn session_id_is_conversation(&self) -> bool {
         true
     }
+    fn before_resume(&self, conversation: &str) -> Result<()> {
+        release_background(conversation)
+    }
     fn extra_hook_events(&self) -> &'static [&'static str] {
         &[
             "PostToolUseFailure",
@@ -197,7 +200,7 @@ fn conversation(path: &Path) -> Option<Conversation> {
 /// Claude refuses `--resume` while a background session (`claude --bg`) still
 /// holds the conversation. Stop an idle holder so the resume opens it here; a
 /// busy one keeps working and the user is told how to reach it instead.
-pub fn release_background(conversation: &str) -> Result<()> {
+fn release_background(conversation: &str) -> Result<()> {
     use std::process::{Command, Stdio};
     let Ok(out) = Command::new("claude")
         .args(["agents", "--json"])
