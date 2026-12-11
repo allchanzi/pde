@@ -71,13 +71,19 @@ fn web(color: Color) -> String {
     }
 }
 
+/// A card's id with its top-left and bottom-right corners in SVG units.
+type CardBox = (String, Point, Point);
 /// Lay the graph out left to right and return its SVG with each card's box.
+/// `None` for an empty graph, which layout-rs cannot lay out (it panics).
 pub(super) fn svg(
     cards: &[Card],
     links: &[Link],
     surface: Color,
     text: Color,
-) -> (String, Vec<(String, Point, Point)>) {
+) -> Option<(String, Vec<CardBox>)> {
+    if cards.is_empty() {
+        return None;
+    }
     let mut graph = VisualGraph::new(Orientation::LeftToRight);
     let handles = cards
         .iter()
@@ -135,7 +141,7 @@ pub(super) fn svg(
         "font-family: Times, serif;",
         &format!("font-family: monospace; fill: {};", web(text)),
     );
-    (svg, boxes)
+    Some((svg, boxes))
 }
 
 /// System fonts, loaded once on first use.
@@ -170,7 +176,7 @@ pub(super) fn build(
 ) -> Option<Picture> {
     let picker = PICKER.get()?.as_ref()?;
     let (base, surface, text) = colors;
-    let (svg, boxes) = svg(cards, links, surface, text);
+    let (svg, boxes) = svg(cards, links, surface, text)?;
     let resolvers = usvg::Resolvers {
         font: fonts(),
         ..Default::default()
@@ -225,6 +231,10 @@ pub(super) fn build(
 mod tests {
     use super::*;
 
+    fn svg_empty((surface, text): (Color, Color)) -> bool {
+        svg(&[], &[], surface, text).is_none()
+    }
+
     #[test]
     fn layout_places_every_card_and_themes_the_text() {
         let card = |id: &str| Card {
@@ -245,8 +255,23 @@ mod tests {
             &[link("a", "b"), link("a", "c"), link("a", "missing")],
             Color::Rgb(7, 8, 9),
             Color::Rgb(205, 214, 244),
-        );
+        )
+        .unwrap();
         assert_eq!(boxes.len(), 3);
+        let colors = (Color::Rgb(7, 8, 9), Color::Rgb(205, 214, 244));
+        assert!(
+            svg_empty(colors),
+            "an empty map has no picture instead of a panic"
+        );
+        // Shapes layout-rs must survive: a lone card, a self link, a cycle.
+        for links in [
+            vec![],
+            vec![link("a", "a")],
+            vec![link("a", "b"), link("b", "a")],
+        ] {
+            let cards = [card("a"), card("b")];
+            assert!(super::svg(&cards[..links.len().max(1)], &links, colors.0, colors.1).is_some());
+        }
         // Left to right: the source sits left of both targets.
         let x = |id: &str| boxes.iter().find(|(b, _, _)| b == id).unwrap().1.x;
         assert!(x("a") < x("b") && x("a") < x("c"));
