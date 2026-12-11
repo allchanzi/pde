@@ -185,6 +185,8 @@ pub struct App {
     pub trace_open: Option<TraceOpen>,
     /// When the log cursor last moved with Span or Trace in `[3]`: the tab loads once it rests.
     tab_due: Option<std::time::Instant>,
+    /// Item ID of the log line `S` sends once its attributes, span and trace are loaded.
+    send_due: Option<String>,
     pub detail: Option<Detail>,
     pub preview: crate::ui::tui::shared::list::Cursor,
     pub scope: Option<Scope>,
@@ -240,6 +242,7 @@ impl App {
             span: None,
             trace_open: None,
             tab_due: None,
+            send_due: None,
             detail: None,
             preview: Default::default(),
             scope: None,
@@ -457,6 +460,9 @@ impl App {
             if self.view_logs && self.log_tab != LogTab::Line {
                 self.load_log_tab();
             }
+        }
+        if let Some(id) = self.send_due.clone() {
+            self.try_send_log(&id);
         }
     }
 
@@ -1490,13 +1496,100 @@ impl App {
         Some((format!("issue:{}", issue.id), issue_text(issue, view)))
     }
 
+    fn trace_url(&self, id: &str) -> Option<String> {
+        let scope = self.scope.as_ref()?;
+        let web = match &scope.org.links.organization_url {
+            Some(u) => u.trim_end_matches('/').to_owned(),
+            None => format!("{}/organizations/{}", self.host, scope.org.slug),
+        };
+        Some(format!("{web}/explore/traces/trace/{id}/"))
+    }
+
     /// Queue the marked items, or the one under the cursor, as one fix for factory.
+    /// An unmarked log line first loads its attributes, span and trace; `tick` sends it.
     fn send_marked(&mut self) {
+        if self.marks.is_empty()
+            && self.view_logs
+            && let Some(line) = self.logs.current()
+        {
+            self.send_due = Some(field(line, "sentry.item_id"));
+            self.load_log_item();
+            self.load_span(false);
+            self.load_trace(false);
+            return self.say("Collecting the log line, its span and trace…", Tone::Info);
+        }
         let items: Vec<(String, String)> = if self.marks.is_empty() {
             self.mark_target().into_iter().collect()
         } else {
             self.marks.clone()
         };
+        self.send_items(items);
+    }
+
+    fn try_send_log(&mut self, id: &str) {
+        let Some(line) = self.logs.current() else {
+            return;
+        };
+        if field(line, "sentry.item_id") != id {
+            self.send_due = None;
+            return self.say("Not sent: the cursor left the log line", Tone::Info);
+        }
+        let (trace, span) = (field(line, "trace"), field(line, "span_id"));
+        let ready = !self.logs.item_loading
+            && (trace.is_empty()
+                || self
+                    .trace
+                    .as_ref()
+                    .is_some_and(|t| t.id == trace && !t.loading))
+            && (span.is_empty()
+                || self
+                    .span
+                    .as_ref()
+                    .is_some_and(|s| s.id == span && s.attrs.is_some()));
+        if ready {
+            self.send_due = None;
+            let item = (format!("log:{id}"), self.log_fix_text());
+            self.send_items(vec![item]);
+        }
+    }
+
+    /// The log line under the cursor for a fix: all its attributes, request span and trace.
+    fn log_fix_text(&self) -> String {
+        let Some(line) = self.logs.current() else {
+            return String::new();
+        };
+        let text = |lines: Vec<Styled>| {
+            lines
+                .iter()
+                .map(Styled::text)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let first = log_text(line).lines().next().unwrap_or_default().to_owned();
+        let mut body = format!("{first}\n");
+        let trace = field(line, "trace");
+        if let Some(url) = self.trace_url(&trace).filter(|_| !trace.is_empty()) {
+            body.push_str(&format!("\nTrace: {url}\n"));
+        }
+        body.push_str(&format!(
+            "\n## Log line\n\n{}\n",
+            text(self.logs.detail_lines())
+        ));
+        body.push_str(&format!(
+            "\n## Request span\n\n{}\n",
+            text(self.span_tab_lines())
+        ));
+        if let Some(lines) = self.trace_lines() {
+            let lines = lines.into_iter().map(|l| l.styled).collect();
+            body.push_str(&format!(
+                "\n## Trace (▶ is this log line)\n\n{}\n",
+                text(lines)
+            ));
+        }
+        body
+    }
+
+    fn send_items(&mut self, items: Vec<(String, String)>) {
         let Some((_, first)) = items.first() else {
             return self.say("Mark issues or log lines with x first", Tone::Info);
         };
@@ -1553,13 +1646,7 @@ impl App {
         let url = match (self.focus, self.detail.as_ref()) {
             (1 | 2, _) if self.view_logs => {
                 let trace = self.logs.current().map(|l| field(l, "trace"));
-                trace.zip(self.scope.as_ref()).map(|(id, scope)| {
-                    let web = match &scope.org.links.organization_url {
-                        Some(u) => u.trim_end_matches('/').to_owned(),
-                        None => format!("{}/organizations/{}", self.host, scope.org.slug),
-                    };
-                    format!("{web}/explore/traces/trace/{id}/")
-                })
+                trace.and_then(|id| self.trace_url(&id))
             }
             (2, Some(d)) => d
                 .view

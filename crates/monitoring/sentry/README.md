@@ -83,7 +83,7 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |
 | `o`, `y` | Open in browser (on a log line: its trace), copy short ID / event ID / `path:line` / log message |
-| `x`, `X`, `S` | Mark an issue or log line (`●`), clear marks, send the marked items (or the one under the cursor) to factory's Fix inbox through Temporal. An issue carries its loaded event's stack trace; a log line all its attributes. See factory's README, "Fix inbox" |
+| `x`, `X`, `S` | Mark an issue or log line (`●`), clear marks, send the marked items (or the one under the cursor) to factory's Fix inbox through Temporal. An issue carries its loaded event's stack trace; a log line all its attributes; an unmarked log line under the cursor also its request span and its trace tree (`▶` on the line), loaded before it is sent. See factory's README, "Fix inbox" |
 | `Space` | Menu; `Space Space` searchable actions |
 | `?`, `q` | Help, close / quit |
 
