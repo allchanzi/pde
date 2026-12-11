@@ -207,6 +207,10 @@ pub(super) fn run(
     }
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // A caught layout panic in the map must not tear the terminal down.
+        if crate::features::communication_map::laying_out() {
+            return;
+        }
         HostTerminal::restore();
         previous_hook(info);
     }));

@@ -21,6 +21,14 @@ use resvg::{tiny_skia, usvg};
 use std::{sync::OnceLock, time::Instant};
 
 static PICKER: OnceLock<Option<Picker>> = OnceLock::new();
+thread_local! {
+    static LAYING_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// True while layout-rs runs: its panics are caught, so Factory's panic hook
+/// must leave the terminal alone.
+pub(crate) fn laying_out() -> bool {
+    LAYING_OUT.with(std::cell::Cell::get)
+}
 const FONT: usize = 18;
 
 /// Ask the terminal once which graphics protocol it speaks. It reads the
@@ -105,30 +113,66 @@ pub(super) fn svg(
             (card.id.clone(), graph.add_node(element))
         })
         .collect::<Vec<_>>();
+    // layout-rs panics on self links, parallel links and some cycles, so it gets
+    // one link per pair of cards, pointing down the card order (a DAG); a pair
+    // that talks both ways gets arrowheads on both ends.
+    let index = |id: &str| handles.iter().position(|(h, _)| h == id);
+    let mut pairs = std::collections::BTreeMap::<(usize, usize), (Vec<&Link>, bool, bool)>::new();
     for link in links {
-        let find = |id: &str| handles.iter().find(|(h, _)| h == id).map(|(_, h)| *h);
-        let (Some(from), Some(to)) = (find(&link.from), find(&link.to)) else {
+        let (Some(from), Some(to)) = (index(&link.from), index(&link.to)) else {
             continue;
         };
-        let look = StyleAttr::new(hex(link.color), 2, None, 0, FONT - 2);
-        let style = if link.dashed {
+        if from == to {
+            continue;
+        }
+        let pair = pairs.entry((from.min(to), from.max(to))).or_default();
+        pair.0.push(link);
+        if from < to {
+            pair.1 = true;
+        } else {
+            pair.2 = true;
+        }
+    }
+    for ((from, to), (group, forward, backward)) in pairs {
+        let label = group
+            .iter()
+            .map(|l| l.label.as_str())
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let first = group[0];
+        let look = StyleAttr::new(hex(first.color), 2, None, 0, FONT - 2);
+        let style = if group.iter().all(|l| l.dashed) {
             LineStyleKind::Dashed
         } else {
             LineStyleKind::Normal
         };
+        let end = |on: bool| {
+            if on {
+                LineEndKind::Arrow
+            } else {
+                LineEndKind::None
+            }
+        };
         let arrow = Arrow::new(
-            LineEndKind::None,
-            LineEndKind::Arrow,
+            end(backward),
+            end(forward),
             style,
-            &link.label,
+            &label,
             &look,
             &None,
             &None,
         );
-        graph.add_edge(arrow, from, to);
+        graph.add_edge(arrow, handles[from].1, handles[to].1);
     }
     let mut writer = SVGWriter::new();
-    graph.do_it(false, false, false, &mut writer);
+    // layout-rs still asserts on some DAGs; such a graph falls back to text cards.
+    LAYING_OUT.with(|on| on.set(true));
+    let laid_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        graph.do_it(false, false, false, &mut writer)
+    }));
+    LAYING_OUT.with(|on| on.set(false));
+    laid_out.ok()?;
     let boxes = handles
         .iter()
         .map(|(id, handle)| {
@@ -263,6 +307,29 @@ mod tests {
             svg_empty(colors),
             "an empty map has no picture instead of a panic"
         );
+        // Graphs layout-rs asserts on (found by fuzzing) give no picture instead of a panic.
+        let cards = (0..11).map(|i| card(&format!("n{i}"))).collect::<Vec<_>>();
+        let crashing = [
+            (6, 8, "L20"),
+            (9, 6, ""),
+            (10, 6, ""),
+            (6, 2, "L27"),
+            (5, 5, "L3"),
+            (1, 2, "L21"),
+            (10, 0, "L15"),
+            (0, 3, "L14"),
+            (10, 9, ""),
+            (4, 9, ""),
+            (0, 6, ""),
+            (9, 7, "L0"),
+            (0, 9, "L19"),
+        ];
+        let links = crashing.map(|(f, t, label)| Link {
+            label: label.into(),
+            dashed: label.is_empty(),
+            ..link(&format!("n{f}"), &format!("n{t}"))
+        });
+        assert!(super::svg(&cards, &links, colors.0, colors.1).is_none());
         // Shapes layout-rs must survive: a lone card, a self link, a cycle.
         for links in [
             vec![],
