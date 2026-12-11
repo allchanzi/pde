@@ -1523,6 +1523,14 @@ fn draw_picture(
     area: Rect,
     theme: &Theme,
 ) {
+    if cards.is_empty() {
+        state.picture = None;
+        frame.render_widget(
+            Paragraph::new("No agents or tools to show yet.").style(Style::new().fg(theme.subtle)),
+            area,
+        );
+        return;
+    }
     let links = picture_links(state, theme);
     // Size and selection redraw at once; new traffic waits (see below).
     let prefix = format!("{}x{}|{}|", area.width, area.height, state.selected);
