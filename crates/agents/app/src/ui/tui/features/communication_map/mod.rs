@@ -3,7 +3,7 @@
 mod inspector;
 mod picture;
 use agents_core::features::communication_map::projection;
-pub(crate) use picture::detect as detect_graphics;
+pub(crate) use picture::{detect as detect_graphics, laying_out};
 mod route;
 use crate::contracts::{MapAction as Action, Snapshot as Observation};
 use crate::presentation::{theme::Theme, vim_text::Text};
@@ -1057,11 +1057,7 @@ pub(crate) fn draw(
         );
         let inner = block.inner(map_area);
         frame.render_widget(block, map_area);
-        let nodes = state
-            .objects
-            .iter()
-            .filter_map(|id| state.graph.nodes.iter().find(|n| &n.id == id))
-            .collect::<Vec<_>>();
+        let nodes = visible_nodes(&state.objects, &state.graph);
         // Left column: agents. Right column: resources (MCP), then built-in
         // tools on lower cards under a "Tools" heading.
         let column = |agent: bool, tool: bool| {
@@ -1093,7 +1089,7 @@ pub(crate) fn draw(
             && inner.height as usize >= required
             && weight <= 8
             && !state.connections;
-        let pictured =
+        let mut pictured =
             picture::available() && !state.connections && inner.width >= 40 && inner.height >= 8;
         if pictured {
             let cards = nodes
@@ -1117,8 +1113,14 @@ pub(crate) fn draw(
                 .collect::<Vec<_>>();
             let [image, legend_row] =
                 Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
-            draw_picture(frame, state, cards, image, theme);
-            frame.render_widget(Paragraph::new(legend(theme)), legend_row);
+            pictured = draw_picture(frame, state, cards, image, theme);
+            if pictured {
+                frame.render_widget(Paragraph::new(legend(theme)), legend_row);
+            }
+        }
+        // The picture failed to lay out: fall back to the text cards.
+        let nodes = visible_nodes(&state.objects, &state.graph);
+        if pictured {
         } else if graphical {
             // The gutter between the columns carries the arrows; give it room on wide screens.
             let gutter = (inner.width / 5).clamp(15, 40);
@@ -1515,21 +1517,28 @@ fn picture_links(state: &Map, theme: &Theme) -> Vec<picture::Link> {
         })
         .collect()
 }
-/// Draw the map as one image; its cards stay clickable.
+fn visible_nodes<'a>(objects: &[String], graph: &'a Graph) -> Vec<&'a projection::Node> {
+    objects
+        .iter()
+        .filter_map(|id| graph.nodes.iter().find(|n| &n.id == id))
+        .collect()
+}
+/// Draw the map as one image; its cards stay clickable. `false` when it could
+/// not be laid out and nothing was drawn.
 fn draw_picture(
     frame: &mut Frame<'_>,
     state: &mut Map,
     cards: Vec<picture::Card>,
     area: Rect,
     theme: &Theme,
-) {
+) -> bool {
     if cards.is_empty() {
         state.picture = None;
         frame.render_widget(
             Paragraph::new("No agents or tools to show yet.").style(Style::new().fg(theme.subtle)),
             area,
         );
-        return;
+        return true;
     }
     let links = picture_links(state, theme);
     // Size and selection redraw at once; new traffic waits (see below).
@@ -1559,17 +1568,14 @@ fn draw_picture(
         state.picture = picture::build(key, &cards, &links, area, colors).or(state.picture.take());
     }
     let Some(picture) = &state.picture else {
-        frame.render_widget(
-            Paragraph::new("The map picture could not be drawn.").style(Style::new().fg(theme.red)),
-            area,
-        );
-        return;
+        return false;
     };
     frame.render_widget(ratatui_image::Image::new(&picture.protocol), area);
     for (id, rect) in &picture.hits {
         let rect = Rect::new(area.x + rect.x, area.y + rect.y, rect.width, rect.height);
         state.hits.push((id.clone(), rect.intersection(area)));
     }
+    true
 }
 /// Draw a line-drawing character, merging with what is already in the cell
 /// (a vertical line crossing a horizontal one becomes ┼).
