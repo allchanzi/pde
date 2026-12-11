@@ -12,8 +12,9 @@ impl Config {
             model: None,
             prompt: None,
             resume: None,
+            folders: Vec::new(),
             settings: crate::clients::all_settings()
-                .map(|(_, s)| (s.key.to_owned(), s.options[0].to_owned()))
+                .map(|s| (s.key.to_owned(), s.options[0].to_owned()))
                 .collect(),
             vim: true,
             vim_window_prefix: default_window_prefix(),
@@ -25,18 +26,17 @@ impl Config {
             notify: default_notify(),
         });
         let mut args = args.into_iter();
-        // Clients whose own options were given; each requires its --provider.
-        let mut used = Vec::new();
         while let Some(key) = args.next() {
             let key = key.to_str().ok_or("option name must be UTF-8")?;
             if key == "--workflow" {
                 return Err("--workflow belongs to M1; M0 runs one agent terminal".into());
             }
-            let setting = crate::clients::all_settings().find(|(_, s)| s.flag == key);
+            let setting = crate::clients::all_settings().find(|s| s.flag == key);
             if setting.is_none()
                 && !matches!(
                     key,
                     "--cwd"
+                        | "--add-dir"
                         | "--provider"
                         | "--model"
                         | "--prompt"
@@ -60,11 +60,19 @@ impl Config {
                 config.launch.cwd = PathBuf::from(value);
                 continue;
             }
+            if key == "--add-dir" {
+                let dir = PathBuf::from(value)
+                    .canonicalize()
+                    .ok()
+                    .filter(|dir| dir.is_dir())
+                    .ok_or("--add-dir must be an existing directory")?;
+                config.launch.folders.push(dir);
+                continue;
+            }
             let value = value
                 .into_string()
                 .map_err(|_| "option value must be UTF-8")?;
-            if let Some((provider, setting)) = setting {
-                used.push(provider);
+            if let Some(setting) = setting {
                 let value = choice(value, setting.options)?;
                 config.launch.settings.insert(setting.key.into(), value);
                 continue;
@@ -119,17 +127,6 @@ impl Config {
             .map_err(|e| format!("invalid --cwd: {e}"))?;
         if !config.launch.cwd.is_dir() {
             return Err("--cwd must be a directory".into());
-        }
-        if let Some(provider) = used
-            .into_iter()
-            .find(|p| config.launch.provider != Some(*p))
-        {
-            return Err(format!(
-                "{} options require --provider {}",
-                provider.short_name(),
-                provider.program()
-            )
-            .into());
         }
         Ok(config)
     }
@@ -207,7 +204,7 @@ mod tests {
                 "/tmp",
                 "--provider",
                 "claude",
-                "--claude-permission-mode",
+                "--mode",
                 "bypassPermissions"
             ])
             .is_err()

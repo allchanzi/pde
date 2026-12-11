@@ -383,8 +383,12 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("fleetui-legacy-{}", new_id().unwrap()));
         fs::create_dir(&directory).unwrap();
         let fixture = include_bytes!("../../../tests/fixtures/legacy-journal.json");
-        let original: serde_json::Value = serde_json::from_slice(fixture).unwrap();
+        let mut original: serde_json::Value = serde_json::from_slice(fixture).unwrap();
         let path = directory.join("legacy.json");
+        // Per-client settings were replaced by shared ones; recovery drops them.
+        for key in ["codex_sandbox", "codex_approval", "claude_permission"] {
+            original["config"].as_object_mut().unwrap().remove(key);
+        }
         fs::write(&path, fixture).unwrap();
         assert_eq!(Journal::recover(&directory).unwrap(), 1);
         let record: Record = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

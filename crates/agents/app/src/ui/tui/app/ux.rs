@@ -17,29 +17,17 @@ enum FormOrigin {
 
 /// Home focus id of the first "Recent sessions" row; row `i` is `SESSION_FOCUS + i`.
 pub(crate) const SESSION_FOCUS: usize = 10;
-/// Home focus id of the client's first launch setting; setting `i` is `LAUNCH_FOCUS + i`.
-pub(crate) const LAUNCH_FOCUS: usize = 5;
-/// shortcut: Home has rows for two launch settings per client (ids 5 and 6);
-/// a client with more needs a taller "Current project" panel and new ids.
-pub(crate) const HOME_SETTINGS: usize = 2;
-/// Home focus ids: 0 Start, 1 Assistant, 2 Change project, 3 Settings, 4 Check CLI,
-/// 5/6 the client's launch settings, 7 Design workflow, then one id per recent session.
-pub(crate) fn startup_order(provider: Provider, sessions: usize) -> Vec<usize> {
-    let settings = provider.client().settings().len().min(HOME_SETTINGS);
-    std::iter::once(1)
-        .chain((0..settings).map(|i| LAUNCH_FOCUS + i))
-        .chain([0, 2, 3, 4, 7])
+/// Home focus id of the Folders row.
+pub(crate) const FOLDERS_FOCUS: usize = 5;
+/// Home focus id of the Mode row; it cycles launch setting 0, the mode.
+pub(crate) const MODE_FOCUS: usize = 6;
+/// Home focus ids: 0 Start, 1 Provider, 2 Change folders, 3 Settings, 4 Check CLI,
+/// 5 Folders, 6 Mode, 7 Design workflow, then one id per recent session.
+pub(crate) fn startup_order(sessions: usize) -> Vec<usize> {
+    [1, FOLDERS_FOCUS, MODE_FOCUS, 0, 2, 3, 4, 7]
+        .into_iter()
         .chain((0..sessions).map(|i| SESSION_FOCUS + i))
         .collect()
-}
-/// Index among all client settings (see `cycle_setting`) of a Home settings row.
-fn launch_field(focus: usize, provider: Provider) -> Option<usize> {
-    let setting = provider
-        .client()
-        .settings()
-        .get(focus.checked_sub(LAUNCH_FOCUS)?)
-        .filter(|_| focus < LAUNCH_FOCUS + HOME_SETTINGS)?;
-    crate::clients::setting_index(setting.key)
 }
 /// The client beside `provider` in Home order, staying at the ends.
 pub(crate) fn neighbour(provider: Provider, forward: bool) -> Provider {
@@ -109,7 +97,7 @@ impl Navigation {
         }
     }
     fn move_startup(&mut self, forward: bool, wrap: bool) {
-        let order = startup_order(self.provider, self.ux.recent.len());
+        let order = startup_order(self.ux.recent.len());
         let last = order.len() - 1;
         let index = order
             .iter()
@@ -312,10 +300,7 @@ pub(crate) fn handle(nav: &mut Navigation, key: KeyEvent, _rows: u16) -> Option<
             }
             KeyCode::Char('2') if plain => {
                 let focus = nav.ux.startup_focus;
-                if focus == 1
-                    || (LAUNCH_FOCUS..LAUNCH_FOCUS + HOME_SETTINGS).contains(&focus)
-                    || focus >= SESSION_FOCUS
-                {
+                if matches!(focus, 1 | FOLDERS_FOCUS | MODE_FOCUS) || focus >= SESSION_FOCUS {
                     nav.ux.startup_focus = 0;
                 }
                 return Some(Action::None);
@@ -346,22 +331,18 @@ pub(crate) fn handle(nav: &mut Navigation, key: KeyEvent, _rows: u16) -> Option<
             }
             KeyCode::Left | KeyCode::Right => {
                 let focus = nav.ux.startup_focus;
-                return Some(match launch_field(focus, nav.provider) {
-                    _ if focus == 1 => {
-                        Action::Select(neighbour(nav.provider, code == KeyCode::Right))
-                    }
-                    Some(field) => Action::CycleLaunch(field, code == KeyCode::Right),
-                    None => Action::None,
+                return Some(match focus {
+                    1 => Action::Select(neighbour(nav.provider, code == KeyCode::Right)),
+                    MODE_FOCUS => Action::CycleLaunch(0, code == KeyCode::Right),
+                    _ => Action::None,
                 });
             }
             KeyCode::Enter => {
                 let focus = nav.ux.startup_focus;
-                if let Some(field) = launch_field(focus, nav.provider) {
-                    return Some(Action::CycleLaunch(field, true));
-                }
                 return Some(match focus {
                     1 => Action::Select(nav.provider.step(true)),
-                    2 => {
+                    MODE_FOCUS => Action::CycleLaunch(0, true),
+                    2 | FOLDERS_FOCUS => {
                         nav.open_project_form();
                         Action::None
                     }
@@ -555,16 +536,6 @@ pub(crate) fn activate(nav: &mut Navigation, item: usize) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn every_client_fits_the_home_settings_rows() {
-        for provider in Provider::ALL {
-            assert!(
-                provider.client().settings().len() <= HOME_SETTINGS,
-                "{} needs a taller Home project panel",
-                provider.name()
-            );
-        }
-    }
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
@@ -657,27 +628,30 @@ mod form_regressions {
             use super::super::provider::Provider;
             assert_eq!(nav.ux.startup_focus, 0);
             assert_eq!(nav.key(key(KeyCode::Right), 24), Action::None);
-            // Codex: Approval (6) and Files (5) sit between Assistant and Start.
+            // Mode (6) and Folders (5) sit between Provider and Start.
             nav.key(key(KeyCode::Up), 24);
             assert_eq!(nav.ux.startup_focus, 6);
             assert_eq!(
                 nav.key(key(KeyCode::Right), 24),
-                Action::CycleLaunch(1, true)
+                Action::CycleLaunch(0, true)
             );
             assert_eq!(
                 nav.key(key(KeyCode::Left), 24),
-                Action::CycleLaunch(1, false)
-            );
-            nav.key(key(KeyCode::Up), 24);
-            assert_eq!(nav.ux.startup_focus, 5);
-            assert_eq!(
-                nav.key(key(KeyCode::Char('l')), 24),
-                Action::CycleLaunch(0, true)
+                Action::CycleLaunch(0, false)
             );
             assert_eq!(
                 nav.key(key(KeyCode::Enter), 24),
                 Action::CycleLaunch(0, true)
             );
+            nav.key(key(KeyCode::Up), 24);
+            assert_eq!(nav.ux.startup_focus, 5);
+            assert_eq!(nav.key(key(KeyCode::Char('l')), 24), Action::None);
+            assert_eq!(nav.key(key(KeyCode::Enter), 24), Action::None);
+            assert!(
+                nav.ux.setup.form.is_some(),
+                "Enter on Folders opens the form"
+            );
+            nav.close_form();
             nav.key(key(KeyCode::Up), 24);
             assert_eq!(nav.ux.startup_focus, 1);
             assert_eq!(
@@ -698,19 +672,20 @@ mod form_regressions {
                 nav.key(key(KeyCode::Tab), 24);
                 assert_eq!(nav.ux.startup_focus, expected);
             }
-            // Claude has a single permission row.
+            // Every provider has the same rows.
             nav.provider = Provider::Claude;
             nav.ux.startup_focus = 1;
             nav.key(key(KeyCode::Down), 24);
-            assert_eq!(nav.ux.startup_focus, 5);
+            nav.key(key(KeyCode::Down), 24);
+            assert_eq!(nav.ux.startup_focus, 6);
             assert_eq!(
                 nav.key(key(KeyCode::Right), 24),
-                Action::CycleLaunch(2, true)
+                Action::CycleLaunch(0, true)
             );
             nav.key(key(KeyCode::Down), 24);
             assert_eq!(nav.ux.startup_focus, 0);
             nav.key(key(KeyCode::BackTab), 24);
-            assert_eq!(nav.ux.startup_focus, 5);
+            assert_eq!(nav.ux.startup_focus, 6);
         }
     }
     #[test]
@@ -752,23 +727,24 @@ mod form_regressions {
             nav.vim = vim;
             nav.ux.startup_focus = 3;
             nav.open_settings();
-            for _ in 0..3 {
+            // Five shared launch settings, then Controls (5) and Apply.
+            for _ in 0..5 {
                 nav.key(key(KeyCode::Tab), 24);
             }
-            assert_eq!(nav.key(key(KeyCode::Enter), 24), Action::CycleSetting(3));
+            assert_eq!(nav.key(key(KeyCode::Enter), 24), Action::CycleSetting(5));
             assert_eq!(nav.vim, vim);
             assert_eq!(
                 nav.key(key(KeyCode::Char('h')), 24),
-                Action::CycleSettingBack(3)
+                Action::CycleSettingBack(5)
             );
             assert_eq!(
                 nav.key(key(KeyCode::Char('l')), 24),
-                Action::CycleSetting(3)
+                Action::CycleSetting(5)
             );
             nav.key(key(KeyCode::Char('k')), 24);
-            assert_eq!(nav.ux.setup.settings, Some(2));
+            assert_eq!(nav.ux.setup.settings, Some(4));
             nav.key(key(KeyCode::Char('j')), 24);
-            assert_eq!(nav.ux.setup.settings, Some(3));
+            assert_eq!(nav.ux.setup.settings, Some(5));
             nav.key(key(KeyCode::Tab), 24);
             assert_eq!(nav.key(key(KeyCode::Right), 24), Action::None);
             assert_eq!(nav.key(key(KeyCode::Left), 24), Action::None);

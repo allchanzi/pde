@@ -925,12 +925,12 @@ fn startup_project_form_scrollable_help_and_stop_keep_host_session_consistent() 
     ui.until("Workspace / Home");
     // Tab reaches the project field; the form handles text instead of the provider.
     ui.keys(b"\t\r");
-    ui.until("Existing project directory:");
+    ui.until("Project directory, then extra folders");
     ui.keys(&vec![0x7f; ui.cwd.to_string_lossy().len()]);
     ui.keys(b"/no/such/fleetui-project\r");
     ui.until("Could not open the directory");
     ui.keys(b"\x1b");
-    ui.until_absent("Existing project directory:");
+    ui.until_absent("Project directory, then extra folders");
     assert!(!ui.parser.screen().contents().contains("Factory menu"));
     ui.until("Workspace / Home");
     // Use the primary start button directly.
@@ -1142,7 +1142,7 @@ fn contextual_help_at_80_columns_preserves_project_form_and_settings() {
         .unwrap();
     ui.parser.screen_mut().set_size(24, 80);
     ui.keys(b"\x1bejjjjjj\r"); // Change project
-    ui.until("Existing project directory:");
+    ui.until("Project directory, then extra folders");
     ui.keys(&vec![0x7f; ui.cwd.to_string_lossy().len()]);
     ui.keys(b"/tmp/unfinished-project");
     ui.until("/tmp/unfinished-project");
@@ -1154,7 +1154,7 @@ fn contextual_help_at_80_columns_preserves_project_form_and_settings() {
     ui.until("/tmp/unfinished-project");
     assert!(!ui.parser.screen().contents().contains("DO_NOT_EDIT_FORM"));
     ui.keys(b"\x1b");
-    ui.until_absent("Existing project directory:");
+    ui.until_absent("Project directory, then extra folders");
     ui.keys(b"\x1be");
     ui.until_absent("Factory menu");
     ui.keys(b"\x1bejjjjj\r"); // Session settings
@@ -1165,9 +1165,9 @@ fn contextual_help_at_80_columns_preserves_project_form_and_settings() {
     ui.until("Navigation and input");
     ui.keys(b"\x1b");
     ui.until_absent("Help · scrollable");
-    ui.until("Codex files");
+    ui.until("File edits");
     ui.keys(b"\x1b");
-    ui.until_absent("Codex files");
+    ui.until_absent("File edits");
     ui.keys(b"\x1be");
     ui.until_absent("Factory menu");
     ui.keys(b"\r");
@@ -1242,12 +1242,12 @@ fn settings_apply_and_discard_are_consistent_across_profiles_and_permissions_loc
     for profile in ["direct", "vim"] {
         let mut ui = UiHarness::with_profile(profile);
         ui.until("Workspace / Home");
-        ui.keys(b"\t\t\r"); // Start -> Change project -> Settings in visual order.
+        ui.keys(b"\t\t\r"); // Start -> Change folders -> Settings in visual order.
         ui.until("Session settings · draft");
         assert!(!ui.parser.screen().contents().contains("Factory menu"));
         ui.keys(b"\r");
-        ui.until("‹ workspace-write ›");
-        ui.keys(b"\t\t\t\r");
+        ui.until("‹ auto ›");
+        ui.keys(b"\t\t\t\t\t\r");
         let proposed = if profile == "direct" {
             "‹ Vim ›"
         } else {
@@ -1258,14 +1258,14 @@ fn settings_apply_and_discard_are_consistent_across_profiles_and_permissions_loc
         ui.until_absent("Session settings · draft");
         ui.until("❯ ⚙ Session settings");
         ui.keys(b"\r");
-        ui.until("‹ read-only ›");
+        ui.until("‹ manual ›");
         ui.until(if profile == "direct" {
             "‹ direct input ›"
         } else {
             "‹ Vim ›"
         });
-        // Commit permission and profile together. Neither changes before Apply.
-        ui.keys(b"\r\t\t\t\r\t");
+        // Commit mode and profile together. Neither changes before Apply.
+        ui.keys(b"\r\t\t\t\t\t\r\t");
         ui.until("❯ [ Apply ]");
         ui.keys(b"\r");
         ui.until_absent("Session settings · draft");
@@ -1278,17 +1278,17 @@ fn settings_apply_and_discard_are_consistent_across_profiles_and_permissions_loc
         }
         ui.until("FAKE_READY");
         assert_eq!(ui.journal()["config"]["vim"], now_vim);
-        assert_eq!(ui.journal()["config"]["codex_sandbox"], "workspace-write");
+        assert_eq!(ui.journal()["config"]["mode"], "auto");
         ui.keys(b"\x1bejjjjj\r"); // Session settings
         ui.until("Session settings · draft");
         ui.until("[locked: New session required]");
         ui.keys(b"\r");
         ui.until("Permissions are fixed");
         ui.keys(b"\x1b");
-        ui.until_absent("Codex files");
+        ui.until_absent("File edits");
         ui.keys(b"\x1be");
         ui.until_absent("Factory menu");
-        assert_eq!(ui.journal()["config"]["codex_sandbox"], "workspace-write");
+        assert_eq!(ui.journal()["config"]["mode"], "auto");
         quit_direct(&mut ui);
     }
 }
@@ -1301,7 +1301,7 @@ fn project_path_errors_preserve_mid_field_cursor_and_help_in_both_profiles() {
         fs::create_dir(&target).unwrap();
         ui.until("Workspace / Home");
         ui.keys(b"\x1b[B\r");
-        ui.until("Existing project directory:");
+        ui.until("Project directory, then extra folders");
         ui.until(&format!("{}▏", ui.cwd.display()));
         if profile == "vim" {
             ui.keys(b"i");
@@ -1331,9 +1331,9 @@ fn project_path_errors_preserve_mid_field_cursor_and_help_in_both_profiles() {
         ui.keys(b"\x1b[3~");
         ui.until("t▏arget-project");
         ui.keys(if profile == "vim" { b"\r\r" } else { b"\r" });
-        ui.until_absent("Existing project directory:");
+        ui.until_absent("Project directory, then extra folders");
         assert!(!ui.parser.screen().contents().contains("Factory menu"));
-        ui.until("❯ ▣ Change project");
+        ui.until("❯ ▣ Change folders");
         ui.keys(b"\x1b[A\r");
         if profile == "vim" {
             ui.keys(b"i");
@@ -1380,7 +1380,7 @@ fn short_startup_scrolls_to_focus_and_tiny_terminal_blocks_start() {
         ui.keys(b"\x1b[<0;5;5M");
         ui.until("Session settings · draft");
         ui.keys(b"\x1b");
-        ui.until_absent("Codex files");
+        ui.until_absent("File edits");
         ui.until("❯ ⚙ Session settings");
         assert!(!ui.parser.screen().contents().contains("Factory menu"));
         ui.keys(b"\x1b[A\x1b[A");
@@ -1478,10 +1478,10 @@ fn observation_listener_failure_keeps_session_interactive_with_inventory() {
 fn home_panel_numbers_focus_panels_in_both_profiles() {
     for profile in ["direct", "vim"] {
         let mut ui = UiHarness::with_profile(profile);
-        ui.until("[1] Current project");
+        ui.until("[1] Agent");
         ui.until("[2] Actions");
         ui.keys(b"1");
-        ui.until("❯ Assistant");
+        ui.until("❯ Provider");
         ui.keys(b"2");
         ui.until("❯ ▶ Start assistant");
     }
@@ -1491,16 +1491,18 @@ fn home_panel_numbers_focus_panels_in_both_profiles() {
 fn home_shows_and_cycles_the_assistants_launch_settings() {
     for profile in ["direct", "vim"] {
         let mut ui = UiHarness::with_profile(profile);
-        ui.until("Files");
-        ui.until("Approval");
-        ui.until("‹ read-only ›");
-        ui.keys(b"1j");
-        ui.until("❯ Files");
+        ui.until("Provider");
+        ui.until("Folders");
+        ui.until("‹ manual ›");
+        ui.keys(b"1jj");
+        ui.until("❯ Mode");
         ui.keys(b"l");
-        ui.until("‹ workspace-write ›");
-        ui.keys(b"h");
-        ui.until("‹ read-only ›");
-        ui.keys(b"jj");
+        ui.until("‹ auto ›");
+        ui.keys(b"l");
+        ui.until("policies in Session settings");
+        ui.keys(b"hh");
+        ui.until("‹ manual ›");
+        ui.keys(b"j");
         ui.until("❯ ▶ Start assistant");
     }
 }

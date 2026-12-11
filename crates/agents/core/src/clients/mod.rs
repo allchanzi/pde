@@ -65,18 +65,42 @@ impl Provider {
 /// Each client's CLI version, or why it is unavailable, indexed by `Provider::index`.
 pub type Versions = [std::result::Result<String, String>; Provider::ALL.len()];
 
-/// One launch option of a client, such as Codex's sandbox. Its first option is the default.
+/// One launch option shared by every client; each client maps it to its own
+/// CLI flags in `argv`. Its first option is the default.
 pub struct Setting {
     /// Key in the saved configuration and the journal.
     pub key: &'static str,
     pub flag: &'static str,
     pub metavar: &'static str,
-    /// Short label on Home.
-    pub label: &'static str,
-    /// Label in the settings form, where every client's settings are listed.
+    /// Label on Home and in the settings form.
     pub title: &'static str,
     pub options: &'static [&'static str],
 }
+
+const POLICY: &[&str] = &["ask", "allow", "deny"];
+const fn policy(key: &'static str, flag: &'static str, title: &'static str) -> Setting {
+    Setting {
+        key,
+        flag,
+        metavar: "POLICY",
+        title,
+        options: POLICY,
+    }
+}
+/// `mode` first; the capability policies after it apply only in `custom` mode.
+const SETTINGS: &[Setting] = &[
+    Setting {
+        key: "mode",
+        flag: "--mode",
+        metavar: "MODE",
+        title: "Mode",
+        options: &["manual", "auto", "custom"],
+    },
+    policy("files", "--files", "File edits"),
+    policy("bash", "--bash", "Bash commands"),
+    policy("network", "--network", "Network"),
+    policy("mcp", "--mcp", "MCP tools"),
+];
 
 /// An MCP server a client is configured with.
 pub struct McpServer {
@@ -101,8 +125,7 @@ pub trait Client: Sync {
     fn name(&self) -> &'static str;
     /// Short name, in narrow columns ("Claude").
     fn short_name(&self) -> &'static str;
-    fn settings(&self) -> &'static [Setting];
-    /// Warning shown under the settings form.
+    /// What this client cannot enforce of the shared settings, shown under the settings form.
     fn settings_note(&self) -> Option<&'static str> {
         None
     }
@@ -142,24 +165,29 @@ impl Provider {
     }
 }
 
-/// Every client's settings, in form order.
-pub fn all_settings() -> impl Iterator<Item = (Provider, &'static Setting)> {
-    Provider::ALL
-        .into_iter()
-        .flat_map(|p| p.client().settings().iter().map(move |s| (p, s)))
-}
-/// Index of `key` among `all_settings()`.
-pub fn setting_index(key: &str) -> Option<usize> {
-    all_settings().position(|(_, s)| s.key == key)
+/// The launch settings, in form order.
+pub fn all_settings() -> impl Iterator<Item = &'static Setting> {
+    SETTINGS.iter()
 }
 pub fn setting(index: usize) -> Option<&'static Setting> {
-    all_settings().nth(index).map(|(_, s)| s)
+    SETTINGS.get(index)
 }
 pub fn setting_count() -> usize {
-    all_settings().count()
+    SETTINGS.len()
 }
 pub fn find_setting(key: &str) -> Option<&'static Setting> {
-    all_settings().map(|(_, s)| s).find(|s| s.key == key)
+    SETTINGS.iter().find(|s| s.key == key)
+}
+/// Capabilities (`files`, `bash`, `network`, `mcp`) set to `policy` in `custom` mode.
+pub fn custom<'a>(
+    launch: &'a LaunchParameters,
+    policy: &'a str,
+) -> impl Iterator<Item = &'static str> + 'a {
+    let custom = launch.setting("mode") == "custom";
+    SETTINGS[1..]
+        .iter()
+        .map(|s| s.key)
+        .filter(move |key| custom && launch.setting(key) == policy)
 }
 
 // Helpers for client modules.
@@ -278,8 +306,8 @@ mod tests {
             );
             assert_eq!(provider.step(true).step(false), provider);
         }
-        let keys: Vec<_> = all_settings().map(|(_, s)| s.key).collect();
-        for (index, (_, setting)) in all_settings().enumerate() {
+        let keys: Vec<_> = all_settings().map(|s| s.key).collect();
+        for (index, setting) in all_settings().enumerate() {
             assert!(!setting.options.is_empty(), "{} has options", setting.key);
             assert_eq!(keys.iter().position(|k| *k == setting.key), Some(index));
             assert!(setting.flag.starts_with("--"));

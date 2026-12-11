@@ -271,7 +271,12 @@ pub(super) fn run(
                 }
             }
             nav.has_session = session.is_some();
-            nav.project_path = config.launch.cwd.to_string_lossy().into_owned();
+            // shortcut: folders are comma-separated, so a path with a comma cannot be added.
+            nav.project_path = std::iter::once(&config.launch.cwd)
+                .chain(&config.launch.folders)
+                .map(|f| f.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(", ");
             if nav.ux.setup.settings.is_some() && nav.ux.setup.settings_draft.is_none() {
                 nav.ux.setup.settings_draft = Some(config.clone());
             }
@@ -565,7 +570,6 @@ pub(super) fn run(
                     mouse.column,
                     mouse.row,
                     nav.ux.startup_focus,
-                    nav.provider,
                     nav.ux.recent.len(),
                 )
             {
@@ -1219,12 +1223,22 @@ pub(super) fn run(
                         message =
                             "To change the project, end the current session and select New session.".into();
                     } else {
-                        match crate::features::session_setup::project_directory(
-                            &config.launch.cwd,
-                            &path,
-                        ) {
-                            Ok(path) => {
-                                config.launch.cwd = path;
+                        // The project first, then extra folders; all relative to the current project.
+                        let folders: crate::Result<Vec<_>> = path
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|folder| !folder.is_empty())
+                            .map(|folder| {
+                                crate::features::session_setup::project_directory(
+                                    &config.launch.cwd,
+                                    folder,
+                                )
+                            })
+                            .collect();
+                        match folders {
+                            Ok(mut folders) if !folders.is_empty() => {
+                                config.launch.cwd = folders.remove(0);
+                                config.launch.folders = folders;
                                 preview = Some(observation::Observation::new(
                                     &config.launch,
                                     versions[config.launch.provider.unwrap_or_default().index()]
