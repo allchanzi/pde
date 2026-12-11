@@ -89,8 +89,9 @@ pub(crate) fn render_forms(
         let rect = modal(area, 76, (settings + notes.len() + 8) as u16);
         text_area = Some(ratatui::widgets::Block::bordered().inner(rect));
         frame.render_widget(Clear, rect);
+        let custom = config.launch.setting("mode") == "custom";
         let rows: Vec<(&str, &str)> = crate::clients::all_settings()
-            .map(|(_, s)| (s.title, config.launch.setting(s.key)))
+            .map(|s| (s.title, config.launch.setting(s.key)))
             .chain([(
                 texts::SETTINGS_CONTROLS,
                 if config.ui.vim {
@@ -109,22 +110,28 @@ pub(crate) fn render_forms(
             .enumerate()
             .map(|(index, (label, value))| {
                 let locked = index < settings && has_session;
+                // Setting 0 is the mode; the policies after it count only in custom mode.
+                let unused = (1..settings).contains(&index) && !custom;
                 let selected = index == field;
                 let mut spans = vec![
                     Span::raw(if selected { "❯ " } else { "  " }),
                     Span::raw(format!("{label:<24}")),
                     Span::styled(
                         format!("‹ {value} ›"),
-                        if locked {
+                        if locked || unused {
                             Style::new().fg(theme.subtle)
                         } else {
                             Style::new().fg(theme.green)
                         },
                     ),
                 ];
-                if locked {
+                if locked || unused {
                     spans.push(Span::styled(
-                        texts::SETTINGS_LOCKED,
+                        if locked {
+                            texts::SETTINGS_LOCKED
+                        } else {
+                            texts::SETTINGS_CUSTOM_ONLY
+                        },
                         Style::new().fg(theme.subtle),
                     ));
                 }

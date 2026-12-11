@@ -62,29 +62,62 @@ mod tests {
                 .position(|a| a == flag)
                 .map(|i| args[i + 1].clone())
         };
-        let codex = parse(&[
-            "--provider",
-            "codex",
-            "--codex-sandbox",
-            "workspace-write",
-            "--codex-approval",
-            "never",
-        ])
-        .unwrap();
-        let args = Provider::Codex.argv(&codex.launch, "id");
-        assert_eq!(pair(&args, "--sandbox").unwrap(), "workspace-write");
-        assert_eq!(pair(&args, "--ask-for-approval").unwrap(), "never");
-        let defaults = Provider::Codex.argv(&parse(&[]).unwrap().launch, "id");
-        assert_eq!(pair(&defaults, "--sandbox").unwrap(), "read-only");
-        assert_eq!(pair(&defaults, "--ask-for-approval").unwrap(), "on-request");
+        // Manual (the default) asks for everything.
+        let manual = parse(&[]).unwrap().launch;
+        let codex = Provider::Codex.argv(&manual, "id");
+        assert_eq!(pair(&codex, "--sandbox").unwrap(), "read-only");
+        assert_eq!(pair(&codex, "--ask-for-approval").unwrap(), "on-request");
+        let claude = Provider::Claude.argv(&manual, "id");
+        assert_eq!(pair(&claude, "--permission-mode").unwrap(), "manual");
+        assert_eq!(pair(&claude, "--session-id").unwrap(), "id");
+        assert!(pair(&claude, "--allowedTools").is_none());
 
-        let claude = parse(&["--provider", "claude", "--claude-permission-mode", "plan"]).unwrap();
-        let args = Provider::Claude.argv(&claude.launch, "id");
-        assert_eq!(pair(&args, "--permission-mode").unwrap(), "plan");
-        assert_eq!(pair(&args, "--session-id").unwrap(), "id");
+        // Auto uses each client's own auto mode; folders reach both.
+        let auto = parse(&["--mode", "auto", "--add-dir", "/tmp"])
+            .unwrap()
+            .launch;
+        let codex = Provider::Codex.argv(&auto, "id");
+        assert!(codex.contains(&OsString::from("--approve-for-me")));
+        assert!(pair(&codex, "--sandbox").is_none());
+        assert_eq!(pair(&codex, "--add-dir").unwrap(), "/tmp");
+        let claude = Provider::Claude.argv(&auto, "id");
+        assert_eq!(pair(&claude, "--permission-mode").unwrap(), "auto");
+        assert_eq!(pair(&claude, "--add-dir").unwrap(), "/tmp");
 
-        let error = parse(&["--provider", "claude", "--codex-sandbox", "read-only"]).unwrap_err();
-        assert_eq!(error.to_string(), "Codex options require --provider codex");
-        assert!(parse(&["--claude-permission-mode", "plan"]).is_err());
+        // Custom capabilities; they are ignored outside custom mode.
+        let custom = |mode| {
+            parse(&[
+                "--mode",
+                mode,
+                "--files",
+                "allow",
+                "--bash",
+                "deny",
+                "--network",
+                "allow",
+                "--mcp",
+                "deny",
+            ])
+            .unwrap()
+            .launch
+        };
+        let claude = Provider::Claude.argv(&custom("custom"), "id");
+        assert_eq!(pair(&claude, "--permission-mode").unwrap(), "manual");
+        assert_eq!(
+            pair(&claude, "--allowedTools").unwrap(),
+            "Edit,Write,NotebookEdit,WebFetch,WebSearch"
+        );
+        assert_eq!(pair(&claude, "--disallowedTools").unwrap(), "Bash");
+        assert!(claude.contains(&OsString::from("--strict-mcp-config")));
+        let codex = Provider::Codex.argv(&custom("custom"), "id");
+        assert_eq!(pair(&codex, "--sandbox").unwrap(), "workspace-write");
+        assert_eq!(pair(&codex, "--ask-for-approval").unwrap(), "never");
+        assert!(codex.contains(&OsString::from("--search")));
+        let claude = Provider::Claude.argv(&custom("manual"), "id");
+        assert!(pair(&claude, "--allowedTools").is_none());
+        assert!(!claude.contains(&OsString::from("--strict-mcp-config")));
+
+        assert!(parse(&["--mode", "plan"]).is_err());
+        assert!(parse(&["--add-dir", "/nonexistent-factory-dir"]).is_err());
     }
 }

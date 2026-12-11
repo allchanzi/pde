@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::{
     provider::Provider,
-    ux::{Controls, HOME_SETTINGS, LAUNCH_FOCUS, MENU, SESSION_FOCUS},
+    ux::{Controls, FOLDERS_FOCUS, MENU, MODE_FOCUS, SESSION_FOCUS},
 };
 use crate::features::agent_session::Recent;
 use crate::presentation::texts;
@@ -103,7 +103,7 @@ fn home_layout(width: u16, sessions: usize) -> panels::Arrangement {
 }
 /// Selectable row of each focus id (Start, Assistant, Project, Settings, Check CLI,
 /// Design workflow, launch settings, recent sessions) in virtual (unscrolled) coordinates.
-fn startup_targets(width: u16, provider: Provider, sessions: usize) -> Vec<(usize, Rect)> {
+fn startup_targets(width: u16, sessions: usize) -> Vec<(usize, Rect)> {
     let layout = home_layout(width, sessions);
     let (p, a, r) = (layout.rects[0], layout.rects[1], layout.rects[2]);
     let row = |panel: Rect, line: u16| {
@@ -122,19 +122,13 @@ fn startup_targets(width: u16, provider: Provider, sessions: usize) -> Vec<(usiz
         (4, row(a, 3)),
         (7, row(a, 4)),
     ];
-    let settings = provider.client().settings().len().min(HOME_SETTINGS);
-    targets.extend((0..settings).map(|i| (LAUNCH_FOCUS + i, row(p, 3 + i as u16))));
+    targets.extend([(FOLDERS_FOCUS, row(p, 3)), (MODE_FOCUS, row(p, 4))]);
     targets.extend((0..sessions).map(|i| (SESSION_FOCUS + i, row(r, i as u16))));
     targets
 }
-fn startup_offset(
-    size: ratatui::layout::Size,
-    focus: usize,
-    provider: Provider,
-    sessions: usize,
-) -> usize {
+fn startup_offset(size: ratatui::layout::Size, focus: usize, sessions: usize) -> usize {
     let work = size.height.saturating_sub(2).max(1);
-    let targets = startup_targets(size.width, provider, sessions);
+    let targets = startup_targets(size.width, sessions);
     let row = targets
         .iter()
         .find(|(id, _)| *id == focus)
@@ -278,16 +272,13 @@ fn home_buffer(
         }
         item(id, spans)
     };
-    // The chosen assistant's launch settings are editable right here (h/l).
-    let setting = |id: usize, label: &'static str, value: &str| {
-        item(
-            id,
-            vec![
-                Span::styled(format!("{label:<13}"), dim),
-                Span::raw(format!("‹ {value} ›")),
-            ],
-        )
-    };
+    let folders = std::iter::once(&config.launch.cwd)
+        .chain(&config.launch.folders)
+        .map(|f| f.file_name().unwrap_or(f.as_os_str()).to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let folders = cut_end(&folders, (project_inner.width as usize).saturating_sub(16));
+    let mode = config.launch.setting("mode");
     let mut project_lines = vec![
         Line::from(vec![
             Span::raw("  "),
@@ -297,18 +288,34 @@ fn home_buffer(
         item(
             1,
             vec![
-                Span::styled(format!("{:<13}", texts::HOME_ASSISTANT), dim),
+                Span::styled(format!("{:<13}", texts::HOME_PROVIDER), dim),
                 Span::raw(format!("‹ {assistant} ›")),
             ],
         ),
+        item(
+            FOLDERS_FOCUS,
+            vec![
+                Span::styled(format!("{:<13}", texts::HOME_FOLDERS), dim),
+                Span::raw(folders),
+            ],
+        ),
+        // The mode is editable right here (h/l); custom policies live in Settings.
+        item(
+            MODE_FOCUS,
+            vec![
+                Span::styled(format!("{:<13}", texts::HOME_MODE), dim),
+                Span::raw(format!("‹ {mode} ›")),
+                Span::styled(
+                    if mode == "custom" {
+                        texts::HOME_MODE_CUSTOM
+                    } else {
+                        ""
+                    },
+                    dim,
+                ),
+            ],
+        ),
     ];
-    // Every client gets the same rows, so the panel keeps its height.
-    for index in 0..HOME_SETTINGS {
-        project_lines.push(match provider.client().settings().get(index) {
-            Some(s) => setting(LAUNCH_FOCUS + index, s.label, config.launch.setting(s.key)),
-            None => Line::raw(""),
-        });
-    }
     project_lines.push(Line::from(vec![
         Span::raw("  "),
         Span::styled(format!("{:<13}", texts::HOME_CLI_STATUS), dim),
@@ -475,7 +482,6 @@ pub(crate) fn draw(
         let offset = startup_offset(
             area.as_size(),
             controls.startup_focus,
-            provider,
             controls.recent.len(),
         ) as u16;
         home_layout(work.width, controls.recent.len()).blit(
@@ -636,14 +642,13 @@ pub(crate) fn startup_item_at(
     column: u16,
     row: u16,
     focus: usize,
-    provider: Provider,
     sessions: usize,
 ) -> Option<usize> {
     if startup_too_small(size) || column >= size.width || row >= size.height.saturating_sub(2) {
         return None;
     }
-    let vy = row + startup_offset(size, focus, provider, sessions) as u16;
-    startup_targets(size.width, provider, sessions)
+    let vy = row + startup_offset(size, focus, sessions) as u16;
+    startup_targets(size.width, sessions)
         .into_iter()
         .find(|(_, r)| column >= r.x && column < r.right() && vy == r.y)
         .map(|(id, _)| id)
@@ -853,7 +858,7 @@ mod form_ui_regressions {
                     saved
                 },
             ];
-            for focus in super::super::super::ux::startup_order(Provider::Codex, recent.len()) {
+            for focus in super::super::super::ux::startup_order(recent.len()) {
                 let mut state = Controls::default();
                 state.startup_focus = focus;
                 state.recent = recent.clone();
@@ -892,7 +897,6 @@ mod form_ui_regressions {
                         column + 1,
                         row,
                         focus,
-                        Provider::Codex,
                         recent.len()
                     ),
                     Some(focus)
@@ -904,8 +908,9 @@ mod form_ui_regressions {
                 assert!(!output.contains("Model:"));
                 if height >= 24 {
                     assert!(output.contains("Check CLI availability"));
-                    assert!(output.contains("Change project"));
-                    assert!(output.contains("Assistant"));
+                    assert!(output.contains("Change folders"));
+                    assert!(output.contains("Provider"));
+                    assert!(output.contains("Mode"));
                     assert!(output.contains("Start assistant"));
                     assert!(output.contains("Session settings"));
                     assert!(output.contains("Recent sessions"));

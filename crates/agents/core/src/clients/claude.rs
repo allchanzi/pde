@@ -1,5 +1,5 @@
 //! Anthropic Claude Code CLI.
-use super::{Client, Conversation, McpServer, Provider, Setting};
+use super::{Client, Conversation, McpServer, Provider};
 use crate::{Result, contracts::config::LaunchParameters};
 use serde_json::{Value, json};
 use std::{
@@ -10,14 +10,23 @@ use std::{
 
 pub struct Claude;
 
-const SETTINGS: &[Setting] = &[Setting {
-    key: "claude_permission",
-    flag: "--claude-permission-mode",
-    metavar: "MODE",
-    label: "Permission",
-    title: "Claude permission mode",
-    options: &["manual", "plan", "acceptEdits", "dontAsk"],
-}];
+/// Claude tools behind each custom-mode capability.
+fn tools(capability: &str, cwd: &Path) -> Vec<String> {
+    match capability {
+        "files" => vec!["Edit".into(), "Write".into(), "NotebookEdit".into()],
+        "bash" => vec!["Bash".into()],
+        "network" => vec!["WebFetch".into(), "WebSearch".into()],
+        // shortcut: only servers declared in Claude's JSON configs; plugin and
+        // claude.ai servers still ask. Upgrade if Claude gets an all-MCP rule.
+        "mcp" => Claude
+            .mcp_servers(cwd, &AtomicBool::new(false))
+            .0
+            .into_iter()
+            .map(|s| format!("mcp__{}", s.name))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
 
 impl Client for Claude {
     fn id(&self) -> &'static str {
@@ -29,17 +38,36 @@ impl Client for Claude {
     fn short_name(&self) -> &'static str {
         "Claude"
     }
-    fn settings(&self) -> &'static [Setting] {
-        SETTINGS
-    }
     fn settings_note(&self) -> Option<&'static str> {
-        Some("Claude permission modes do not sandbox every tool.")
+        Some("Claude does not sandbox its tools; MCP allow covers servers in its JSON configs.")
     }
     fn argv(&self, launch: &LaunchParameters, id: &str) -> Vec<OsString> {
-        let mut args: Vec<OsString> = vec![
-            "--permission-mode".into(),
-            launch.setting("claude_permission").into(),
-        ];
+        let mode = if launch.setting("mode") == "auto" {
+            "auto"
+        } else {
+            "manual"
+        };
+        let mut args: Vec<OsString> = vec!["--permission-mode".into(), mode.into()];
+        for folder in &launch.folders {
+            args.extend(["--add-dir".into(), folder.into()]);
+        }
+        let list = |policy| -> Vec<String> {
+            super::custom(launch, policy)
+                .flat_map(|c| tools(c, &launch.cwd))
+                .collect()
+        };
+        let allowed = list("allow");
+        if !allowed.is_empty() {
+            args.extend(["--allowedTools".into(), allowed.join(",").into()]);
+        }
+        let denied = list("deny");
+        if !denied.is_empty() {
+            args.extend(["--disallowedTools".into(), denied.join(",").into()]);
+        }
+        // Denied MCP also loads no server, including plugin and claude.ai ones.
+        if super::custom(launch, "deny").any(|c| c == "mcp") {
+            args.push("--strict-mcp-config".into());
+        }
         if let Some(model) = &launch.model {
             args.extend(["--model".into(), model.into()]);
         }

@@ -10,7 +10,10 @@ pub struct JournalConfig {
     pub model: Option<String>,
     pub prompt: Option<String>,
     pub resume: Option<String>,
-    /// Client launch settings by key (`codex_sandbox`, ...), stored as top-level fields.
+    // Not part of the legacy layout: written only when set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<PathBuf>,
+    /// Launch settings by key (`mode`, ...), stored as top-level fields.
     #[serde(flatten, deserialize_with = "read_settings")]
     pub settings: BTreeMap<String, String>,
     #[serde(default)]
@@ -38,7 +41,9 @@ pub struct LaunchParameters {
     pub model: Option<String>,
     pub prompt: Option<String>,
     pub resume: Option<String>,
-    /// Client launch settings by key; see `LaunchParameters::setting`.
+    /// Directories besides `cwd` the agent may use (`--add-dir`).
+    pub folders: Vec<PathBuf>,
+    /// Launch settings by key; see `LaunchParameters::setting`.
     pub settings: BTreeMap<String, String>,
 }
 impl LaunchParameters {
@@ -98,6 +103,7 @@ impl From<JournalConfig> for Config {
                 model: config.model,
                 prompt: config.prompt,
                 resume: config.resume,
+                folders: config.folders,
                 settings: config.settings,
             },
             ui: UiSettings {
@@ -128,6 +134,7 @@ impl From<&Config> for JournalConfig {
             model: launch.model,
             prompt: launch.prompt,
             resume: launch.resume,
+            folders: launch.folders,
             settings: launch.settings,
             vim: ui.vim,
             vim_window_prefix: ui.vim_window_prefix,

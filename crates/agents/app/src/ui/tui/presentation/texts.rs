@@ -13,10 +13,11 @@ pub(crate) fn fill(template: &str, values: &[(&str, &dyn std::fmt::Display)]) ->
 
 pub(crate) const USAGE: &str = r"factory — M0 agent terminal (Linux)
 Usage: factory [--cwd DIR] [--provider {providers}] [--model MODEL]
+  --add-dir DIR                  Extra folder the agent may use (repeatable)
   --prompt TEXT                  Optional initial prompt; otherwise type in agent CLI
 {client_options}  --resume ID                    Resume provider conversation in a NEW process
   --workflow                     Not supported until M1
-Provider permissions are separate.
+--files, --bash, --network and --mcp apply only with --mode custom.
 {client_notes}Input: direct by default; text, Tab, Esc, Ctrl+c go to the assistant.
        Alt+e opens Actions, Alt+i help, Alt+m map, Alt+y text selection in the active pane.
        --keymap direct|vim       Input profile (vim is default)
@@ -183,15 +184,18 @@ pub(crate) const RECENT_INTERRUPTED: &str = "Interrupted";
 pub(crate) const RECENT_STOPPED: &str = "Stopped";
 pub(crate) const HOME_BRAND: &str = "FLEETUI";
 pub(crate) const HOME_SUBTITLE: &str = " Workspace / Home";
-pub(crate) const HOME_PROJECT: &str = "Current project";
+pub(crate) const HOME_PROJECT: &str = "Agent";
 pub(crate) const HOME_ACTIONS: &str = "Actions";
 pub(crate) const HOME_SESSIONS: &str = "Recent sessions";
 pub(crate) const CLI_AVAILABLE: &str = "Available";
 pub(crate) const CLI_UNAVAILABLE: &str = "Unavailable";
-pub(crate) const HOME_ASSISTANT: &str = "Assistant";
+pub(crate) const HOME_PROVIDER: &str = "Provider";
+pub(crate) const HOME_FOLDERS: &str = "Folders";
+pub(crate) const HOME_MODE: &str = "Mode";
+pub(crate) const HOME_MODE_CUSTOM: &str = "  policies in Session settings";
 pub(crate) const HOME_CLI_STATUS: &str = "CLI status";
 pub(crate) const HOME_START: &str = "Start assistant";
-pub(crate) const HOME_CHANGE_PROJECT: &str = "Change project";
+pub(crate) const HOME_CHANGE_PROJECT: &str = "Change folders";
 pub(crate) const HOME_SETTINGS_ACTION: &str = "Session settings";
 pub(crate) const HOME_CHECK_CLI: &str = "Check CLI availability";
 pub(crate) const HOME_WORKFLOW: &str = "Design workflow";
@@ -222,9 +226,10 @@ pub(crate) const CONFIRM_DETACH_KEY: &str =
 pub(crate) const CONFIRM_TITLE: &str = " Confirmation ";
 pub(crate) const MENU_NO_MATCH: &str = "No matching action";
 
-// Change project form.
-pub(crate) const PROJECT_FORM_TITLE: &str = " Change project ";
-pub(crate) const PROJECT_FORM_LABEL: &str = "Existing project directory:";
+// Folders form: the project, then extra folders.
+pub(crate) const PROJECT_FORM_TITLE: &str = " Folders ";
+pub(crate) const PROJECT_FORM_LABEL: &str =
+    "Project directory, then extra folders, separated by commas:";
 pub(crate) const PROJECT_FORM_INSERT: &str =
     "INSERT · Enter/Ctrl+c finishes editing · Esc discards\n←/→ Home/End Delete edit the path";
 pub(crate) const PROJECT_FORM_NORMAL: &str =
@@ -232,12 +237,13 @@ pub(crate) const PROJECT_FORM_NORMAL: &str =
 pub(crate) const PROJECT_FORM_DIRECT: &str =
     "[Enter] Apply · [Esc] Discard\n←/→ Home/End Delete edit the path";
 
-// Session settings form; each client adds its own setting rows and note.
+// Session settings form: the shared launch settings, then each client's note.
 pub(crate) const SETTINGS_TITLE: &str = " Session settings · draft ";
 pub(crate) const SETTINGS_CONTROLS: &str = "Controls";
 pub(crate) const PROFILE_VIM: &str = "Vim";
 pub(crate) const PROFILE_DIRECT: &str = "direct input";
 pub(crate) const SETTINGS_LOCKED: &str = "  [locked: New session required]";
+pub(crate) const SETTINGS_CUSTOM_ONLY: &str = "  [used in custom mode]";
 pub(crate) const SETTINGS_APPLY: &str = "[ Apply ]";
 pub(crate) const SETTINGS_KEYS: &str =
     "j/k or ↑/↓: select · h/l or ←/→: change option · Enter: Apply · Esc: discard";

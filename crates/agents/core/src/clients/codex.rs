@@ -1,5 +1,5 @@
 //! OpenAI Codex CLI.
-use super::{Client, Conversation, McpServer, Provider, Setting};
+use super::{Client, Conversation, McpServer, Provider};
 use crate::{Result, contracts::config::LaunchParameters};
 use serde_json::Value;
 use std::{
@@ -18,25 +18,6 @@ use std::{
 
 pub struct Codex;
 
-const SETTINGS: &[Setting] = &[
-    Setting {
-        key: "codex_sandbox",
-        flag: "--codex-sandbox",
-        metavar: "MODE",
-        label: "Files",
-        title: "Codex files",
-        options: &["read-only", "workspace-write"],
-    },
-    Setting {
-        key: "codex_approval",
-        flag: "--codex-approval",
-        metavar: "POLICY",
-        label: "Approval",
-        title: "Codex approval",
-        options: &["on-request", "never"],
-    },
-];
-
 impl Client for Codex {
     fn id(&self) -> &'static str {
         "codex"
@@ -47,17 +28,50 @@ impl Client for Codex {
     fn short_name(&self) -> &'static str {
         "Codex"
     }
-    fn settings(&self) -> &'static [Setting] {
-        SETTINGS
+    fn settings_note(&self) -> Option<&'static str> {
+        Some("Codex runs Bash and MCP inside its sandbox: they follow File edits and Network.")
     }
     fn argv(&self, launch: &LaunchParameters, _id: &str) -> Vec<OsString> {
-        let mut args: Vec<OsString> = vec![
-            "--no-daemon".into(),
-            "--sandbox".into(),
-            launch.setting("codex_sandbox").into(),
-            "--ask-for-approval".into(),
-            launch.setting("codex_approval").into(),
-        ];
+        let mut args: Vec<OsString> = vec!["--no-daemon".into()];
+        let allowed: Vec<_> = super::custom(launch, "allow").collect();
+        match launch.setting("mode") {
+            "auto" => args.push("--approve-for-me".into()),
+            "custom" => {
+                let sandbox = if allowed.contains(&"files") {
+                    "workspace-write"
+                } else {
+                    "read-only"
+                };
+                // Escalation prompts only when something is set to ask.
+                let approval = if super::custom(launch, "ask").next().is_some() {
+                    "on-request"
+                } else {
+                    "never"
+                };
+                args.extend([
+                    "--sandbox".into(),
+                    sandbox.into(),
+                    "--ask-for-approval".into(),
+                    approval.into(),
+                ]);
+                if allowed.contains(&"network") {
+                    args.extend([
+                        "--search".into(),
+                        "-c".into(),
+                        "sandbox_workspace_write.network_access=true".into(),
+                    ]);
+                }
+            }
+            _ => args.extend([
+                "--sandbox".into(),
+                "read-only".into(),
+                "--ask-for-approval".into(),
+                "on-request".into(),
+            ]),
+        }
+        for folder in &launch.folders {
+            args.extend(["--add-dir".into(), folder.into()]);
+        }
         if let Some(model) = &launch.model {
             args.extend(["--model".into(), model.into()]);
         }

@@ -10,7 +10,7 @@ pub(crate) fn help() -> String {
     };
     let ids: Vec<_> = Provider::ALL.iter().map(|p| p.program()).collect();
     let options: String = all_settings()
-        .map(|(_, s)| {
+        .map(|s| {
             let choices = match s.options {
                 [only] => format!("{only} (default)"),
                 [first, middle @ .., last] => {
