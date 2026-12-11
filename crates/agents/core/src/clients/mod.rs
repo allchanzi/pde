@@ -5,6 +5,7 @@
 //! To remove one, do the reverse.
 pub mod capture;
 mod claude;
+pub use claude::release_background;
 mod claude_jobs;
 mod codex;
 mod codex_jobs;

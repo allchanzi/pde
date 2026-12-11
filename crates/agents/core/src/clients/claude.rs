@@ -193,3 +193,62 @@ fn conversation(path: &Path) -> Option<Conversation> {
         title: custom.or(ai).or(first),
     })
 }
+
+/// Claude refuses `--resume` while a background session (`claude --bg`) still
+/// holds the conversation. Stop an idle holder so the resume opens it here; a
+/// busy one keeps working and the user is told how to reach it instead.
+pub fn release_background(conversation: &str) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let Ok(out) = Command::new("claude")
+        .args(["agents", "--json"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Ok(());
+    };
+    match background_holder(&out.stdout, conversation) {
+        Some((id, true)) => Err(format!(
+            "Conversation is busy in background session {id}; wait or run `claude attach {id}`."
+        )
+        .into()),
+        Some((id, false)) => {
+            Command::new("claude")
+                .args(["stop", &id])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()?;
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
+/// Short id and busy flag of the background session holding `conversation`.
+fn background_holder(json: &[u8], conversation: &str) -> Option<(String, bool)> {
+    let sessions: Vec<Value> = serde_json::from_slice(json).ok()?;
+    sessions.iter().find_map(|s| {
+        let held = s["kind"] == "background"
+            && (s["sessionId"] == conversation || s["id"] == conversation);
+        held.then(|| Some((s["id"].as_str()?.to_owned(), s["status"] == "busy")))?
+    })
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::background_holder;
+
+    #[test]
+    fn finds_the_background_holder_and_whether_it_is_busy() {
+        let json = br#"[
+            {"id":"aa","kind":"background","sessionId":"aa-1","status":"idle"},
+            {"kind":"interactive","sessionId":"bb-1","status":"busy"},
+            {"id":"cc","kind":"background","sessionId":"cc-1","status":"busy"}
+        ]"#;
+        assert_eq!(background_holder(json, "aa-1"), Some(("aa".into(), false)));
+        assert_eq!(background_holder(json, "cc"), Some(("cc".into(), true)));
+        assert_eq!(background_holder(json, "bb-1"), None);
+        assert_eq!(background_holder(b"not json", "aa-1"), None);
+    }
+}
