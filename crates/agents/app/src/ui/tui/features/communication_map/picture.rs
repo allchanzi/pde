@@ -1,0 +1,256 @@
+//! The map as one picture, for terminals that speak a graphics protocol
+//! (Kitty, Sixel, iTerm2). Other terminals keep the text cards.
+use layout::{
+    backends::svg::SVGWriter,
+    core::{
+        base::Orientation,
+        color::Color as Hex,
+        geometry::{Point, get_size_for_str, pad_shape_scalar},
+        style::{LineStyleKind, StyleAttr},
+    },
+    std_shapes::shapes::{Arrow, Element, LineEndKind, ShapeKind},
+    topo::layout::VisualGraph,
+};
+use ratatui::{layout::Rect, style::Color};
+use ratatui_image::{
+    Resize,
+    picker::{Picker, ProtocolType},
+    protocol::Protocol,
+};
+use resvg::{tiny_skia, usvg};
+use std::{sync::OnceLock, time::Instant};
+
+static PICKER: OnceLock<Option<Picker>> = OnceLock::new();
+const FONT: usize = 18;
+
+/// Ask the terminal once which graphics protocol it speaks. It reads the
+/// reply from stdin, so it must run before the event loop reads input.
+pub(crate) fn detect() {
+    PICKER.get_or_init(|| {
+        Picker::from_query_stdio()
+            .ok()
+            .filter(|p| p.protocol_type() != ProtocolType::Halfblocks)
+    });
+}
+pub(super) fn available() -> bool {
+    matches!(PICKER.get(), Some(Some(_)))
+}
+
+pub(super) struct Card {
+    pub id: String,
+    pub label: String,
+    pub color: Color,
+    pub selected: bool,
+}
+pub(super) struct Link {
+    pub from: String,
+    pub to: String,
+    pub label: String,
+    pub color: Color,
+    pub dashed: bool,
+}
+pub(super) struct Picture {
+    /// What was drawn; a different key means the picture is stale.
+    pub key: String,
+    pub built: Instant,
+    pub protocol: Protocol,
+    /// Cards in cells, relative to the picture's top-left corner.
+    pub hits: Vec<(String, Rect)>,
+}
+
+fn hex(color: Color) -> Hex {
+    match color {
+        Color::Rgb(r, g, b) => Hex::new(u32::from_be_bytes([r, g, b, 0xff])),
+        _ => Hex::new(0x9399b2ff),
+    }
+}
+fn web(color: Color) -> String {
+    match color {
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        _ => "#9399b2".into(),
+    }
+}
+
+/// Lay the graph out left to right and return its SVG with each card's box.
+pub(super) fn svg(
+    cards: &[Card],
+    links: &[Link],
+    surface: Color,
+    text: Color,
+) -> (String, Vec<(String, Point, Point)>) {
+    let mut graph = VisualGraph::new(Orientation::LeftToRight);
+    let handles = cards
+        .iter()
+        .map(|card| {
+            let look = StyleAttr::new(
+                hex(card.color),
+                if card.selected { 4 } else { 2 },
+                Some(hex(surface)),
+                8,
+                FONT,
+            );
+            let size = pad_shape_scalar(get_size_for_str(&card.label, FONT), 10.);
+            let element = Element::create(
+                ShapeKind::new_box(&card.label),
+                look,
+                Orientation::LeftToRight,
+                size,
+            );
+            (card.id.clone(), graph.add_node(element))
+        })
+        .collect::<Vec<_>>();
+    for link in links {
+        let find = |id: &str| handles.iter().find(|(h, _)| h == id).map(|(_, h)| *h);
+        let (Some(from), Some(to)) = (find(&link.from), find(&link.to)) else {
+            continue;
+        };
+        let look = StyleAttr::new(hex(link.color), 2, None, 0, FONT - 2);
+        let style = if link.dashed {
+            LineStyleKind::Dashed
+        } else {
+            LineStyleKind::Normal
+        };
+        let arrow = Arrow::new(
+            LineEndKind::None,
+            LineEndKind::Arrow,
+            style,
+            &link.label,
+            &look,
+            &None,
+            &None,
+        );
+        graph.add_edge(arrow, from, to);
+    }
+    let mut writer = SVGWriter::new();
+    graph.do_it(false, false, false, &mut writer);
+    let boxes = handles
+        .iter()
+        .map(|(id, handle)| {
+            let (top_left, bottom_right) = graph.pos(*handle).bbox(false);
+            (id.clone(), top_left, bottom_right)
+        })
+        .collect();
+    // layout-rs hardcodes black serif text; follow the theme instead.
+    let svg = writer.finalize().replace(
+        "font-family: Times, serif;",
+        &format!("font-family: monospace; fill: {};", web(text)),
+    );
+    (svg, boxes)
+}
+
+/// System fonts, loaded once on first use.
+fn fonts() -> &'static usvg::FontdbResolver {
+    static FONTS: OnceLock<usvg::FontdbResolver> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        usvg::FontdbResolver::new(|| {
+            let mut db = usvg::fontdb::Database::new();
+            db.load_system_fonts();
+            // fontdb maps `monospace` to Courier New, which Linux rarely has.
+            let family = db
+                .faces()
+                .find(|face| face.monospaced)
+                .and_then(|face| face.families.first())
+                .map(|(name, _)| name.clone());
+            if let Some(family) = family {
+                db.set_monospace_family(family);
+            }
+            db
+        })
+    })
+}
+
+/// Render the graph to fit `area` (in cells). `None` when the terminal has no
+/// graphics protocol or the SVG cannot be drawn.
+pub(super) fn build(
+    key: String,
+    cards: &[Card],
+    links: &[Link],
+    area: Rect,
+    colors: (Color, Color, Color),
+) -> Option<Picture> {
+    let picker = PICKER.get()?.as_ref()?;
+    let (base, surface, text) = colors;
+    let (svg, boxes) = svg(cards, links, surface, text);
+    let resolvers = usvg::Resolvers {
+        font: fonts(),
+        ..Default::default()
+    };
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &resolvers).ok()?;
+    let font = picker.font_size();
+    let (cell_w, cell_h) = (f32::from(font.width), f32::from(font.height));
+    let (width, height) = (
+        f32::from(area.width) * cell_w,
+        f32::from(area.height) * cell_h,
+    );
+    let size = tree.size();
+    // Never blow a small graph up past 1.5×; it would look pixelated.
+    let scale = (width / size.width()).min(height / size.height()).min(1.5);
+    let (dx, dy) = (
+        (width - size.width() * scale) / 2.,
+        (height - size.height() * scale) / 2.,
+    );
+    let mut pixmap = tiny_skia::Pixmap::new(width as u32, height as u32)?;
+    if let Color::Rgb(r, g, b) = base {
+        pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
+    }
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_row(scale, 0., 0., scale, dx, dy),
+        &mut pixmap.as_mut(),
+    );
+    let image = image::RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take())?;
+    let protocol = picker
+        .new_protocol(image.into(), area.as_size(), Resize::Fit(None))
+        .ok()?;
+    let cell =
+        |px: f64, extent: f32, offset: f32| ((px as f32 * scale + offset) / extent).max(0.) as u16;
+    let hits = boxes
+        .into_iter()
+        .map(|(id, top_left, bottom_right)| {
+            let (x, y) = (cell(top_left.x, cell_w, dx), cell(top_left.y, cell_h, dy));
+            let right = cell(bottom_right.x, cell_w, dx).max(x + 1);
+            let bottom = cell(bottom_right.y, cell_h, dy).max(y + 1);
+            (id, Rect::new(x, y, right - x, bottom - y))
+        })
+        .collect();
+    Some(Picture {
+        key,
+        built: Instant::now(),
+        protocol,
+        hits,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_places_every_card_and_themes_the_text() {
+        let card = |id: &str| Card {
+            id: id.into(),
+            label: format!("[A] {id}"),
+            color: Color::Rgb(1, 2, 3),
+            selected: id == "a",
+        };
+        let link = |from: &str, to: &str| Link {
+            from: from.into(),
+            to: to.into(),
+            label: "A2A 1".into(),
+            color: Color::Rgb(4, 5, 6),
+            dashed: false,
+        };
+        let (svg, boxes) = svg(
+            &[card("a"), card("b"), card("c")],
+            &[link("a", "b"), link("a", "c"), link("a", "missing")],
+            Color::Rgb(7, 8, 9),
+            Color::Rgb(205, 214, 244),
+        );
+        assert_eq!(boxes.len(), 3);
+        // Left to right: the source sits left of both targets.
+        let x = |id: &str| boxes.iter().find(|(b, _, _)| b == id).unwrap().1.x;
+        assert!(x("a") < x("b") && x("a") < x("c"));
+        assert!(svg.contains("fill: #cdd6f4") && !svg.contains("Times"));
+        assert!(usvg::Tree::from_str(&svg, &usvg::Options::default(), &Default::default()).is_ok());
+    }
+}

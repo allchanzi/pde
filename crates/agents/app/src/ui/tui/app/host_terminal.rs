@@ -11,6 +11,7 @@ impl HostTerminal {
             EnableMouseCapture,
             crossterm::event::EnableFocusChange
         )?;
+        crate::features::communication_map::detect_graphics();
         Ok(guard)
     }
     pub(super) fn restore() {
