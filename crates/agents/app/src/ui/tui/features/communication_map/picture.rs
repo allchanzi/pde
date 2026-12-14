@@ -35,6 +35,11 @@ const FONT: usize = 18;
 /// reply from stdin, so it must run before the event loop reads input.
 pub(crate) fn detect() {
     PICKER.get_or_init(|| {
+        // Zellij answers the query itself (Sixel) whatever terminal is behind
+        // it, so the picture never shows; keep the text cards there.
+        if std::env::var_os("ZELLIJ_SESSION_NAME").is_some() {
+            return None;
+        }
         Picker::from_query_stdio()
             .ok()
             .filter(|p| p.protocol_type() != ProtocolType::Halfblocks)
