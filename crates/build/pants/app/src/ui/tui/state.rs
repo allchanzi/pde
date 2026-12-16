@@ -6,8 +6,6 @@ use crate::ui::tui::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-const HELP: &str = "Space menu • ? help • Tab/Shift+Tab switch panels • Ctrl+h/j/k/l move focus • 1..5 jump • q quit";
-
 pub struct AppState {
     pub active_panel: Panel,
     pub version_panel: VersionPanel,
@@ -31,10 +29,6 @@ impl AppState {
                 .iter()
                 .map(|target| (target.address_path(), target.is_test)),
         );
-    }
-
-    pub fn help() -> &'static str {
-        HELP
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Effect {
@@ -77,11 +71,12 @@ impl AppState {
         }
     }
 
+    /// The frame shape and the footer show focus, so no message is needed.
     pub fn set_active_panel(&mut self, panel: Panel) -> Effect {
         self.active_panel = panel;
         self.version_panel.active(panel == Panel::Version);
         self.target_panel.sync_selection();
-        Effect::Message(format!("Focus: {}", panel.title()))
+        Effect::None
     }
 
     fn move_focus_by_key(&mut self, key: KeyCode) -> Effect {

@@ -57,17 +57,31 @@ pantsui goal lint src::          # mutating goals (fmt, tailor, …) need --yes
 | `h` / `l` | In the tree, collapse or go to parent / expand; in Version, previous / next section; elsewhere, the panel beside it |
 | `1`, then `l` | Dependencies of the selection in the tree; it follows the selection while open, and `R` reloads |
 | `1`, then `h` | Sub-projects: the folders holding the targets, with target and test counts |
-| `r` (also `t`) | Run tests under the selection |
+| `r` in Source Tree or Details | Run tests under the selection |
 | `o`, `enter` in Runs | Full output of a target's last run or the selected run |
-| `/` | Filter targets with smartcase; `enter` applies, `esc` restores |
+| `v` in Source Tree | Cycle target views |
+| `/` | Filter targets with smartcase from any panel; folders with matches open, `enter` applies, `esc` restores |
+| `esc` | Clear an applied filter, then dismiss the message |
 | `a`, `T` | Find affected tests, run them |
-| `A`, `R`, `v` | Run all visible tests, refresh targets, cycle views |
+| `A`, `R` | Run all visible tests (always asks), refresh targets |
 | `enter` in Goals | Run the selected goal; mutating goals ask first |
 | `space`, `?` | Action menu, help for the focused panel |
 | `ctrl-c` | Cancel what is open or pending; it does not quit |
 | `q` | Quit; asks while runs are active |
 
-Set `TUI_FOOTER_PLAIN=1` for fonts without Powerline glyphs.
+A run of more than 20 test targets, or of the repository root `::`, opens a
+confirmation that names the scope and the count. It ignores keys for 250 ms so a
+held key cannot answer it; `y` runs, `n` or `esc` cancels.
+
+The footer always shows the keys of the focused panel; messages fade after 4 s,
+errors stay until `esc`. The layout appears at once and shows `Loading…` while
+Pants starts.
+
+Changed keys: `t` no longer runs tests (use `r`, or `space r t`), and `space t`
+is gone (use `space r t`). `r` and `v` act only in the panels named above.
+
+Set `TUI_FOOTER_PLAIN=1` for fonts without Powerline glyphs, and `NO_COLOR=1` for
+no colour; focus and status stay readable through border shape and glyphs.
 
 ## Goals as actions
 

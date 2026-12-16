@@ -1,15 +1,26 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph, Wrap},
 };
+use tuikit::{Role, Status, Theme};
 
 use crate::ui::tui::{
     app::{App, OutputView},
     entities::Panel,
     features::target::ui as target_ui,
+    shared::ui::{cursor, fit_left, spinner, status_span},
 };
+
+fn style(role: Role) -> Style {
+    Theme::get().style(role)
+}
+
+fn heading() -> Style {
+    style(Role::Text).add_modifier(Modifier::BOLD)
+}
 
 struct UiLayout {
     version_area: Rect,
@@ -30,6 +41,8 @@ fn main_layout(area: Rect, active: Panel) -> UiLayout {
     };
     let rects = panels::Flow::new([vec![22, 18, 60], vec![60, 40]])
         .wide_from(100)
+        // Narrow terminals give the focused panel most of the rows.
+        .focus_boost(4)
         .layout(area, Some(focus));
     UiLayout {
         version_area: rects[0],
@@ -51,7 +64,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, app: &App) {
     };
     app.text_area.set(Block::bordered().inner(focused));
 
-    let version = app.state.version_panel.clone_with_theme(&app.theme);
+    let version = app.state.version_panel.clone();
     let (version_max, version_rows) = version.scroll_range(ui_layout.version_area);
     app.version_max.set(version_max);
     if app.state.active_panel == Panel::Version {
@@ -68,7 +81,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, app: &App) {
         ui_layout.file_tree_area,
         &app.state.target_panel,
         app.state.active_panel == Panel::FileExplorer,
-        &app.theme,
+        app.loading().then(|| app.tick()),
     );
     render_target_detail(frame, ui_layout.active_area, app);
     render_placeholder_panel(frame, ui_layout.runners_area, Panel::Runs, app);
@@ -79,12 +92,10 @@ fn render_target_detail(frame: &mut Frame<'_>, area: Rect, app: &App) {
     if focused {
         app.panel_rows.set(area.height.saturating_sub(2) as usize);
     }
-    let title = format!(
-        "[{}] Selected / {}",
-        Panel::Main.shortcut(),
-        Panel::Main.title()
-    );
-    let block: Block<'static> = app.theme.panel_block(title, focused);
+    let title = format!("[{}] {}", Panel::Main.shortcut(), Panel::Main.title());
+    let block = panels::frame(&title, focused, area.width, Theme::get());
+    // Specs are cut on the left so the file name stays; "T " takes two cells.
+    let room = usize::from(area.width.saturating_sub(4));
     let content = app
         .state
         .target_panel
@@ -99,7 +110,7 @@ fn render_target_detail(frame: &mut Frame<'_>, area: Rect, app: &App) {
                     } else {
                         "Directory"
                     },
-                    app.theme.title(),
+                    heading(),
                 )),
                 Line::from(row.path.clone()),
                 Line::from(""),
@@ -114,27 +125,27 @@ fn render_target_detail(frame: &mut Frame<'_>, area: Rect, app: &App) {
             {
                 lines.extend([
                     Line::from(vec![
-                        Span::styled("Status: ", app.theme.title()),
-                        Span::raw(format!("{:?}", target.cache_state)),
+                        Span::styled("Status: ", heading()),
+                        cache_span(target.cache_state),
                     ]),
                     Line::from(vec![
-                        Span::styled("Run: ", app.theme.title()),
-                        Span::raw(format!("{:?}", target.run_state)),
+                        Span::styled("Run: ", heading()),
+                        run_state_span(target.run_state),
                     ]),
                     Line::from(""),
                 ]);
             }
             lines.push(Line::from(Span::styled(
                 format!("Tests under selection ({})", tests.len()),
-                app.theme.title(),
+                heading(),
             )));
             if tests.is_empty() {
-                lines.push(Line::from(Span::styled("none", app.theme.muted())));
+                lines.push(Line::from(Span::styled("none", style(Role::Muted))));
             } else {
                 lines.extend(tests.into_iter().map(|test| {
                     Line::from(vec![
-                        Span::styled("T ", app.theme.kind()),
-                        Span::raw(test.spec.clone()),
+                        Span::styled("T ", style(Role::Primary)),
+                        Span::raw(fit_left(&test.spec, room)),
                     ])
                 }));
             }
@@ -146,26 +157,26 @@ fn render_target_detail(frame: &mut Frame<'_>, area: Rect, app: &App) {
                     } else {
                         format!("Affected tests ({})", app.affected_tests.len())
                     },
-                    app.theme.title(),
+                    heading(),
                 )),
             ]);
             if let Some(scope) = &app.affected_scope {
                 lines.push(Line::from(Span::styled(
                     format!("scope: {scope}"),
-                    app.theme.muted(),
+                    style(Role::Muted),
                 )));
             }
             if !app.affected_loading {
                 if app.affected_tests.is_empty() {
                     lines.push(Line::from(Span::styled(
                         "press [a] to find them",
-                        app.theme.muted(),
+                        style(Role::Muted),
                     )));
                 } else {
                     lines.extend(app.affected_tests.iter().map(|test| {
                         Line::from(vec![
-                            Span::styled("A ", app.theme.warning()),
-                            Span::raw(test.spec.clone()),
+                            Span::styled("A ", style(Role::Warning)),
+                            Span::raw(fit_left(&test.spec, room)),
                         ])
                     }));
                 }
@@ -174,35 +185,45 @@ fn render_target_detail(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 Line::from(""),
                 Line::from(Span::styled(
                     format!("Targets for selection ({})", targets.len()),
-                    app.theme.title(),
+                    heading(),
                 )),
             ]);
             if targets.is_empty() {
-                lines.push(Line::from(Span::styled("none", app.theme.muted())));
+                lines.push(Line::from(Span::styled("none", style(Role::Muted))));
             } else {
                 lines.extend(targets.into_iter().map(|target| {
                     Line::from(vec![
-                        Span::styled(if target.is_test { "T " } else { "• " }, app.theme.kind()),
-                        Span::raw(target.spec.clone()),
+                        Span::styled(
+                            if target.is_test { "T " } else { "• " },
+                            style(Role::Primary),
+                        ),
+                        Span::raw(fit_left(&target.spec, room)),
                     ])
                 }));
             }
             lines.extend([
                 Line::from(""),
-                Line::from(Span::styled("Actions", app.theme.title())),
-                Line::from("[r]un scoped • [a]ffected • [T] run affected"),
+                Line::from(Span::styled("Actions", heading())),
+                Line::from("[r]un tests • find [a]ffected • [T] run affected"),
             ]);
             lines
         })
         .unwrap_or_else(|| {
-            vec![
-                Line::from(Span::styled("No target selected", app.theme.warning())),
-                Line::from(""),
-                Line::from("Load Pants targets to inspect details here."),
-            ]
+            if app.loading() {
+                vec![Line::from(Span::styled(
+                    format!("{} Loading targets…", spinner(app.tick())),
+                    style(Role::Accent),
+                ))]
+            } else {
+                vec![
+                    Line::from(Span::styled("No target selected", style(Role::Warning))),
+                    Line::from(""),
+                    Line::from("Load Pants targets to inspect details here."),
+                ]
+            }
         });
 
-    let paragraph = Paragraph::new(content).wrap(Wrap { trim: true });
+    let paragraph = Paragraph::new(content).wrap(Wrap { trim: false });
     let max = paragraph
         .line_count(area.width.saturating_sub(2))
         .saturating_sub(area.height.saturating_sub(2) as usize);
@@ -216,41 +237,37 @@ fn render_placeholder_panel(frame: &mut Frame<'_>, area: Rect, panel: Panel, app
     if focused {
         app.panel_rows.set(area.height.saturating_sub(2) as usize);
     }
-    let title = match panel {
-        Panel::Mode => format!("[{}] Global / {}", panel.shortcut(), panel.title()),
-        Panel::FileExplorer => format!("[{}] Global / {}", panel.shortcut(), panel.title()),
-        Panel::Main => format!("[{}] Selected / {}", panel.shortcut(), panel.title()),
-        Panel::Runs => format!("[{}] Selected / {}", panel.shortcut(), panel.title()),
-        Panel::Version => format!("[{}] {}", panel.shortcut(), panel.title()),
-    };
-    let block: Block<'static> = app.theme.panel_block(title, focused);
+    let title = format!("[{}] {}", panel.shortcut(), panel.title());
+    let block = panels::frame(&title, focused, area.width, Theme::get());
+    let rows = area.height.saturating_sub(2) as usize;
+    // trim: false keeps the gutter of rows that are not the cursor.
     let widget = if panel == Panel::Runs {
-        Paragraph::new(runs_panel_lines(
-            app,
-            area.height.saturating_sub(2) as usize,
-        ))
-        .block(block)
-        .wrap(Wrap { trim: true })
+        Paragraph::new(runs_panel_lines(app, rows, focused))
+            .block(block)
+            .wrap(Wrap { trim: false })
     } else if panel == Panel::Mode {
-        Paragraph::new(goal_panel_lines(
-            app,
-            area.height.saturating_sub(2) as usize,
-        ))
-        .block(block)
-        .wrap(Wrap { trim: true })
+        Paragraph::new(goal_panel_lines(app, rows, focused))
+            .block(block)
+            .wrap(Wrap { trim: false })
     } else {
         Paragraph::new("").block(block)
     };
     frame.render_widget(widget, area);
 }
 
-fn goal_panel_lines(app: &App, height: usize) -> Vec<Line<'static>> {
+fn goal_panel_lines(app: &App, height: usize, focused: bool) -> Vec<Line<'static>> {
     use crate::ui::tui::features::goal::model::GoalKind;
 
+    if app.loading() {
+        return vec![Line::from(Span::styled(
+            format!("{} Loading goals…", spinner(app.tick())),
+            style(Role::Accent),
+        ))];
+    }
     if app.goals().is_empty() {
         return vec![Line::from(Span::styled(
             "No Pants goals discovered",
-            app.theme.warning(),
+            style(Role::Warning),
         ))];
     }
 
@@ -264,44 +281,46 @@ fn goal_panel_lines(app: &App, height: usize) -> Vec<Line<'static>> {
         .take(visible_goals)
         .map(|(index, goal)| {
             let kind = GoalKind::for_name(&goal.name);
-            Line::from(vec![
-                Span::styled(
-                    if index == app.goal_selected {
-                        "▶ "
-                    } else {
-                        "  "
-                    },
-                    if index == app.goal_selected {
-                        app.theme.value()
-                    } else {
-                        app.theme.muted()
-                    },
-                ),
-                Span::styled(goal.name.clone(), app.theme.title()),
-                Span::styled(format!(" [{}]", kind.label()), app.theme.muted()),
-            ])
+            let line = Line::from(vec![
+                Span::styled(goal.name.clone(), heading()),
+                Span::styled(format!(" [{}]", kind.label()), style(Role::Muted)),
+            ]);
+            with_cursor(line, index == app.goal_selected, focused)
         })
         .collect::<Vec<_>>();
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "[j/k] select • [Enter] run",
-        app.theme.muted(),
+        style(Role::Muted),
     )));
     lines
 }
 
 const RUN_PREVIEW_LINES: usize = 8;
 
-fn runs_panel_lines(app: &App, height: usize) -> Vec<Line<'static>> {
+/// The kit cursor: gutter marker plus row style, which differ when the pane is idle.
+fn with_cursor(line: Line<'static>, selected: bool, focused: bool) -> Line<'static> {
+    if !selected {
+        let mut spans = vec![Span::raw("  ")];
+        spans.extend(line.spans);
+        return Line::from(spans);
+    }
+    let (row, marker) = cursor(focused);
+    let mut spans = vec![Span::raw(marker)];
+    spans.extend(line.spans);
+    Line::from(spans).patch_style(row)
+}
+
+fn runs_panel_lines(app: &App, height: usize, focused: bool) -> Vec<Line<'static>> {
     let mut lines = vec![Line::from(Span::styled(
         format!(
             "Run history ({}) • [j/k] select • [Enter/o] output",
             app.run_history.len()
         ),
-        app.theme.help_title(),
+        style(Role::Accent),
     ))];
     let Some(selected) = app.selected_run_index() else {
-        lines.push(Line::from(Span::styled("No runs yet", app.theme.muted())));
+        lines.push(Line::from(Span::styled("No runs yet", style(Role::Muted))));
         return lines;
     };
 
@@ -310,37 +329,55 @@ fn runs_panel_lines(app: &App, height: usize) -> Vec<Line<'static>> {
     let rows = height.saturating_sub(1);
     let start = position.saturating_sub(rows.saturating_sub(RUN_PREVIEW_LINES + 1));
     for (index, run) in app.run_history.iter().enumerate().rev().skip(start) {
-        let (badge, style) = run_badge(run.status, app);
         let is_selected = index == selected;
-        lines.push(Line::from(vec![
-            Span::styled(if is_selected { "▶ " } else { "  " }, app.theme.value()),
-            Span::styled(format!("{badge} "), style),
+        let line = Line::from(vec![
+            run_badge(run.status),
+            Span::raw(" "),
             Span::raw(run.spec.clone()),
-        ]));
+        ]);
+        lines.push(with_cursor(line, is_selected, focused));
         if is_selected {
             // The end of the output is where a failure is reported.
             let output = run.output.lines().collect::<Vec<_>>();
             let tail = output.len().saturating_sub(RUN_PREVIEW_LINES);
             lines.extend(
-                output[tail..]
-                    .iter()
-                    .map(|line| Line::from(Span::styled(format!("    {line}"), app.theme.muted()))),
+                output[tail..].iter().map(|line| {
+                    Line::from(Span::styled(format!("    {line}"), style(Role::Muted)))
+                }),
             );
         }
     }
     lines
 }
 
-fn run_badge(
-    status: crate::ui::tui::features::run::model::RunStatus,
-    app: &App,
-) -> (&'static str, ratatui::style::Style) {
+/// `◐ running`, `✓ passed`, `✗ failed`: glyph and word, failure in the danger role.
+fn run_badge(status: crate::ui::tui::features::run::model::RunStatus) -> Span<'static> {
     use crate::ui::tui::features::run::model::RunStatus;
 
     match status {
-        RunStatus::Running => ("…", app.theme.warning()),
-        RunStatus::Passed => ("✓", app.theme.value()),
-        RunStatus::Failed => ("✗", app.theme.warning()),
+        RunStatus::Running => status_span(Status::Loading, "running"),
+        RunStatus::Passed => status_span(Status::Done, "passed"),
+        RunStatus::Failed => status_span(Status::Error, "failed"),
+    }
+}
+
+fn cache_span(state: crate::ui::tui::features::target::model::TargetCacheState) -> Span<'static> {
+    use crate::ui::tui::features::target::model::TargetCacheState;
+
+    match state {
+        TargetCacheState::Unknown => Span::styled("unknown", style(Role::Muted)),
+        TargetCacheState::CachedSuccess => status_span(Status::Done, "passed (cached)"),
+        TargetCacheState::CachedFailure => status_span(Status::Error, "failed (cached)"),
+        TargetCacheState::NeedsRun => status_span(Status::Idle, "not run"),
+    }
+}
+
+fn run_state_span(state: crate::ui::tui::features::target::model::TargetRunState) -> Span<'static> {
+    use crate::ui::tui::features::target::model::TargetRunState;
+
+    match state {
+        TargetRunState::Idle => Span::styled("idle", style(Role::Muted)),
+        TargetRunState::Running => status_span(Status::Loading, "running"),
     }
 }
 
@@ -366,8 +403,13 @@ pub fn render_output(frame: &mut Frame<'_>, area: Rect, app: &App, view: &Output
     let Some(run) = app.run_history.get(view.run) else {
         return;
     };
-    let (badge, _) = run_badge(run.status, app);
-    let block: Block<'static> = app.theme.panel_block(format!("{badge} {}", run.spec), true);
+    let badge = run_badge(run.status).content;
+    let block = panels::frame(
+        &format!("{badge} · {}", run.spec),
+        true,
+        area.width,
+        Theme::get(),
+    );
     let inner = block.inner(area);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
@@ -387,7 +429,7 @@ pub fn render_output(frame: &mut Frame<'_>, area: Rect, app: &App, view: &Output
             } else {
                 "No output was captured."
             },
-            app.theme.muted(),
+            style(Role::Muted),
         ))]
     } else {
         lines
@@ -404,71 +446,9 @@ pub fn render_output(frame: &mut Frame<'_>, area: Rect, app: &App, view: &Output
             (scroll + height).min(lines.len()),
             lines.len()
         ))
-        .style(app.theme.muted()),
+        .style(style(Role::Muted)),
         hint,
     );
-}
-
-pub fn help_lines(app: &App) -> Vec<Line<'static>> {
-    let row = |keys: &'static str, text: &'static str| {
-        Line::from(vec![
-            Span::styled(format!("{keys:<16}"), app.theme.title()),
-            Span::raw(text),
-        ])
-    };
-    let panel = app.state.active_panel;
-    let mut lines = vec![Line::from(Span::styled(
-        format!("{} shortcuts", panel.title()),
-        app.theme.help_title(),
-    ))];
-    lines.extend(match panel {
-        Panel::FileExplorer => vec![
-            row("[j/k]", "move"),
-            row("[h/l]", "collapse or parent / expand"),
-            row("[Enter]", "toggle folder"),
-            row("[r]un", "tests under the selection (also [t])"),
-            row("[o]utput", "last output of the selected target"),
-            row("[/]", "filter, smartcase; [Enter] applies, [Esc] cancels"),
-            row("[v]iew", "cycle target views"),
-        ],
-        Panel::Mode => vec![
-            row("[j/k]", "select goal"),
-            row("[Enter]", "run the selected goal; mutating goals ask first"),
-        ],
-        Panel::Main => vec![row("[j/k]", "scroll details")],
-        Panel::Runs => vec![
-            row("[j/k]", "select run, newest first"),
-            row("[Enter/o]", "full output of the selected run"),
-        ],
-        Panel::Version => vec![
-            row("[h/l]", "previous / next section"),
-            row("[j/k]", "scroll the section"),
-            row("Dependencies", "of the selection in [3]; [R] reloads"),
-            row("Sub-projects", "folders holding the targets, with counts"),
-            row("[Ctrl+l]", "leave for the panel on the right"),
-        ],
-    });
-    lines.extend([
-        Line::from(""),
-        Line::from(Span::styled("Everywhere", app.theme.help_title())),
-        row(
-            "Mouse drag",
-            "select active pane; [y/Ctrl+c] copy, [Esc] cancel",
-        ),
-        row("[Tab/S-Tab]", "next / previous panel"),
-        row("[1-5]", "jump to a panel"),
-        row("[Ctrl+h/j/k/l]", "focus the panel in that direction"),
-        row("[gg/G]", "first / last"),
-        row("[Ctrl+u/d]", "half page; [Ctrl+b/f] full page"),
-        row("[a]ffected", "find affected tests; [T] runs them"),
-        row("[A]", "run all visible tests"),
-        row("[R]", "refresh Pants targets"),
-        row("[Space]", "action menu"),
-        row("[?]", "this help; [Esc] closes"),
-        row("[Ctrl+c]", "cancel what is open or pending"),
-        row("[q]uit", "asks while runs are active"),
-    ]);
-    lines
 }
 
 pub fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {

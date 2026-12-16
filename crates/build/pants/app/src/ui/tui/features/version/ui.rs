@@ -1,14 +1,16 @@
 use super::data::SubProject;
-use crate::ui::tui::shared::ui::{TAB_JOINER, UiTheme};
+use crate::ui::tui::shared::ui::TAB_JOINER;
 use itertools::Itertools;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Rect},
+    style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Paragraph, Widget, Wrap},
+    widgets::{Block, BorderType, Paragraph, Widget, Wrap},
 };
 use std::collections::HashMap;
 use strum::{Display, EnumIter, IntoEnumIterator};
+use tuikit::{Role, Theme};
 
 const SHORTCUT_VALUE: u8 = 1;
 
@@ -51,7 +53,6 @@ pub struct VersionPanel {
     pub sub_projects: Vec<SubProject>,
     pub active_tab: SubTab,
     pub active: bool,
-    pub theme: UiTheme,
     pub scroll: usize,
     scope: Option<String>,
     /// Pants needs seconds per lookup, so going back to a selection must not repeat it.
@@ -65,23 +66,16 @@ impl VersionPanel {
         Self {
             // App bootstrap fills this through its repository-scoped PantsClient.
             // Keeping construction side-effect free also makes shell navigation testable.
-            version_string: String::from("unavailable"),
+            version_string: String::from("loading…"),
             sub_projects: Vec::new(),
             active_tab: SubTab::Version,
             active,
-            theme: UiTheme::default(),
             scroll: 0,
             scope: None,
             dependencies: HashMap::new(),
             in_flight: None,
             generation: 0,
         }
-    }
-
-    pub fn clone_with_theme(&self, theme: &UiTheme) -> Self {
-        let mut clone = self.clone();
-        clone.theme = theme.clone();
-        clone
     }
 
     pub fn next_tab(&mut self) {
@@ -137,27 +131,48 @@ impl VersionPanel {
         self.generation += 1;
     }
 
-    /// `[1] Version • Dependencies • Sub-projects`, with the open section highlighted.
-    fn header(&self) -> Line<'static> {
-        let tab_spans: Vec<Span<'static>> = SubTab::iter()
-            .map(|tab| {
-                if self.active_tab == tab {
-                    self.theme.active_span(tab.to_string())
-                } else {
-                    self.theme.inactive_span(tab.to_string())
-                }
-            })
-            .collect();
-        let mut spans = vec![self.theme.inactive_span(format!("[{SHORTCUT_VALUE}] "))];
-        spans.extend(Itertools::intersperse(
-            tab_spans.into_iter(),
-            self.theme.inactive_span(String::from(TAB_JOINER)),
-        ));
-        Line::from_iter(spans)
+    /// The kit frame titled `[1]`, then `Version • Dependencies • Sub-projects`
+    /// with the open section in bold and underlined, so it reads without colour.
+    fn block(&self, width: u16) -> Block<'static> {
+        let theme = Theme::get();
+        let open = theme
+            .style(Role::Accent)
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        let tabs = SubTab::iter().map(|tab| {
+            let style = if self.active_tab == tab {
+                open
+            } else {
+                theme.style(Role::Muted)
+            };
+            Span::styled(tab.to_string(), style)
+        });
+        let joiner = Span::styled(TAB_JOINER, theme.style(Role::Muted));
+        // Same shape and marker as `panels::frame`, but one title line, so the
+        // sections can carry their own styles.
+        let (border, role) = if self.active {
+            (BorderType::Rounded, Role::Accent)
+        } else {
+            (BorderType::Plain, Role::Muted)
+        };
+        let number = panels::frame_title(&format!("[{SHORTCUT_VALUE}]"), self.active, width, theme);
+        let mut spans = vec![Span::styled(
+            number,
+            theme.style(role).add_modifier(Modifier::BOLD),
+        )];
+        spans.extend(Itertools::intersperse(tabs, joiner));
+        spans.push(Span::raw(" "));
+        Block::bordered()
+            .border_type(border)
+            .border_style(theme.style(role))
+            .title(Line::from(spans))
+    }
+
+    fn muted(&self) -> Style {
+        Theme::get().style(Role::Muted)
     }
 
     fn dependency_lines(&self) -> Vec<Line<'static>> {
-        let muted = |text: String| Line::from(Span::styled(text, self.theme.muted()));
+        let muted = |text: String| Line::from(Span::styled(text, self.muted()));
         let Some(scope) = &self.scope else {
             return vec![muted(String::from(
                 "Select a target or folder in [3] to see its dependencies.",
@@ -168,7 +183,7 @@ impl VersionPanel {
             Some(Err(error)) => {
                 let mut lines = vec![Line::from(Span::styled(
                     format!("Could not load {scope} • [R] refresh"),
-                    self.theme.warning(),
+                    Theme::get().style(Role::Warning),
                 ))];
                 lines.extend(error.lines().map(|line| Line::from(line.to_string())));
                 lines
@@ -180,11 +195,8 @@ impl VersionPanel {
                     "direct"
                 };
                 let mut lines = vec![Line::from(vec![
-                    Span::styled(scope.clone(), self.theme.kind()),
-                    Span::styled(
-                        format!(" • {} {relation}", addresses.len()),
-                        self.theme.muted(),
-                    ),
+                    Span::styled(scope.clone(), Theme::get().style(Role::Primary)),
+                    Span::styled(format!(" • {} {relation}", addresses.len()), self.muted()),
                 ])];
                 if addresses.is_empty() {
                     lines.push(muted(String::from("No dependencies.")));
@@ -197,22 +209,19 @@ impl VersionPanel {
 
     fn sub_project_lines(&self) -> Vec<Line<'static>> {
         if self.sub_projects.is_empty() {
-            return vec![Line::from(Span::styled(
-                "No targets loaded.",
-                self.theme.muted(),
-            ))];
+            return vec![Line::from(Span::styled("No targets loaded.", self.muted()))];
         }
         let mut lines = vec![Line::from(Span::styled(
             "targets  tests  folder",
-            self.theme.muted(),
+            self.muted(),
         ))];
         lines.extend(self.sub_projects.iter().map(|project| {
             Line::from(vec![
                 Span::styled(
                     format!("{:>7}  {:>5}  ", project.targets, project.tests),
-                    self.theme.muted(),
+                    self.muted(),
                 ),
-                Span::styled(project.path.clone(), self.theme.value()),
+                Span::styled(project.path.clone(), Theme::get().style(Role::Success)),
             ])
         }));
         lines
@@ -221,9 +230,12 @@ impl VersionPanel {
     fn body(&self) -> Paragraph<'static> {
         let lines = match self.active_tab {
             SubTab::Version => vec![Line::from(vec![
-                Span::styled("pants version:", self.theme.kind()),
+                Span::styled("pants version:", Theme::get().style(Role::Primary)),
                 Span::raw(" "),
-                Span::styled(self.version_string.trim().to_string(), self.theme.value()),
+                Span::styled(
+                    self.version_string.trim().to_string(),
+                    Theme::get().style(Role::Success),
+                ),
             ])],
             SubTab::Dependencies => self.dependency_lines(),
             SubTab::SubProjects => self.sub_project_lines(),
@@ -244,10 +256,7 @@ impl VersionPanel {
 
     /// Rows the body can scroll, and its visible height, for a panel drawn in `area`.
     pub fn scroll_range(&self, area: Rect) -> (usize, usize) {
-        let inner = self
-            .theme
-            .panel_block_line(self.header(), self.active)
-            .inner(area);
+        let inner = self.block(area.width).inner(area);
         let (body, _) = self.split(inner);
         let height = usize::from(body.height);
         (
@@ -263,7 +272,7 @@ impl VersionPanel {
 
 impl Widget for VersionPanel {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let block = self.theme.panel_block_line(self.header(), self.active);
+        let block = self.block(area.width);
         let (body, hint) = self.split(block.inner(area));
         block.render(area, buf);
 
@@ -276,7 +285,7 @@ impl Widget for VersionPanel {
             } else {
                 "[h/l] section • [j/k] scroll"
             };
-            Paragraph::new(Span::styled(text, self.theme.muted())).render(hint, buf);
+            Paragraph::new(Span::styled(text, self.muted())).render(hint, buf);
         }
     }
 }
@@ -304,7 +313,7 @@ mod tests {
     fn title_has_the_number_once_and_at_the_start() {
         let text = screen(&VersionPanel::new(true));
         assert!(
-            text.starts_with("┌[1] Version • Dependencies • Sub-projects"),
+            text.starts_with("╭ ▸ [1] Version • Dependencies • Sub-projects"),
             "{text}"
         );
         assert_eq!(text.matches("[1]").count(), 1, "{text}");

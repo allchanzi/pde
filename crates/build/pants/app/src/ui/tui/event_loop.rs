@@ -70,7 +70,7 @@ fn event_loop(terminal: &mut AppTerminal, mut app: App) -> AppResult<()> {
         if let Some(effect) = next_effect(&mut app, &mut selection)? {
             match effect {
                 Effect::Quit => return Ok(()),
-                Effect::None | Effect::Message(_) | Effect::ToggleHelp => {}
+                Effect::None | Effect::ToggleHelp => {}
                 Effect::RunInteractive { goal, specs } => {
                     restore_terminal(terminal)?;
                     let success = app.execute_interactive_goal(&goal, &specs);
@@ -126,9 +126,9 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &App) {
         app.help_popup.render(
             frame,
             main,
-            " [?] Help ",
-            ui::help_lines(app),
-            app.theme.focused_border(),
+            " [?] Help · [Esc/q/?] close ",
+            crate::ui::tui::leader::help_lines_for(app),
+            tuikit::Theme::get().style(tuikit::Role::Accent),
         );
     }
     if app.show_help {
@@ -136,5 +136,8 @@ fn render(frame: &mut ratatui::Frame<'_>, app: &App) {
     }
     if let Some(view) = &app.output_view {
         ui::render_output(frame, ui::centered_rect(92, 92, frame.area()), app, view);
+    }
+    if let Some(dialog) = app.confirm_dialog() {
+        dialog.render(frame, main, tuikit::Theme::get());
     }
 }
