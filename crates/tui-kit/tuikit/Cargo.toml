@@ -8,3 +8,4 @@ rust-version.workspace = true
 [dependencies]
 ratatui = { workspace = true, features = ["crossterm", "unstable-rendered-line-info"] }
 crossterm.workspace = true
+rustline.workspace = true

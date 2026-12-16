@@ -1,9 +1,19 @@
 //! Interaction pieces shared by the terminal apps, so that the same key means the
 //! same thing everywhere. Application actions stay in the applications.
+mod confirm;
+mod keys;
 mod picker;
 mod selection;
+mod status;
+mod theme;
+pub use confirm::Confirm;
+pub use keys::{Binding, PINNED, help_lines, hint_line};
 pub use picker::PickerSearch;
+/// Shortens text to a width in terminal cells, ending in `…`; grapheme safe.
+pub use rustline::fit;
 pub use selection::{TextSelection, copy_text};
+pub use status::{Message, Status};
+pub use theme::{Depth, Role, Theme, mocha};
 
 use std::cell::Cell;
 
