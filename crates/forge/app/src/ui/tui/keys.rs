@@ -2,7 +2,8 @@
 //! pending prefix → focused widget → application. Typed text never triggers
 //! an action in the background.
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use tuikit::{Nav, NavStep, ScrollPopup};
+use ratatui::text::{Line, Span};
+use tuikit::{Binding, Nav, NavStep, PINNED, ScrollPopup};
 
 use super::commands::{self, Command, DEFS};
 use super::detail::Frame;
@@ -27,7 +28,15 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return;
         }
-        self.message = None;
+        // Errors stay until Esc acknowledges them; other messages give way to the next key.
+        if key.code == KeyCode::Esc
+            || self
+                .message
+                .as_ref()
+                .is_some_and(|m| m.status != tuikit::Status::Error)
+        {
+            self.message = None;
+        }
         if self.layout == Layout::TooSmall {
             // Hidden actions are inactive; q only asks to leave. With a running
             // write the dialog needs a larger terminal.
@@ -149,6 +158,10 @@ impl App {
 
     fn focus_geometry(&mut self, direction: char) {
         if self.layout != Layout::Wide {
+            self.say(
+                "Ctrl+h/j/k/l needs the wide layout; use Tab or 1-4",
+                Tone::Muted,
+            );
             return;
         }
         let next = match (self.focus, direction) {
@@ -851,7 +864,7 @@ impl App {
                     let label = format!("{} · {} issues", ws.repo.full(), state.list.marked.len());
                     self.copy_text("issue task", &text, &label);
                     self.say(
-                        format!("Copied {label} · task text in Space a · marks kept"),
+                        format!("Copied {label} · task text in Space A · marks kept"),
                         Tone::Good,
                     );
                 }
@@ -1101,106 +1114,108 @@ impl App {
     }
 
     fn open_help(&mut self) {
+        let theme = super::theme::get();
+        let heading = |text: &str| Line::styled(text.to_owned(), super::theme::heading());
+        let blank = Line::default;
         let mut lines = vec![
-            TextLine::tone(
-                format!("Focus [{}] · {}", self.focus.number(), self.target_text()),
-                Tone::Heading,
-            ),
-            TextLine::blank(),
-            TextLine::tone("Navigation", Tone::Heading),
+            heading(&format!(
+                "Focus [{}] · {}",
+                self.focus.number(),
+                self.target_text()
+            )),
+            blank(),
+            heading("Navigation"),
         ];
-        for (keys, what) in [
-            (
+        let navigation = [
+            Binding::new(
                 "Mouse drag",
                 "select active pane; y/Ctrl+c copies, Esc cancels",
             ),
-            ("j/k ↑/↓", "move or scroll, no wrap"),
-            ("gg/G", "first/last loaded row (G never loads all pages)"),
-            ("Ctrl+u/d b/f", "half page / page"),
-            ("Tab S-Tab", "next/previous panel 1→2→3→4"),
-            ("1-4 h/l", "focus panel directly / previous, next"),
-            ("Enter", "open/activate; never merge, delete or rerun"),
-            (
+            Binding::new("j/k ↑/↓", "move or scroll, no wrap"),
+            Binding::new("gg/G", "first/last loaded row (G never loads all pages)"),
+            Binding::new("Ctrl+u/d b/f", "half page / page"),
+            Binding::new("Tab S-Tab", "next/previous panel 1→2→3→4"),
+            Binding::new("1-4 h/l", "focus panel directly / previous, next"),
+            Binding::new(
+                "Ctrl+h/j/k/l",
+                "move focus by position; wide layout only, tmux may take it",
+            ),
+            Binding::new("[ ]", "previous/next tab of [3]"),
+            Binding::new("Enter", "open/activate; never merge, delete or rerun"),
+            Binding::new(
                 "Esc Ctrl+o",
                 "clear highlight, then back one level; never quit",
             ),
-            ("/ n N", "search loaded data (smartcase), next/previous"),
-            ("F", "filters of [2], [3] or a nested list"),
-            ("Space", "menu (which-key); Space Space = actions"),
-            ("q", "close the opened detail, else quit"),
-            ("Ctrl+c", "cancel input or loading; never quit"),
-        ] {
-            lines.push(
-                TextLine::tone(format!("  {keys:<14}"), Tone::Accent).push(what, Tone::Normal),
-            );
-        }
+            Binding::new("/ n N", "search loaded data (smartcase), next/previous"),
+            Binding::new("F", "filters of [2], [3] or a nested list"),
+            Binding::new("Space", "menu (which-key); Space Space = actions"),
+            Binding::new("q", "close the opened detail, else quit"),
+            Binding::new("Ctrl+c", "cancel input or loading; never quit"),
+        ];
+        lines.extend(tuikit::help_lines(&navigation, theme));
         if let Some(frame) = self.detail.shown().filter(|_| self.focus == Panel::Detail) {
-            lines.push(TextLine::blank());
-            lines.push(TextLine::tone("This detail", Tone::Heading));
-            if frame.is_list() {
-                lines.push(TextLine::new(
-                    "  list: j/k move the cursor, Enter opens the row",
-                ));
+            lines.push(blank());
+            lines.push(heading("This detail"));
+            let mut local = vec![if frame.is_list() {
+                Binding::new("j/k Enter", "move the cursor, open the row")
             } else {
-                lines.push(TextLine::new("  text: j/k scroll, Enter does nothing"));
-            }
+                Binding::new("j/k", "scroll; Enter does nothing")
+            }];
             if !frame.wraps() && !frame.is_list() {
-                lines.push(TextLine::new(
-                    "  Left/Right scroll the lines horizontally (h/l still change panel)",
+                local.push(Binding::new(
+                    "Left/Right",
+                    "scroll the lines horizontally (h/l still change panel)",
                 ));
             }
             if frame.detail.log {
-                lines.push(TextLine::new(
-                    "  log: scrolling up or searching turns FOLLOW off; G turns it on",
+                local.push(Binding::new(
+                    "G",
+                    "follow the log; scrolling up or searching stops it",
                 ));
             }
+            lines.extend(tuikit::help_lines(&local, theme));
         }
-        lines.push(TextLine::blank());
+        lines.push(blank());
         if self.focus == Panel::Work && self.current_list().is_some_and(|list| list.markable) {
-            lines.push(TextLine::tone("Issue marks", Tone::Heading));
-            lines.push(TextLine::new(
+            lines.push(heading("Issue marks"));
+            for text in [
                 "  > is the cursor; [x] is marked. j/k and Enter keep marks.",
-            ));
-            lines.push(TextLine::new(
                 "  Y copies ALL marks, including issues hidden by filters.",
-            ));
-            lines.push(TextLine::new(
                 "  Copy keeps marks; X clears them. Esc keeps its search/back meaning.",
-            ));
-            lines.push(TextLine::new(
                 "  Marks survive refresh and tabs; changing repository or quitting clears them.",
-            ));
-            lines.push(TextLine::new(
                 "  Task text contains titles and URLs; agents must fetch full descriptions.",
-            ));
-            lines.push(TextLine::blank());
+            ] {
+                lines.push(Line::styled(text, super::theme::text()));
+            }
+            lines.push(blank());
         }
-        lines.push(TextLine::tone("Actions here", Tone::Heading));
-        for def in DEFS.iter().filter(|d| d.key.is_some()) {
-            let mut line = TextLine::tone(format!("  {:<14}", def.key.unwrap_or("")), Tone::Accent)
-                .push(def.label, Tone::Normal);
+        lines.push(heading("Actions here"));
+        let defs: Vec<&commands::Def> = DEFS.iter().filter(|d| d.key.is_some()).collect();
+        let actions: Vec<Binding> = defs
+            .iter()
+            .filter_map(|d| Some(Binding::new(d.key?, d.label)))
+            .collect();
+        for (def, mut line) in defs.iter().zip(tuikit::help_lines(&actions, theme)) {
             if let Err(reason) = self.availability(&def.command) {
-                line = line.push(format!(" — {reason}"), Tone::Muted);
+                line.push_span(Span::styled(format!(" — {reason}"), super::theme::muted()));
             }
             lines.push(line);
         }
-        lines.push(TextLine::blank());
-        lines.push(TextLine::tone("Space menu", Tone::Heading));
+        lines.push(blank());
+        lines.push(heading("Space menu"));
+        let mut space = Vec::new();
         for path in [&[][..], &['v'][..], &['n'][..]] {
-            let prefix = if path.is_empty() {
-                "Space".to_owned()
-            } else {
-                format!("Space {}", path[0])
+            let prefix = match path.first() {
+                None => "Space ".to_owned(),
+                Some(group) => format!("Space {group} "),
             };
-            lines.push(
-                TextLine::tone(format!("  {prefix:<14}"), Tone::Accent)
-                    .push(self.which_key.keymap().summary(path), Tone::Normal),
-            );
+            space.extend(self.which_key.keymap().bindings(path, &prefix));
         }
-        lines.push(TextLine::blank());
-        lines.push(TextLine::tone(
+        lines.extend(tuikit::help_lines(&space, theme));
+        lines.push(blank());
+        lines.push(Line::styled(
             "j/k scroll · Esc, ? or q close",
-            Tone::Muted,
+            super::theme::muted(),
         ));
         self.overlays.push(Overlay::Text {
             title: " Help ".into(),
@@ -1252,16 +1267,16 @@ impl App {
             }
         )));
         lines.push(TextLine::new(
-            "  Theme: Catppuccin Mocha · keys follow the specification",
+            "  Theme: Catppuccin Mocha (NO_COLOR: bold/dim/reverse only) · keys follow the specification",
         ));
         lines.push(TextLine::blank());
         lines.push(TextLine::tone(
-            "Editing settings (image engine, local paths) arrives with M1; Apply will be explicit.",
+            "Editing settings (image engine, local paths) is not available yet.",
             Tone::Muted,
         ));
         self.overlays.push(Overlay::Text {
             title: " Settings ".into(),
-            lines,
+            lines: lines.iter().map(super::render::to_line).collect(),
             popup: ScrollPopup::default(),
         });
     }
@@ -1358,7 +1373,7 @@ impl App {
                 }
             }
             Overlay::Action(_) => self.action_key(key),
-            Overlay::Quit { .. } => self.quit_key(key),
+            Overlay::Quit(_) => self.quit_key(key),
             Overlay::Activity(view) => {
                 if let Some((index, popup)) = &mut view.viewing {
                     // Cancel applies only to the operation opened here.
@@ -1425,121 +1440,169 @@ impl App {
         ];
         self.overlays.push(Overlay::Text {
             title: " Help ".into(),
-            lines,
+            lines: lines.iter().map(super::render::to_line).collect(),
             popup: ScrollPopup::default(),
         });
     }
 
-    /// Footer hints, generated from the action declarations.
-    pub fn hints(&self) -> Vec<String> {
-        let mut hints = Vec::new();
+    /// Footer hints, generated from the action declarations; `tuikit::hint_line`
+    /// drops the lowest priority first and always keeps `[Space] menu  [?] help`.
+    pub fn hints(&self) -> Vec<Binding> {
+        let b = |key: &'static str, label: &'static str| Binding::new(key, label).priority(5);
         if let Some(top) = self.overlays.last() {
-            hints.push(match top {
-                Overlay::Text { .. } => "[j/k] Scroll  [Esc] Close".into(),
-                Overlay::Palette(p) if p.browse => {
-                    "[j/k] Move  [Enter] Run  [/ Tab] Edit  [?] Help  [Esc] Close".into()
-                }
-                Overlay::Palette(_) => {
-                    "Type to filter  [↑/↓] Move  [Tab] Browse  [Enter] Run  [Esc] Close".into()
-                }
+            return match top {
+                Overlay::Text { .. } => vec![b("j/k", "scroll"), b("Esc", "close")],
+                Overlay::Palette(p) if p.browse => vec![
+                    b("j/k", "move"),
+                    b("Enter", "run"),
+                    b("/ Tab", "edit"),
+                    b("?", "help"),
+                    b("Esc", "close"),
+                ],
+                Overlay::Palette(_) => vec![
+                    b("a-z", "filter"),
+                    b("↑/↓", "move"),
+                    b("Tab", "browse"),
+                    b("Enter", "run"),
+                    b("Esc", "close"),
+                ],
                 Overlay::Filter { form, .. } if form.naming.is_some() => {
-                    "Type template name  [Enter] Save  [Esc] Cancel".into()
+                    vec![
+                        b("a-z", "template name"),
+                        b("Enter", "save"),
+                        b("Esc", "cancel"),
+                    ]
                 }
-                Overlay::Filter { form, .. } if form.inserting => {
-                    "Typing is text  [Tab] Next  [Enter] Next field  [Esc] Close".into()
+                Overlay::Filter { form, .. } if form.inserting => vec![
+                    b("a-z", "text"),
+                    b("Tab", "next"),
+                    b("Enter", "next field"),
+                    b("Esc", "close"),
+                ],
+                Overlay::Filter { .. } => vec![
+                    b("Tab", "next"),
+                    b("Enter", "choose/press"),
+                    b("h/l", "cycle"),
+                    b("?", "help"),
+                    b("Esc", "discard"),
+                ],
+                Overlay::Activity(v) if v.viewing.is_some() => vec![
+                    b("j/k", "scroll"),
+                    b("c", "cancel this operation"),
+                    b("Esc", "back"),
+                ],
+                Overlay::Activity(_) => {
+                    vec![b("j/k", "move"), b("Enter", "output"), b("Esc", "back")]
                 }
-                Overlay::Filter { .. } => {
-                    "[Tab] Next  [Enter] Choose/press  [h/l] Cycle  [?] Help  [Esc] Discard".into()
-                }
-                Overlay::Activity(v) if v.viewing.is_some() => {
-                    "[j/k] Scroll  [c] Cancel this operation  [Esc] Back".into()
-                }
-                Overlay::Activity(_) => "[j/k] Move  [Enter] Output  [Esc] Back".into(),
-                Overlay::Quit { .. } => "[Tab] Choose  [Enter] Confirm  [Esc] Keep open".into(),
+                Overlay::Quit(_) => vec![
+                    b("Tab", "choose"),
+                    b("y", "cancel and quit"),
+                    b("Esc", "keep open"),
+                ],
                 Overlay::Action(view) => match &view.form.stage {
-                    crate::ui::tui::form::Stage::Review(_) => {
-                        "Review what will be written  [Tab] Choose  [Enter] Press  [q] Back  [Esc] Close (draft kept)".into()
+                    crate::ui::tui::form::Stage::Review(_) => vec![
+                        b("Tab", "choose"),
+                        b("Enter", "press"),
+                        b("?", "help"),
+                        b("Esc", "close (draft kept)"),
+                    ],
+                    crate::ui::tui::form::Stage::Submitting => {
+                        vec![b("Space A", "activity after it closes")]
                     }
-                    crate::ui::tui::form::Stage::Submitting => "Working… the result appears here and in Activity".into(),
-                    _ if view.form.inserting => {
-                        "Typing is text  [Tab] Next  [Ctrl+C] Leave field  [Esc] Close (draft kept)".into()
-                    }
-                    _ => "[Tab] Next  [Enter] Press/edit  [Space] Toggle  [E] External editor  [?] Help  [Esc] Close"
-                        .into(),
+                    _ if view.form.inserting => vec![
+                        b("a-z", "text"),
+                        b("Tab", "next"),
+                        b("Ctrl+C", "leave field"),
+                        b("Esc", "close (draft kept)"),
+                    ],
+                    _ => vec![
+                        b("Tab", "next"),
+                        b("Enter", "press/edit"),
+                        b("Space", "toggle"),
+                        b("E", "external editor"),
+                        b("?", "help"),
+                        b("Esc", "close"),
+                    ],
                 },
-            });
-            return hints;
+            };
         }
         if self.which_key.is_open() {
-            return vec![format!(
-                "{}  [Backspace] Up  [Esc] Cancel",
-                self.which_key.summary()
-            )];
+            let mut hints = self.which_key.keymap().bindings(self.which_key.path(), "");
+            hints.push(b("Backspace", "up"));
+            hints.push(b("Esc", "cancel").priority(PINNED));
+            return hints;
         }
         if self.search_editing() {
-            return vec!["Typing searches loaded data  [Enter] Confirm  [Esc] Restore".into()];
+            return vec![
+                b("a-z", "search loaded data"),
+                b("Enter", "confirm"),
+                b("Esc", "restore").priority(PINNED),
+            ];
         }
+        let mut hints = Vec::new();
         let enter = match self.focus {
-            _ if self.focused_search().is_some_and(Search::zero_lock) => Some("[Esc] Clear search"),
-            Panel::Context => Some("[Enter] Select"),
-            Panel::Repos if self.repos.on_footer() => Some("[Enter] Load more"),
-            Panel::Repos => Some("[Enter] Activate"),
+            _ if self.focused_search().is_some_and(Search::zero_lock) => {
+                Some(Binding::new("Esc", "clear search"))
+            }
+            Panel::Context => Some(Binding::new("Enter", "select")),
+            Panel::Repos if self.repos.on_footer() => Some(Binding::new("Enter", "load more")),
+            Panel::Repos => Some(Binding::new("Enter", "activate")),
             Panel::Work => match self.current_list() {
-                Some(list) if list.on_footer() => Some("[Enter] Load more"),
-                Some(list) if list.selected().is_some() => Some("[Enter] Details"),
+                Some(list) if list.on_footer() => Some(Binding::new("Enter", "load more")),
+                Some(list) if list.selected().is_some() => Some(Binding::new("Enter", "details")),
                 _ => None,
             },
             Panel::Detail => match self.detail.shown() {
-                Some(f) if f.is_list() => Some("[Enter] Open"),
-                Some(_) if self.detail.stack.is_empty() => Some("[Enter] Details"),
+                Some(f) if f.is_list() => Some(Binding::new("Enter", "open")),
+                Some(_) if self.detail.stack.is_empty() => Some(Binding::new("Enter", "details")),
                 _ => None,
             },
+        };
+        let marks = |c: &Command| {
+            matches!(
+                c,
+                Command::MarkIssue
+                    | Command::CopyIssues
+                    | Command::SendIssues
+                    | Command::ClearIssueMarks
+            )
         };
         if self.focus == Panel::Work && self.current_list().is_some_and(|list| list.markable) {
             hints.extend(
                 DEFS.iter()
-                    .filter(|def| {
-                        matches!(
-                            def.command,
-                            Command::MarkIssue
-                                | Command::CopyIssues
-                                | Command::SendIssues
-                                | Command::ClearIssueMarks
-                        )
-                    })
-                    .filter_map(|def| def.hint.map(str::to_owned)),
+                    .filter(|def| marks(&def.command))
+                    .filter_map(|def| def.binding(6)),
             );
         }
-        hints.extend(enter.map(str::to_owned));
+        hints.extend(enter.map(|e| e.priority(9)));
+        if self.availability(&Command::Tab(true)).is_ok() {
+            hints.push(Binding::new("[ ]", "tabs").priority(7));
+        }
         for def in DEFS {
-            let Some(hint) = def.hint else { continue };
-            if matches!(
-                def.command,
-                Command::Help
-                    | Command::Filters
-                    | Command::OpenWeb
-                    | Command::MarkIssue
-                    | Command::CopyIssues
-                    | Command::SendIssues
-                    | Command::ClearIssueMarks
-            ) {
+            if marks(&def.command)
+                || matches!(
+                    def.command,
+                    Command::Help | Command::Filters | Command::OpenWeb
+                )
+            {
                 continue;
             }
             if self.availability(&def.command).is_ok() {
-                hints.push(hint.into());
+                hints.extend(def.binding(3));
             }
         }
-        if self.availability(&Command::Filters).is_ok() {
-            hints.push("[F] Filters".into());
+        for command in [Command::Filters, Command::OpenWeb] {
+            if self.availability(&command).is_ok()
+                && let Some(def) = DEFS.iter().find(|d| d.command == command)
+            {
+                hints.extend(def.binding(2));
+            }
         }
-        if self.availability(&Command::OpenWeb).is_ok() {
-            hints.push("[o]pen web".into());
-        }
-        hints.push("[Space] menu".into());
-        hints.push("[?] Help".into());
         if self.focus == Panel::Detail && !self.detail.stack.is_empty() {
-            hints.push("[Esc] Back".into());
+            hints.push(Binding::new("Esc", "back").priority(8));
         }
+        hints.push(Binding::new("Space", "menu").priority(PINNED));
+        hints.push(Binding::new("?", "help").priority(PINNED));
         hints
     }
 }
@@ -1686,7 +1749,134 @@ mod tests {
         press(&mut app, KeyCode::Esc);
         press(&mut app, KeyCode::Char('x'));
         assert_eq!(app.current_list().unwrap().marked.len(), 1);
-        let hints = app.hints().join("  ");
-        assert!(hints.starts_with("[x] Mark  [Y] Copy marked  [S] Send to factory  [X] Clear"));
+        let hints = footer(&app, 300);
+        assert!(
+            hints.starts_with("[x] mark  [Y] copy marked  [S] send to factory  [X] clear marks"),
+            "{hints}"
+        );
+    }
+
+    fn footer(app: &App, width: usize) -> String {
+        let theme = tuikit::Theme {
+            depth: tuikit::Depth::Mono,
+            ascii: true,
+        };
+        tuikit::hint_line(&app.hints(), width, &theme)
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect()
+    }
+
+    fn screen(app: &mut App, width: u16, height: u16) -> Vec<String> {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| super::super::draw(f, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn footer_at_80x24_keeps_menu_help_and_shows_tab_switching() {
+        let mut app = issue_app();
+        let rows = screen(&mut app, 80, 24);
+        let last = rows.last().unwrap().trim_end().to_owned();
+        assert!(last.ends_with("[Space] menu  [?] help"), "{last}");
+        assert!(last.contains('…'), "dropped hints are marked: {last}");
+        assert!(footer(&app, 300).contains("[[ ]] tabs"));
+        // The active tab carries a marker, not only colour and underline.
+        assert!(rows.iter().any(|r| r.contains("▸Issues")), "{rows:?}");
+        // Focused panel is rounded.
+        assert!(rows.iter().any(|r| r.contains('╭')), "{rows:?}");
+        for width in [40, 60, 80, 120] {
+            assert!(footer(&app, width).ends_with("[Space] menu  [?] help"));
+        }
+    }
+
+    #[test]
+    fn bare_m_does_nothing_and_space_shift_a_opens_activity() {
+        let mut app = issue_app();
+        press(&mut app, KeyCode::Char('m'));
+        assert!(app.overlays.is_empty() && app.message.is_none());
+        assert!(app.actions.preparing.is_none());
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char('A'));
+        assert!(matches!(app.overlays.last(), Some(Overlay::Activity(_))));
+    }
+
+    #[test]
+    fn errors_stay_until_esc_and_other_messages_give_way() {
+        let mut app = issue_app();
+        app.say("403 forbidden", Tone::Bad);
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.message.as_ref().unwrap().text, "403 forbidden");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.message.is_none());
+        app.say("Wrapped", Tone::Muted);
+        press(&mut app, KeyCode::Char('k'));
+        assert!(app.message.is_none());
+    }
+
+    #[test]
+    fn ctrl_focus_outside_wide_layout_explains_itself() {
+        let mut app = issue_app();
+        app.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        assert_eq!(app.focus, Panel::Work);
+        assert!(app.message.as_ref().unwrap().text.contains("wide layout"));
+    }
+
+    #[test]
+    fn help_lists_changed_keys_from_the_same_tables() {
+        let mut app = issue_app();
+        press(&mut app, KeyCode::Char('?'));
+        let Some(Overlay::Text { lines, .. }) = app.overlays.last() else {
+            panic!("help is open");
+        };
+        let text: Vec<String> = lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert!(
+            text.iter()
+                .any(|l| l.starts_with("  M ") && l.contains("Merge"))
+        );
+        assert!(
+            text.iter()
+                .any(|l| l.contains("Space A") && l.contains("Activity"))
+        );
+        assert!(text.iter().any(|l| l.contains("[ ]") && l.contains("tab")));
+    }
+
+    #[test]
+    fn quit_with_a_running_write_asks_and_starts_on_keep_open() {
+        let mut app = issue_app();
+        app.activity.push(super::super::ActivityEntry {
+            id: 1,
+            action: "Merging PR #4".into(),
+            target: "team/repo".into(),
+            started: 0,
+            finished: None,
+            state: forge_core::shared::action::OpState::Running.word(),
+            output: String::new(),
+            handle: None,
+            write: true,
+        });
+        press(&mut app, KeyCode::Char('q'));
+        let Some(Overlay::Quit(confirm)) = app.overlays.last() else {
+            panic!("quit asks first");
+        };
+        assert!(confirm.target.contains("Merging PR #4"));
+        // Keys held or queued while it opened are ignored.
+        press(&mut app, KeyCode::Char('y'));
+        assert!(!app.quit);
+        std::thread::sleep(tuikit::Confirm::GUARD);
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.quit && app.overlays.is_empty(), "Enter takes Cancel");
+        press(&mut app, KeyCode::Char('q'));
+        std::thread::sleep(tuikit::Confirm::GUARD);
+        press(&mut app, KeyCode::Char('y'));
+        assert!(app.quit);
     }
 }

@@ -82,6 +82,16 @@ pub fn ago_from(then: i64, now: i64) -> String {
     }
 }
 
+/// A length of time for a seven-cell column: `42s`, `24m05s`, `3h07m`.
+pub fn duration(secs: i64) -> String {
+    let secs = secs.max(0);
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m{:02}s", secs / 60, secs % 60),
+        _ => format!("{}h{:02}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
 /// `14:32` in local time.
 pub fn clock(at: i64) -> String {
     let local = (at + local_offset(at)).rem_euclid(86_400);
@@ -117,6 +127,15 @@ fn local_offset(at: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_read_as_minutes_and_hours() {
+        assert_eq!(duration(42), "42s");
+        assert_eq!(duration(1445), "24m05s");
+        assert_eq!(duration(582), "9m42s");
+        assert_eq!(duration(11_220), "3h07m");
+        assert_eq!(duration(-3), "0s");
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

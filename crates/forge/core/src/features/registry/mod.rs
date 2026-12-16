@@ -329,7 +329,7 @@ fn version_detail(info: VersionInfo) -> Detail {
     ];
     if digest_known {
         lines.push(TextLine::tone(
-            "Space Space → Copy digest reference / Copy pull command · pull and delete are planned for M1",
+            "Space Space → Copy digest reference / Copy pull command · p pulls · Space Space → Delete",
             Tone::Muted,
         ));
     } else {

@@ -22,3 +22,4 @@ unicode-width.workspace = true
 rustline.workspace = true
 whichkey.workspace = true
 tuikit.workspace = true
+panels.workspace = true

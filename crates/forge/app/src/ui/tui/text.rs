@@ -28,37 +28,21 @@ pub fn fit(text: &str, max: usize) -> String {
     out
 }
 
-/// Shortens `text` in the middle, keeping its start and end (`team/…/payments`).
-pub fn middle(text: &str, max: usize) -> String {
+/// Shortens a path, owner first, so the last segment (the part that differs)
+/// survives: `al…/personal-input-devices`. A last segment that alone is too long
+/// ends in `…`.
+pub fn shorten_path(text: &str, max: usize) -> String {
     if width(text) <= max {
         return text.to_owned();
     }
-    if max < 5 {
+    let Some((head, tail)) = text.rsplit_once('/') else {
         return fit(text, max);
+    };
+    // Room for at least one head cell and the slash.
+    match max.checked_sub(width(tail) + 1) {
+        Some(room) if room >= 1 => format!("{}/{tail}", fit(head, room)),
+        _ => fit(tail, max),
     }
-    let keep = max - 1;
-    let tail_cells = keep / 2 + keep % 2;
-    let head_cells = keep - tail_cells;
-    let head = take_cells(text.chars(), head_cells);
-    let tail: String = take_cells(text.chars().rev(), tail_cells)
-        .chars()
-        .rev()
-        .collect();
-    format!("{head}…{tail}")
-}
-
-fn take_cells(chars: impl Iterator<Item = char>, max: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    for ch in chars {
-        let w = ch.width().unwrap_or(0);
-        if used + w > max {
-            break;
-        }
-        out.push(ch);
-        used += w;
-    }
-    out
 }
 
 /// Pads with spaces to exactly `cells` (cutting if longer).
@@ -90,8 +74,20 @@ mod tests {
     fn fits_and_shortens_by_cells() {
         assert_eq!(fit("payments", 5), "paym…");
         assert_eq!(fit("短い名前です", 5), "短い…");
-        assert_eq!(middle("platform/backend/payments", 13), "platfo…yments");
-        assert_eq!(width(&middle("platform/backend/payments", 13)), 13);
+        assert_eq!(
+            shorten_path("allchanges/personal-input-devices", 26),
+            "al…/personal-input-devices"
+        );
+        assert_eq!(
+            shorten_path("platform/backend/payments", 13),
+            "pla…/payments"
+        );
+        assert_eq!(
+            shorten_path("team/personal-input-devices", 10),
+            "personal-…"
+        );
+        assert_eq!(shorten_path("no-slash-name", 6), "no-sl…");
+        assert_eq!(shorten_path("a/b", 3), "a/b");
         assert_eq!(pad("ab", 4), "ab  ");
     }
 }

@@ -261,9 +261,9 @@ impl Form {
                     first
                 };
             }
-            // One Esc closes the whole form (the draft is kept); q goes back to editing.
+            // One Esc closes the whole form (the draft is kept); [Back] returns to editing.
+            // q is unbound here: everywhere else it means close or quit.
             KeyCode::Esc => return self.close_request(),
-            KeyCode::Char('q') => self.back_to_edit(None),
             KeyCode::Char('?') => return FormEvent::Help,
             KeyCode::Enter => match self.button().as_deref() {
                 Some("Back") | None => self.back_to_edit(None),
@@ -575,9 +575,11 @@ mod tests {
         type_text(&mut form, "x");
         assert!(form.inserting);
         assert_eq!(form.key(key(KeyCode::Esc)), FormEvent::SaveDraftAndClose);
-        // In review, Esc also closes; q goes back to editing.
+        // In review, Esc also closes; q does nothing; Enter on [Back] edits again.
         form.show_review(vec![]);
-        form.key(key(KeyCode::Char('q')));
+        assert_eq!(form.key(key(KeyCode::Char('q'))), FormEvent::None);
+        assert!(matches!(form.stage, Stage::Review(_)));
+        form.key(key(KeyCode::Enter));
         assert_eq!(form.stage, Stage::Edit);
         form.show_review(vec![]);
         assert_eq!(form.key(key(KeyCode::Esc)), FormEvent::SaveDraftAndClose);
