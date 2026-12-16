@@ -1,11 +1,12 @@
 //! Space-leader key tree (which-key) and the status line, styled like the Neovim setup.
-use ratatui::{Frame, layout::Rect};
+use ratatui::{Frame, layout::Rect, text::Line, widgets::Paragraph};
 use rustline::{Palette, Rustline, Segment, Separators};
+use tuikit::{Role, hint_line};
 use whichkey::{Colors, Entry, Keymap, WhichKey};
 
 use crate::ui::tui::{
     app::{App, Mode},
-    features::workspace::WorkspaceState,
+    shared::ui::details::DETAILS_KEYS,
 };
 
 pub fn which_key() -> WhichKey<&'static str> {
@@ -18,7 +19,7 @@ pub fn which_key() -> WhichKey<&'static str> {
         Entry::action('b', "Branches", "branches"),
         Entry::action('d', "Delete", "delete"),
         Entry::action('r', "Refresh", "refresh"),
-        Entry::action('u', "Update", "update"),
+        Entry::action('u', "Update PDE…", "update"),
         Entry::action('v', "Details", "details"),
         Entry::action('f', "Find", "find"),
     ]))
@@ -40,45 +41,32 @@ pub fn key_for(action: &str) -> Option<char> {
 }
 
 pub fn draw_which_key(frame: &mut Frame<'_>, app: &App) {
-    let p = app.theme.palette;
-    app.which_key.draw(
-        frame,
-        frame.area(),
-        1,
-        "Space",
-        Colors {
-            base: p.base,
-            border: p.blue,
-            title: p.lavender,
-            key: p.yellow,
-            group: p.blue,
-            text: p.text,
-            subtle: p.subtle,
-        },
-    );
+    app.which_key
+        .draw(frame, frame.area(), 1, "Space", Colors::themed(app.theme));
 }
 
 pub fn draw_status(frame: &mut Frame<'_>, area: Rect, app: &App) {
-    let p = app.theme.palette;
+    let theme = app.theme;
+    let color = |role| theme.color(role);
     let mode_label = match &app.mode {
         Mode::Workspace => "NORMAL",
         Mode::CreateProject(state) => state.status_label(),
         Mode::Worktree(state) => state.status_label(),
     };
     let (label, accent) = if app.show_help {
-        ("HELP", p.yellow)
+        ("HELP", Role::Warning)
     } else if app.pending_command.is_some() {
-        ("CONFIRM", p.red)
+        ("CONFIRM", Role::Danger)
     } else if app.workspace.search_input().is_some() && matches!(app.mode, Mode::Workspace) {
-        ("SEARCH", p.yellow)
+        ("SEARCH", Role::Warning)
     } else if app.details.open {
-        ("DETAILS", p.pink)
+        ("DETAILS", Role::Accent)
     } else {
         match mode_label {
-            "SEARCH" => ("SEARCH", p.yellow),
-            "INSERT" => ("INSERT", p.green),
-            "CONFIRM" => ("CONFIRM", p.red),
-            _ => ("NORMAL", p.blue),
+            "SEARCH" => ("SEARCH", Role::Warning),
+            "INSERT" => ("INSERT", Role::Success),
+            "CONFIRM" => ("CONFIRM", Role::Danger),
+            _ => ("NORMAL", Role::Primary),
         }
     };
     let context = match &app.mode {
@@ -91,51 +79,56 @@ pub fn draw_status(frame: &mut Frame<'_>, area: Rect, app: &App) {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let message = app.message.trim();
-    let (center, center_color) = if let Some((prompt, _)) = &app.pending_command {
-        (prompt.clone(), p.yellow)
-    } else if !matches!(app.mode, Mode::Workspace) {
-        // Forms show their own message and shortcuts inside the panel.
-        (String::new(), p.subtle)
-    } else if let Some(input) = app.workspace.search_input() {
-        (format!("/{input}"), p.yellow)
-    } else if app.details.open {
-        (
-            "[1-5/h/l] cards • [j/k] scroll • [gg/G] top/bottom • [Esc/v] close".to_string(),
-            p.subtle,
-        )
-    } else if app.which_key.is_open() {
-        (app.which_key.summary(), p.subtle)
-    } else if app.workspace.nav_pending() {
-        ("g …".to_string(), p.yellow)
-    } else if message.is_empty() || message == WorkspaceState::help() {
-        (app.workspace.shortcuts().to_string(), p.subtle)
-    } else {
-        (message.to_string(), p.text)
-    };
-    let mut line = Rustline::new(
+    let line = Rustline::new(
         Palette {
-            base: p.base,
-            text: p.text,
+            base: color(Role::Base),
+            text: color(Role::Text),
         },
         Separators::from_env(),
     )
-    .left(Segment::new(label, p.base, accent).required().max_width(12));
-    // A confirmation names its target and choices, so it gets the whole bar.
-    if app.pending_command.is_none() {
-        line = line
-            .left(
-                Segment::new(project, p.base, p.pink)
-                    .max_width(24)
-                    .min_width(3),
-            )
-            .left(Segment::new(context, p.text, p.surface0).min_bar_width(80));
-    }
-    line.right(
-        Segment::new(format!("v{}", env!("CARGO_PKG_VERSION")), p.base, p.blue)
+    .left(
+        Segment::new(label, color(Role::Base), color(accent))
             .required()
-            .bold(false),
+            .max_width(12),
     )
-    .center(center, center_color)
-    .draw(frame, area);
+    .left(
+        Segment::new(project, color(Role::Base), color(Role::Accent))
+            .max_width(24)
+            .min_width(3)
+            .min_bar_width(100),
+    )
+    // The focused frame already names the pane; the room goes to its keys first.
+    .left(Segment::new(context, color(Role::Text), color(Role::Surface)).min_bar_width(120))
+    .right(
+        Segment::new(
+            format!("v{}", env!("CARGO_PKG_VERSION")),
+            color(Role::Base),
+            color(Role::Primary),
+        )
+        .required()
+        .bold(false),
+    );
+    line.draw(frame, area);
+    let center = line.center_area(area);
+    let width = usize::from(center.width);
+    let text = |text: String, role| Line::styled(tuikit::fit(&text, width), theme.style(role));
+    let hints = if app.pending_command.is_some() || !matches!(app.mode, Mode::Workspace) {
+        // The dialog or form shows its own keys.
+        Line::default()
+    } else if let Some(input) = app.workspace.search_input() {
+        text(format!("/{input}"), Role::Warning)
+    } else if app.details.open {
+        hint_line(DETAILS_KEYS, width, theme)
+    } else if app.which_key.is_open() {
+        let keymap = app.which_key.keymap();
+        hint_line(&keymap.bindings(app.which_key.path(), ""), width, theme)
+    } else if app.workspace.nav_pending() {
+        text("g …".into(), Role::Warning)
+    } else if let Some(message) = &app.message {
+        let span = message.span(theme);
+        Line::styled(tuikit::fit(&span.content, width), span.style)
+    } else {
+        hint_line(&app.workspace.footer_keys(), width, theme)
+    };
+    frame.render_widget(Paragraph::new(hints).style(theme.style(Role::Base)), center);
 }

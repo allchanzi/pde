@@ -27,12 +27,12 @@ impl WorkspaceState {
                     '3' => FocusPane::Workspaces,
                     _ => FocusPane::ProjectSessions,
                 };
-                Effect::Message(format!("Focus: {}", self.focus_title()))
+                Effect::None
             }
             KeyCode::Tab => self.cycle_focus(),
             KeyCode::BackTab => {
                 self.focus = self.focus.next().next().next();
-                Effect::Message(format!("Focus: {}", self.focus_title()))
+                Effect::None
             }
             KeyCode::Char('/') => {
                 self.start_search();
@@ -62,7 +62,8 @@ impl WorkspaceState {
             _ => return Effect::None,
         };
         self.focus = next_focus;
-        Effect::Message(format!("Focus: {}", self.focus_title()))
+        // The frame shows focus; a message would hide the pane's keys.
+        Effect::None
     }
 
     fn focus_left(&self) -> FocusPane {
@@ -99,17 +100,20 @@ impl WorkspaceState {
 
     fn move_focus_left(&mut self) -> Effect {
         self.focus = self.focus_left();
-        Effect::Message(format!("Focus: {}", self.focus_title()))
+        // The frame shows focus; a message would hide the pane's keys.
+        Effect::None
     }
 
     fn move_focus_right(&mut self) -> Effect {
         self.focus = self.focus_right();
-        Effect::Message(format!("Focus: {}", self.focus_title()))
+        // The frame shows focus; a message would hide the pane's keys.
+        Effect::None
     }
 
     fn cycle_focus(&mut self) -> Effect {
         self.focus = self.focus.next();
-        Effect::Message(format!("Focus: {}", self.focus_title()))
+        // The frame shows focus; a message would hide the pane's keys.
+        Effect::None
     }
 
 }

@@ -291,6 +291,22 @@ impl Rustline {
         (spans, tail, right_width)
     }
 
+    /// The cells between the left and right segments, where the center text goes;
+    /// for apps that draw a styled center (key hints) themselves.
+    pub fn center_area(&self, area: Rect) -> Rect {
+        let width = usize::from(area.width);
+        let (left, left_used, _, right_width) = self.place(width);
+        let left_width = width.saturating_sub(right_width);
+        // The closing separator, then one blank cell.
+        let start = (left_used + usize::from(!left.is_empty()) + 1).min(left_width);
+        Rect::new(
+            area.x + start as u16,
+            area.y,
+            (left_width - start) as u16,
+            area.height.min(1),
+        )
+    }
+
     pub fn draw(&self, frame: &mut Frame<'_>, area: Rect) {
         if area.is_empty() {
             return;
@@ -450,6 +466,24 @@ mod tests {
         assert!(out.contains("hint"), "{out}");
         let out = render(&line(Separators::Plain), 30);
         assert!(!out.contains("hint"), "{out}");
+    }
+
+    #[test]
+    fn center_area_is_where_the_center_text_is_drawn() {
+        let line = line(Separators::Plain);
+        for width in [100u16, 60, 40] {
+            let out = render(&line, width);
+            let area = line.center_area(Rect::new(0, 0, width, 1));
+            if !out.contains("hint") {
+                assert!(area.width <= 4, "{width}: {area:?}");
+                continue;
+            }
+            // Cells, not bytes: the project name holds wide characters.
+            let before: usize = out.split("hint").next().map(cells).unwrap_or(0);
+            assert_eq!(usize::from(area.x), before, "{width}: {out}");
+            assert!(area.right() <= width - cells(" Process running ") as u16);
+        }
+        assert_eq!(line.center_area(Rect::new(0, 0, 10, 1)).width, 0);
     }
 
     #[test]

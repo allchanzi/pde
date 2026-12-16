@@ -2,7 +2,7 @@ use crate::ui::tui::{
     app::Effect,
     shared::{
         finder::{Finder, FinderStep},
-        ui::theme::UiTheme,
+        ui::theme::{hints, prose},
     },
 };
 use anyhow::Result;
@@ -10,9 +10,10 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     text::Line,
-    widgets::{Block, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, Clear, Paragraph, Wrap},
 };
 use std::path::PathBuf;
+use tuikit::{Binding, Confirm, PINNED, Theme};
 use workspace_core::worktree::{list_branches, open_command, valid_branch_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub struct WorktreeState {
     step: Step,
     name: String,
     message: String,
+    /// Open while `step` is `Confirm`: names what will be created or opened.
+    confirm: Option<Confirm>,
 }
 
 impl WorktreeState {
@@ -64,7 +67,33 @@ impl WorktreeState {
             step: Step::Branch,
             name: String::new(),
             message: String::new(),
+            confirm: None,
         }
+    }
+
+    /// Asks before `pde open` creates or opens anything.
+    fn review(&mut self) {
+        self.step = Step::Confirm;
+        let branch = self.branch().to_string();
+        self.confirm = Some(if self.new {
+            Confirm::new(
+                "Create worktree?",
+                format!("{} from {branch}", self.name.trim()),
+                format!(
+                    "Creates the branch and its worktree for {}, then opens a session",
+                    self.slug
+                ),
+            )
+        } else {
+            Confirm::new(
+                "Open branch?",
+                branch,
+                format!(
+                    "Opens it in a worktree of {} (created if missing) and starts a session",
+                    self.slug
+                ),
+            )
+        });
     }
 
     fn branch(&self) -> &str {
@@ -91,7 +120,10 @@ impl WorktreeState {
                     self.step = Step::Name;
                     Effect::None
                 }
-                FinderStep::Pick(_) => self.open(),
+                FinderStep::Pick(_) => {
+                    self.review();
+                    Effect::None
+                }
             },
             Step::Name => match key.code {
                 KeyCode::Esc => Effect::CloseCreateProject,
@@ -112,21 +144,22 @@ impl WorktreeState {
                     } else if self.branches.iter().any(|branch| branch == name) {
                         self.message = "Branch already exists. Choose a new name or open it from the branch picker.".into();
                     } else {
-                        self.step = Step::Confirm;
+                        self.review();
                         self.message.clear();
                     }
                     Effect::None
                 }
                 _ => Effect::None,
             },
-            Step::Confirm => match key.code {
-                KeyCode::Char('y' | 'Y') => self.open(),
-                KeyCode::Esc => Effect::CloseCreateProject,
-                KeyCode::Char('n' | 'N') => {
-                    self.step = Step::Name;
+            // y confirms; n and Esc go back one step and keep the typed name.
+            Step::Confirm => match self.confirm.as_mut().and_then(|c| c.key(key)) {
+                Some(true) => self.open(),
+                Some(false) => {
+                    self.confirm = None;
+                    self.step = if self.new { Step::Name } else { Step::Branch };
                     Effect::None
                 }
-                _ => Effect::None,
+                None => Effect::None,
             },
         })
     }
@@ -142,25 +175,55 @@ impl WorktreeState {
         }
     }
 
-    fn shortcuts(&self) -> &'static str {
+    fn shortcuts(&self) -> (&'static str, &'static [Binding]) {
         match self.step {
             Step::Branch => self.finder.footer_help(),
-            Step::Name => "Type branch name • [Enter] review • [Esc] close",
-            Step::Confirm => {
-                "Create and open worktree? [y]es / [n]o (back to name) • [Esc] close • [?] help"
-            }
+            Step::Name => (
+                "Type branch name",
+                const {
+                    &[
+                        Binding::new("Enter", "review").priority(PINNED),
+                        Binding::new("Esc", "close").priority(PINNED),
+                    ]
+                },
+            ),
+            Step::Confirm => (
+                "",
+                const {
+                    &[
+                        Binding::new("y", "yes, go ahead"),
+                        Binding::new("n/Esc", "back"),
+                        Binding::new("?", "help"),
+                    ]
+                },
+            ),
         }
     }
 
-    pub fn help(&self, theme: &UiTheme) -> Vec<Line<'static>> {
-        vec![
-            theme.shortcut_line(self.shortcuts()),
-            theme.shortcut_line(
-                "Search uses smartcase; [n/N] visits matches and wraps at either end.",
+    pub fn help(&self, theme: &Theme) -> Vec<Line<'static>> {
+        let (text, keys) = self.shortcuts();
+        let mut lines = vec![prose(text, theme)];
+        lines.extend(tuikit::help_lines(keys, theme));
+        lines.extend([
+            Line::default(),
+            prose(
+                "Search uses smartcase; n/N visit matches and wrap at either end.",
+                theme,
             ),
-            theme.shortcut_line("Source branch is the starting point for the new branch."),
-            theme.shortcut_line("The new worktree opens in the project's configured multiplexer."),
-        ]
+            prose(
+                "Source branch is the starting point for the new branch.",
+                theme,
+            ),
+            prose(
+                "Enter on a branch shows what opens before anything runs.",
+                theme,
+            ),
+            prose(
+                "The worktree opens in the project's configured multiplexer.",
+                theme,
+            ),
+        ]);
+        lines
     }
 }
 
@@ -168,12 +231,15 @@ pub fn render(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &mut WorktreeState,
-    theme: &UiTheme,
+    theme: &Theme,
     cursor: bool,
 ) -> Rect {
     frame.render_widget(Clear, area);
-    if state.step == Step::Branch {
+    if state.step == Step::Branch || (state.step == Step::Confirm && !state.new) {
         state.finder.render(frame, area, theme, cursor);
+        if let Some(confirm) = &state.confirm {
+            confirm.render(frame, area, theme);
+        }
         return Block::bordered().inner(area);
     }
     let [content, footer] = Layout::default()
@@ -189,21 +255,17 @@ pub fn render(
             "Open branch"
         }
     );
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .border_style(theme.focused_border());
+    let block = panels::frame(&title, true, content.width, theme);
     let lines = vec![
         Line::from(format!("Source branch: {}", state.branch())),
         Line::from(""),
         Line::from("New branch name:"),
         Line::from(state.name.clone()),
         Line::from(""),
-        theme.shortcut_line(if state.step == Step::Confirm {
-            "Review the source and name, then confirm below."
-        } else {
-            "A separate working directory will be created for this branch."
-        }),
+        prose(
+            "A separate working directory will be created for this branch.",
+            theme,
+        ),
     ];
     let inner = block.inner(content);
     frame.render_widget(
@@ -218,18 +280,19 @@ pub fn render(
             inner.y + 3,
         ));
     }
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" Worktree / shortcuts ")
-        .border_style(theme.focused_border());
+    let block = panels::frame("Worktree / shortcuts", true, footer.width, theme);
     let [status, shortcuts] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(block.inner(footer));
     frame.render_widget(block, footer);
     frame.render_widget(Paragraph::new(state.message.as_str()), status);
+    let (text, keys) = state.shortcuts();
     frame.render_widget(
-        Paragraph::new(theme.shortcut_line(state.shortcuts())).wrap(Wrap { trim: true }),
+        Paragraph::new(hints(text, keys, theme)).wrap(Wrap { trim: true }),
         shortcuts,
     );
+    if let Some(confirm) = &state.confirm {
+        confirm.render(frame, area, theme);
+    }
     Block::bordered().inner(content)
 }
 
@@ -238,8 +301,10 @@ impl WorktreeState {
     pub(crate) fn fixture(new: bool) -> Self {
         let branches = ["main", "feature/one", "Feature/Two"];
         let mut state = Self::with(&branches, "main", new);
-        state.step = if new { Step::Confirm } else { Step::Branch };
         state.name = "feature/new".into();
+        if new {
+            state.review();
+        }
         state
     }
 
@@ -279,16 +344,15 @@ mod tests {
             if new {
                 state.handle_key(key(KeyCode::Enter)).unwrap();
                 assert_eq!(state.step, Step::Name);
-                state.handle_key(key(KeyCode::Enter)).unwrap();
-                assert_eq!(state.step, Step::Confirm);
             }
-            let effect = state
-                .handle_key(key(if new {
-                    KeyCode::Char('y')
-                } else {
-                    KeyCode::Enter
-                }))
-                .unwrap();
+            // Enter reviews first, for an existing branch too: nothing runs yet.
+            assert_eq!(state.handle_key(key(KeyCode::Enter)).unwrap(), Effect::None);
+            assert_eq!(state.step, Step::Confirm);
+            let confirm = state.confirm.as_ref().unwrap();
+            assert!(confirm.target.contains("feature/one"), "{confirm:?}");
+            assert!(confirm.scope.contains("project"), "{confirm:?}");
+            std::thread::sleep(Confirm::GUARD);
+            let effect = state.handle_key(key(KeyCode::Char('y'))).unwrap();
             let Effect::Suspend(ExternalCommand::Projects(args)) = effect else {
                 panic!("expected the selected branch to open");
             };
@@ -327,7 +391,7 @@ mod tests {
                 .handle_key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE))
                 .unwrap();
         }
-        let theme = UiTheme::load(std::path::Path::new("/nonexistent-theme"));
+        let theme = *Theme::get();
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
         terminal
@@ -367,10 +431,11 @@ mod tests {
     fn confirmation_uses_source_and_new_name_and_can_go_back() {
         let mut state = {
             let mut state = WorktreeState::with(&["main"], "main", true);
-            state.step = Step::Confirm;
             state.name = "feature/new".into();
+            state.review();
             state
         };
+        std::thread::sleep(Confirm::GUARD);
         assert_eq!(
             state
                 .handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE))
@@ -388,6 +453,25 @@ mod tests {
             .handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE))
             .unwrap();
         assert_eq!(state.step, Step::Name);
+        state.review();
+        std::thread::sleep(Confirm::GUARD);
+        assert_eq!(
+            state
+                .handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+                .unwrap(),
+            Effect::None,
+            "Esc goes back one step instead of closing the flow"
+        );
+        assert_eq!(
+            (state.step, state.name.as_str()),
+            (Step::Name, "feature/new")
+        );
+        let mut open = WorktreeState::fixture(false);
+        open.review();
+        std::thread::sleep(Confirm::GUARD);
+        open.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            .unwrap();
+        assert_eq!(open.step, Step::Branch, "back to the picker");
     }
     #[test]
     fn popup_keeps_name_source_and_shortcuts_inside_terminal() {
@@ -399,7 +483,7 @@ mod tests {
         };
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-        let theme = UiTheme::load(std::path::Path::new("/nonexistent-theme"));
+        let theme = *Theme::get();
         terminal
             .draw(|frame| {
                 render(frame, frame.area(), &mut state, &theme, true);

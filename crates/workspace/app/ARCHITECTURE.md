@@ -52,8 +52,18 @@ The main screen is split into two vertical halves:
 - Right/selected half:
   - `Workspaces`: ways to open the selected project — main workspace and git worktrees. `Enter` opens, `a` starts the new-worktree flow, `d` deletes selected worktree.
   - `Project runners`: active tmux/zellij sessions for the selected project/worktrees. `Enter` attaches.
-- Footer shows status and shortcuts for the active panel on separate visible lines. `?` opens a contextual help popup for the active panel.
-- `Tab` / `Shift+Tab` cycles focus forward / backward between panels. `Home` / `End` jumps to the first / last item; `PageUp` / `PageDown` pages through the list. `Alt+h/j/k/l` or `Alt+a/s/w/d` moves focus by direction. `j/k` or arrows scroll the focused panel.
+- Each pane's keys live in one `tuikit::Binding` table that feeds both the footer
+  (`hint_line`: whole hints drop by priority, `[Space] menu` and `[?] help` stay)
+  and the `?` help (`help_lines`). The focused pane has a rounded frame, `▸` and
+  a reversed cursor row; idle panes have a plain frame and a dim `›` row.
+- Status messages use `tuikit::Message`: they expire after a few seconds,
+  errors stay until `Esc`. Focus changes show no message, so hints stay visible.
+- `d` (unregister project, delete worktree, kill session) and `u` (update PDE,
+  rtui and pantsui) open a `tuikit::Confirm` dialog naming the target and the
+  consequence. `y` confirms, `n`/`Esc` cancel; keys in the first 250 ms are ignored.
+- In the branch picker (`b`), `Enter` shows what will open in a Confirm dialog
+  before `pde open` runs. In the new-worktree review, `n`/`Esc` go back a step.
+- `Tab` / `Shift+Tab` cycles focus forward / backward between panels. `Home` / `End` jumps to the first / last item; `PageUp` / `PageDown` pages through the list. `Ctrl+h/j/k/l` moves focus by direction. `j/k` or arrows scroll the focused panel.
 
 ## Adding a new feature
 
@@ -83,7 +93,9 @@ Ctrl+f/b moves a full visible list, accounting for multi-line items.
 
 App owns the details overlay state from shared/ui/details.rs. Workspace owns
 its data; tui.rs renders its five tabs (project, workspaces, global sessions,
-project sessions, status). v opens it; 1–5 or h/l selects tabs; j/k scrolls;
-g/G jumps to the top/bottom, clamped to actual content and viewport size.
-Esc/v closes it, Tab/Shift+Tab closes it and changes workspace focus.
-? shows the overlay's contextual help. Existing UiTheme styles are reused.
+project sessions, status). v opens it; 1–5, h/l or Tab/Shift+Tab select tabs;
+j/k, Ctrl+d/u, Ctrl+f/b and PgUp/PgDn scroll (tuikit `NavKeys`); gg/G jumps
+to the top/bottom, clamped to actual content and viewport size. Esc/v/q
+closes it. ? shows the overlay's help from the same `DETAILS_KEYS` table.
+Colours come from `tuikit::Theme` roles (Catppuccin Mocha, 16 colours,
+or bold/dim/reverse under `NO_COLOR`).

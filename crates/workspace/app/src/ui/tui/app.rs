@@ -2,14 +2,14 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use tuikit::ScrollPopup;
+use tuikit::{Confirm, Message, ScrollPopup, Status, Theme};
 use whichkey::{Outcome, WhichKey};
 
 use crate::ui::tui::{
     features::{
         create_project::CreateProjectState, workspace::WorkspaceState, worktree::WorktreeState,
     },
-    shared::ui::{details::Details, theme::UiTheme},
+    shared::ui::details::Details,
 };
 use workspace_core::{
     create_project::{self, CreateProjectSpec},
@@ -23,8 +23,11 @@ pub enum Effect {
     Message(String),
     ToggleHelp,
     Suspend(ExternalCommand),
+    /// Ask in a [`Confirm`] dialog before running `command`.
     ConfirmCommand {
-        prompt: String,
+        title: String,
+        target: String,
+        scope: String,
         command: ExternalCommand,
     },
     OpenWorktree {
@@ -56,13 +59,14 @@ pub struct App {
     /// A changed new/edit project form closed with Esc; the next open of it continues here.
     parked: Option<CreateProjectState>,
     pub workspace: WorkspaceState,
-    pub theme: UiTheme,
-    pub message: String,
+    pub theme: &'static Theme,
+    /// Status-line message; expires unless it is an error, Esc drops it.
+    pub message: Option<Message>,
     pub show_help: bool,
     pub details: Details,
     pub details_max_scroll: usize,
     pub which_key: WhichKey<&'static str>,
-    pub pending_command: Option<(String, ExternalCommand)>,
+    pub pending_command: Option<(Confirm, ExternalCommand)>,
     pub help_popup: ScrollPopup,
 }
 
@@ -72,18 +76,20 @@ impl App {
         if self.parked.as_ref()?.edit_slug() != slug {
             return None;
         }
-        self.message = "Your unsaved form is back · [q] discards it".into();
+        self.say(
+            Status::Modified,
+            "Your unsaved form is back · [q] discards it",
+        );
         self.parked.take()
     }
 
     pub fn new(root: PathBuf) -> Result<Self> {
-        let theme = UiTheme::load(&root);
         Ok(Self {
             mode: Mode::Workspace,
             parked: None,
             workspace: WorkspaceState::load(root)?,
-            theme,
-            message: WorkspaceState::help().into(),
+            theme: Theme::get(),
+            message: None,
             show_help: false,
             details: Details::default(),
             details_max_scroll: 0,
@@ -107,31 +113,27 @@ impl App {
             }
             return Ok(Effect::None);
         }
-        if let Some((_, command)) = &self.pending_command {
-            return Ok(match key.code {
-                KeyCode::Char('y') if key.modifiers.is_empty() => {
+        if let Some((confirm, command)) = &mut self.pending_command {
+            return Ok(match confirm.key(key) {
+                Some(true) => {
                     let command = command.clone();
                     self.pending_command = None;
                     Effect::Suspend(command)
                 }
-                KeyCode::Char('n') | KeyCode::Esc => {
+                Some(false) => {
                     self.pending_command = None;
-                    self.message = "Cancelled.".into();
+                    self.say(Status::Idle, "Cancelled, nothing changed");
                     Effect::None
                 }
-                _ => Effect::None,
+                None => Effect::None,
             });
         }
         if self.details.open {
             if key.code == KeyCode::Char('?') {
                 self.help_popup.reset();
                 self.show_help = true;
-            } else if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
-                self.details.open = false;
-                let effect = self.workspace.handle_key(key)?;
-                return self.apply_local_effect(effect);
             } else {
-                self.details.key(key.code, self.details_max_scroll);
+                self.details.key(key, self.details_max_scroll);
             }
             return Ok(Effect::None);
         }
@@ -152,6 +154,10 @@ impl App {
             return self.apply_local_effect(effect);
         }
         if matches!(self.mode, Mode::Workspace) {
+            if key.code == KeyCode::Esc {
+                // Esc acknowledges the message, errors included.
+                self.message = None;
+            }
             if self.which_key.is_open() {
                 return self.handle_leader_key(key);
             }
@@ -199,7 +205,7 @@ impl App {
                 None => Ok(Effect::None),
             },
             Outcome::Unknown => {
-                self.message = "Unknown Space key".into();
+                self.say(Status::Warning, "Unknown Space key");
                 Ok(Effect::None)
             }
             Outcome::Pending | Outcome::Cancelled => Ok(Effect::None),
@@ -228,15 +234,19 @@ impl App {
             self.mode = Mode::Workspace;
         }
         self.workspace.refresh_from_external()?;
-        self.theme = UiTheme::load(self.root());
-        self.message = "Returned to TUI and refreshed.".into();
+        self.say(Status::Done, "Returned to TUI and refreshed");
         Ok(())
+    }
+
+    /// Shows `text` in the status line.
+    pub fn say(&mut self, status: Status, text: impl Into<String>) {
+        self.message = Some(Message::new(status, text));
     }
 
     fn apply_local_effect(&mut self, effect: Effect) -> Result<Effect> {
         Ok(match effect {
             Effect::Message(message) => {
-                self.message = message;
+                self.say(Status::Ready, message);
                 Effect::None
             }
             Effect::ToggleHelp => {
@@ -244,8 +254,13 @@ impl App {
                 self.show_help = !self.show_help;
                 Effect::None
             }
-            Effect::ConfirmCommand { prompt, command } => {
-                self.pending_command = Some((prompt, command));
+            Effect::ConfirmCommand {
+                title,
+                target,
+                scope,
+                command,
+            } => {
+                self.pending_command = Some((Confirm::new(title, target, scope), command));
                 Effect::None
             }
             Effect::OpenWorktree {
@@ -256,7 +271,7 @@ impl App {
             } => {
                 match WorktreeState::load(slug, path, base, new) {
                     Ok(state) => self.mode = Mode::Worktree(state),
-                    Err(error) => self.message = error.to_string(),
+                    Err(error) => self.say(Status::Error, error.to_string()),
                 }
                 Effect::None
             }
@@ -268,17 +283,19 @@ impl App {
                 match CreateProjectState::edit(self.root(), &slug) {
                     Ok(state) => {
                         self.mode = Mode::CreateProject(state);
-                        self.message = "Edit project details and layout.".into();
+                        self.say(Status::Ready, "Edit project details and layout");
                     }
-                    Err(error) => self.message = error.to_string(),
+                    Err(error) => self.say(Status::Error, error.to_string()),
                 }
                 Effect::None
             }
             Effect::OpenCreateProject => {
-                self.mode =
-                    Mode::CreateProject(self.unpark(None).unwrap_or_else(CreateProjectState::new));
-                if !self.message.starts_with("Your unsaved") {
-                    self.message = "Fill in project details.".into();
+                match self.unpark(None) {
+                    Some(state) => self.mode = Mode::CreateProject(state),
+                    None => {
+                        self.mode = Mode::CreateProject(CreateProjectState::new());
+                        self.say(Status::Ready, "Fill in project details");
+                    }
                 }
                 Effect::None
             }
@@ -288,27 +305,28 @@ impl App {
                 {
                     self.parked = Some(state);
                 }
-                self.message =
-                    "Form kept · it comes back when you open it again ([q] in the form discards)"
-                        .into();
+                self.say(
+                    Status::Modified,
+                    "Form kept · it comes back when you open it again ([q] in the form discards)",
+                );
                 Effect::None
             }
             Effect::CloseCreateProject => {
                 self.mode = Mode::Workspace;
-                self.message = WorkspaceState::help().into();
+                self.message = None;
                 Effect::None
             }
             Effect::CreateProjectSubmit(spec) => {
                 let slug = match create_project::create_project(self.root(), &spec, |_| {}) {
                     Ok(slug) => slug,
                     Err(error) => {
-                        self.message = error.to_string();
+                        self.say(Status::Error, error.to_string());
                         return Ok(Effect::None);
                     }
                 };
                 self.workspace.refresh_from_external()?;
                 self.mode = Mode::Workspace;
-                self.message = format!(
+                let done = format!(
                     "{} project: {slug}",
                     if spec.edit_slug.is_some() {
                         "Updated"
@@ -316,6 +334,7 @@ impl App {
                         "Created"
                     }
                 );
+                self.say(Status::Done, done);
                 Effect::None
             }
             passthrough => passthrough,
@@ -328,11 +347,11 @@ impl App {
     pub(crate) fn fixture() -> Self {
         let workspace = WorkspaceState::fixture();
         Self {
-            theme: UiTheme::load(workspace.root()),
+            theme: Theme::get(),
             workspace,
             mode: Mode::Workspace,
             parked: None,
-            message: String::new(),
+            message: None,
             show_help: false,
             details: Details::default(),
             details_max_scroll: 0,
@@ -357,11 +376,12 @@ mod tests {
         for new in [false, true] {
             let mut app = App::fixture();
             app.mode = Mode::Worktree(WorktreeState::fixture(new));
-            let open = key(if new {
-                KeyCode::Char('y')
-            } else {
-                KeyCode::Enter
-            });
+            if !new {
+                // Enter on a branch only shows what opens.
+                assert_eq!(app.handle_key(key(KeyCode::Enter)).unwrap(), Effect::None);
+            }
+            past_guard();
+            let open = key(KeyCode::Char('y'));
             assert!(matches!(app.handle_key(open).unwrap(), Effect::Suspend(_)));
             app.refresh_after_external_command(true).unwrap();
             assert!(matches!(app.mode, Mode::Workspace));
@@ -373,7 +393,9 @@ mod tests {
     fn failed_worktree_command_keeps_the_dialog_and_its_original_arguments() {
         let mut app = App::fixture();
         app.mode = Mode::Worktree(WorktreeState::fixture(true));
+        past_guard();
         let expected = app.handle_key(key(KeyCode::Char('y'))).unwrap();
+        assert!(matches!(expected, Effect::Suspend(_)));
         app.refresh_after_external_command(false).unwrap();
         assert!(matches!(app.mode, Mode::Worktree(_)));
         assert_eq!(app.handle_key(key(KeyCode::Char('y'))).unwrap(), expected);
@@ -428,8 +450,8 @@ mod tests {
             .unwrap();
         app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
             .unwrap();
-        assert_eq!(
-            app.pending_command, None,
+        assert!(
+            app.pending_command.is_none(),
             "Ctrl+c on a clean form closes it through Esc"
         );
         assert!(matches!(app.mode, Mode::Workspace));
@@ -456,6 +478,11 @@ mod tests {
         );
     }
 
+    /// Waits out the dialog's guard against held and queued keys.
+    fn past_guard() {
+        std::thread::sleep(Confirm::GUARD);
+    }
+
     #[test]
     fn delete_runs_only_after_an_explicit_yes() {
         let mut app = App::fixture();
@@ -463,23 +490,79 @@ mod tests {
             app.handle_key(key(KeyCode::Char('d'))).unwrap(),
             Effect::None
         );
-        let prompt = app.pending_command.as_ref().unwrap().0.clone();
-        assert!(prompt.contains("session-0"), "{prompt}");
-        for held in ['d', 'd', 'j'] {
+        let confirm = &app.pending_command.as_ref().unwrap().0;
+        assert!(confirm.target.contains("session-0"), "{confirm:?}");
+        assert!(confirm.scope.contains("unsaved work"), "{confirm:?}");
+        // A held d or y right after the dialog opens never confirms.
+        for held in ['d', 'y', 'j'] {
             assert_eq!(
                 app.handle_key(key(KeyCode::Char(held))).unwrap(),
                 Effect::None
             );
         }
         assert!(app.pending_command.is_some());
+        past_guard();
         app.handle_key(key(KeyCode::Esc)).unwrap();
         assert!(app.pending_command.is_none());
         app.handle_key(key(KeyCode::Char('d'))).unwrap();
+        past_guard();
         assert!(matches!(
-            app.handle_key(key(KeyCode::Char('y'))).unwrap(),
+            app.handle_key(key(KeyCode::Char('Y'))).unwrap(),
             Effect::Suspend(_)
         ));
         assert!(app.pending_command.is_none());
+    }
+
+    #[test]
+    fn every_consequential_action_asks_with_target_and_consequence() {
+        let mut app = App::fixture();
+        app.handle_key(key(KeyCode::Char('u'))).unwrap();
+        let (confirm, command) = app.pending_command.as_ref().unwrap();
+        assert_eq!(confirm.title, "Update PDE?");
+        assert!(confirm.scope.contains("reinstalls"), "{confirm:?}");
+        assert_eq!(*command, workspace_core::workspace::update_command());
+        past_guard();
+        app.handle_key(key(KeyCode::Char('n'))).unwrap();
+        assert!(app.pending_command.is_none());
+        assert!(app.message.is_some(), "cancel says nothing changed");
+    }
+
+    #[test]
+    fn confirm_dialog_shows_the_whole_consequence_at_80_columns() {
+        let mut app = App::fixture();
+        app.handle_key(key(KeyCode::Char('d'))).unwrap();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::tui::render_for_test(frame, &mut app))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        let squashed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for expected in ["Kill session?", "tmux session-0", "unsaved work", "is lost"] {
+            assert!(squashed.contains(expected), "{expected}: {squashed}");
+        }
+    }
+
+    #[test]
+    fn messages_expire_but_errors_wait_for_esc() {
+        let mut app = App::fixture();
+        app.say(Status::Error, "boom");
+        app.message
+            .take_if(|m| m.expired(std::time::Instant::now() + Message::TTL * 10));
+        assert!(app.message.is_some(), "errors stay");
+        app.handle_key(key(KeyCode::Esc)).unwrap();
+        assert!(app.message.is_none(), "Esc acknowledges it");
+        app.handle_key(key(KeyCode::Char('3'))).unwrap();
+        assert!(
+            app.message.is_none(),
+            "changing focus leaves the hints visible"
+        );
     }
 
     #[test]
@@ -535,7 +618,8 @@ mod tests {
             panic!("form not open")
         };
         assert_eq!(form.edit_slug(), None);
-        assert!(app.message.starts_with("Your unsaved"), "{}", app.message);
+        let message = app.message.as_ref().unwrap();
+        assert!(message.text.starts_with("Your unsaved"), "{message:?}");
         assert!(app.parked.is_none());
     }
 }
