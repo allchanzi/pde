@@ -5,8 +5,9 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Position, Rect},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
+use tuikit::{Binding, Message, PINNED, Theme, help_lines};
 
 use workspace_core::create_project::{
     CreateProjectSpec, LayoutPane, LayoutPreset, LayoutRow, LayoutTab, ai_command,
@@ -20,7 +21,7 @@ use crate::ui::tui::{
     shared::{
         finder::{BranchCache, Finder, FinderStep, complete, complete_folder, expand_home},
         selection::PickerSearch,
-        ui::theme::UiTheme,
+        ui::theme::{Styles, hints, prose},
     },
 };
 
@@ -225,12 +226,12 @@ mod tests {
             state.handle_new_pane_picker_key(KeyCode::Char(character));
         }
         state.handle_new_pane_picker_key(KeyCode::Enter);
-        let theme = UiTheme::load(Path::new("/nonexistent-theme"));
+        let theme = *Theme::get();
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 16)).unwrap();
         terminal
             .draw(|frame| {
-                render(frame, frame.area(), &state, &theme, true, "");
+                render(frame, frame.area(), &state, &theme, true, None);
             })
             .unwrap();
         let text = terminal
@@ -250,7 +251,7 @@ mod tests {
         state.handle_new_pane_picker_key(KeyCode::Enter);
         terminal
             .draw(|frame| {
-                render(frame, frame.area(), &state, &theme, true, "");
+                render(frame, frame.area(), &state, &theme, true, None);
             })
             .unwrap();
         let text = terminal
@@ -318,7 +319,7 @@ mod tests {
         state.path = env::temp_dir().display().to_string();
         state.request_confirmation();
         assert_eq!(state.confirm, ConfirmState::ConfirmCreate);
-        let theme = UiTheme::load(Path::new("/nonexistent-theme"));
+        let theme = *Theme::get();
         let text = |state: &CreateProjectState| {
             state
                 .lines(&theme)

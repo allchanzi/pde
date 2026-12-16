@@ -187,11 +187,17 @@ impl WorkspaceState {
         }
     }
 
-    fn detail_status(&self) -> Option<&str> {
-        if self.detail_loading {
-            Some("Loading…")
+    /// Loading or failed state of the selected project's workspaces, glyph and word first.
+    fn detail_status(&self, theme: &Theme) -> Option<Line<'static>> {
+        let (status, text) = if self.detail_loading {
+            (Status::Loading, "Loading workspaces…".to_string())
         } else {
-            self.detail_error.as_deref()
-        }
+            let error = self.detail_error.as_deref()?;
+            (Status::Error, format!("{error} · [r]efresh to retry"))
+        };
+        Some(Line::from(vec![
+            status.indicator(theme),
+            Span::styled(format!("  {text}"), theme.style(status.role())),
+        ]))
     }
 }

@@ -2,22 +2,23 @@ pub fn render(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &CreateProjectState,
-    theme: &UiTheme,
+    theme: &Theme,
     cursor_enabled: bool,
-    message: &str,
+    message: Option<&Message>,
 ) -> Rect {
     frame.render_widget(Clear, area);
     let [content, footer] = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(5)])
         .areas(area);
+    let (text, keys) = state.footer_help();
     let footer_lines = vec![
-        theme.shortcut_line(if message.contains('[') { "" } else { message }),
-        theme.shortcut_line(state.footer_help()),
+        message.map_or_else(Line::default, |message| Line::from(message.span(theme))),
+        hints(text, keys, theme),
     ];
     frame.render_widget(
         Paragraph::new(footer_lines)
-            .block(Block::default().borders(Borders::ALL).title(format!(" {} / shortcuts ", state.title())).border_style(theme.focused_border()))
+            .block(panels::frame(&format!("{} / shortcuts", state.title()), true, footer.width, theme))
             .wrap(Wrap { trim: true }),
         footer,
     );
@@ -26,10 +27,7 @@ pub fn render(
         .constraints([Constraint::Percentage(44), Constraint::Percentage(56)])
         .split(content);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(format!(" {} ", state.title()))
-        .border_style(theme.focused_border());
+    let block = panels::frame(state.title(), state.field != Field::Layout, columns[0].width, theme);
     let paragraph = Paragraph::new(state.lines(theme))
         .block(block)
         .wrap(Wrap { trim: false });
@@ -127,15 +125,12 @@ fn render_new_pane_picker(
     area: Rect,
     picker: &NewPanePickerState,
     state: &CreateProjectState,
-    theme: &UiTheme,
+    theme: &Theme,
     cursor_enabled: bool,
 ) {
     let popup = centered_rect(84, 80, area);
     frame.render_widget(Clear, popup);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(" New tab / preset ")
-        .border_style(theme.focused_border());
+    let block = panels::frame("New tab / preset", true, popup.width, theme);
     let [info, list, search, shortcuts] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
@@ -148,22 +143,23 @@ fn render_new_pane_picker(
     let items = state.available_presets()
         .iter()
         .map(|choice| {
-            ListItem::new(theme.shortcut_line(&format!(
-                "{:<7} {:<16} {}",
-                format!("[{}]", choice.key()), choice.label(), choice.description()
-            )))
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("{:<7} ", format!("[{}]", choice.key())), theme.help_title()),
+                Span::raw(format!("{:<16} {}", choice.label(), choice.description())),
+            ]))
         })
         .collect::<Vec<_>>();
     frame.render_stateful_widget(
         List::new(items)
-            .highlight_style(theme.selected())
-            .highlight_symbol("> "),
+            .highlight_style(theme.cursor(true))
+            .highlight_symbol(theme.marker(true)),
         list,
         &mut ListState::default().with_selected(Some(picker.selected)),
     );
     picker.search.render(frame, search, theme.help_title(), cursor_enabled);
+    let (text, keys) = state.footer_help();
     frame.render_widget(
-        Paragraph::new(theme.shortcut_line(state.footer_help())).wrap(Wrap { trim: true }),
+        Paragraph::new(hints(text, keys, theme)).wrap(Wrap { trim: true }),
         shortcuts,
     );
 }
@@ -191,26 +187,20 @@ fn render_layout_preview(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &CreateProjectState,
-    theme: &UiTheme,
+    theme: &Theme,
     cursor_enabled: bool,
 ) -> Rect {
     let mode = match state.layout_mode {
         LayoutEditMode::Navigate => "select pane",
         LayoutEditMode::EditCommand => "type command",
     };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(format!(
-            " Tab {}/{}: {} • {mode} ",
-            state.selected_tab + 1,
-            state.layout.len(),
-            state.current_tab().name
-        ))
-        .border_style(if state.field == Field::Layout {
-            theme.focused_border()
-        } else {
-            theme.border()
-        });
+    let title = format!(
+        "Tab {}/{}: {} • {mode}",
+        state.selected_tab + 1,
+        state.layout.len(),
+        state.current_tab().name
+    );
+    let block = panels::frame(&title, state.field == Field::Layout, area.width, theme);
     let inner = inner_rect(area);
     frame.render_widget(block, area);
 
@@ -256,27 +246,19 @@ fn render_layout_preview(
             } else {
                 pane.command.clone()
             };
-            let marker = if selected { "▶ " } else { "" };
             let title = if tab.rows.len() > 1 {
                 format!(
-                    " {marker}row {} {}% · pane {} {}% ",
+                    "row {} {}% · pane {} {}%",
                     row_index + 1,
                     row_percentages[row_index],
                     pane_index + 1,
                     pane_percentages[pane_index]
                 )
             } else {
-                format!(" {marker}pane {} · {}% ", pane_index + 1, pane_percentages[pane_index])
+                format!("pane {} · {}%", pane_index + 1, pane_percentages[pane_index])
             };
             let content = vec![Line::from(command)];
-            let pane_block = Block::default()
-                .borders(Borders::ALL)
-                .title(title)
-                .border_style(if selected {
-                    theme.focused_border()
-                } else {
-                    theme.border()
-                });
+            let pane_block = panels::frame(&title, selected, pane_chunks[pane_index].width, theme);
             if selected {
                 text_area = pane_block.inner(pane_chunks[pane_index]);
             }
@@ -297,7 +279,7 @@ fn render_ide_preview(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     tab: &LayoutTab,
-    theme: &UiTheme,
+    theme: &Theme,
 ) {
     if area.width < 8 || area.height < 4 {
         return;
@@ -330,12 +312,12 @@ fn render_ide_preview(
         .map(|pane| pane.command.as_str())
         .unwrap_or("");
 
-    render_preview_pane(frame, columns[0], " editor 65% ", editor, true, theme);
-    render_preview_pane(frame, right_rows[0], " ai 60% ", ai, false, theme);
+    render_preview_pane(frame, columns[0], "editor 65%", editor, true, theme);
+    render_preview_pane(frame, right_rows[0], "ai 60%", ai, false, theme);
     render_preview_pane(
         frame,
         right_rows[1],
-        " terminal 40% ",
+        "terminal 40%",
         if terminal.trim().is_empty() {
             "shell"
         } else {
@@ -352,16 +334,9 @@ fn render_preview_pane(
     title: &'static str,
     command: &str,
     focused: bool,
-    theme: &UiTheme,
+    theme: &Theme,
 ) {
-    let pane_block = Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .border_style(if focused {
-            theme.focused_border()
-        } else {
-            theme.border()
-        });
+    let pane_block = panels::frame(title, focused, area.width, theme);
     let paragraph = Paragraph::new(vec![Line::from(command.to_string())])
         .block(pane_block)
         .wrap(Wrap { trim: false });
@@ -378,8 +353,8 @@ fn inner_rect(area: Rect) -> Rect {
 }
 
 
-fn field_line(label: &'static str, value: &str, active: bool, theme: &UiTheme) -> Line<'static> {
-    let prefix = if active { "> " } else { "  " };
+fn field_line(label: &'static str, value: &str, active: bool, theme: &Theme) -> Line<'static> {
+    let prefix = if active { theme.marker(true) } else { "  " };
     Line::from(vec![
         Span::styled(
             format!("{prefix}{label:<12}"),

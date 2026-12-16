@@ -1,16 +1,16 @@
 impl CreateProjectState {
-    pub fn lines(&self, theme: &UiTheme) -> Vec<Line<'static>> {
+    pub fn lines(&self, theme: &Theme) -> Vec<Line<'static>> {
         if self.field == Field::Layout && self.confirm == ConfirmState::Editing {
             let mut lines = vec![
                 Line::from(Span::styled("Edit layout", theme.help_title())),
-                theme.shortcut_line(""),
+                Line::default(),
             ];
             lines.extend(self.layout_lines(theme));
             return lines;
         }
         let mut lines = vec![
             Line::from(Span::styled(self.title(), theme.help_title())),
-            theme.shortcut_line(""),
+            Line::default(),
             field_line("Name", &self.name, self.field == Field::Name, theme),
             self.ghost(field_line("Path", &self.path, self.field == Field::Path, theme), Field::Path, &self.path, theme),
             self.ghost(
@@ -31,12 +31,12 @@ impl CreateProjectState {
                 self.field == Field::Layout,
                 theme,
             ),
-            theme.shortcut_line(""),
+            Line::default(),
         ];
         lines.extend(self.layout_lines(theme));
         if self.confirm == ConfirmState::ConfirmCreate {
             lines.extend([
-                theme.shortcut_line(""),
+                Line::default(),
                 Line::from(Span::styled(
                     if self.edit_slug.is_some() { "Save project changes?" } else { "Create this project?" },
                     theme.help_title(),
@@ -47,7 +47,7 @@ impl CreateProjectState {
     }
 
     /// Appends the dimmed rest of the suggestion after the typed value of the active field.
-    fn ghost(&self, mut line: Line<'static>, field: Field, value: &str, theme: &UiTheme) -> Line<'static> {
+    fn ghost(&self, mut line: Line<'static>, field: Field, value: &str, theme: &Theme) -> Line<'static> {
         if let Some(rest) = self.suggestion.as_deref().and_then(|full| full.strip_prefix(value))
             && self.field == field
         {
@@ -56,127 +56,188 @@ impl CreateProjectState {
         line
     }
 
-    pub fn footer_help(&self) -> &'static str {
+    /// What to type, if anything, and the keys of the current state.
+    pub fn footer_help(&self) -> (&'static str, &'static [Binding]) {
+        const YES_NO: &[Binding] = &[
+            Binding::new("y", "yes"),
+            Binding::new("n", "no"),
+            Binding::new("?", "help").priority(PINNED),
+        ];
+        const CLOSE: Binding = Binding::new("Esc", "close (kept)");
         if self.confirm == ConfirmState::ConfirmCreate {
-            return if self.edit_slug.is_some() { "Save changes? [y]es / [n]o • [?] help" } else { "Create project? [y]es / [n]o • [?] help" };
+            return (if self.edit_slug.is_some() { "Save changes?" } else { "Create project?" }, YES_NO);
         }
         if self.confirm == ConfirmState::ConfirmDiscard {
-            return "Discard unsaved changes? [y]es / [n]o";
+            return ("Discard unsaved changes?", &YES_NO[..2]);
         }
         if self.pending_n {
-            return "Add: [p]ane / [r]ow • [Esc] cancel";
+            return ("Add:", const { &[Binding::new("p", "pane"), Binding::new("r", "row"), Binding::new("Esc", "cancel")] });
         }
         if self.pending_delete {
-            return "Delete: [p]ane / [r]ow / [w] whole tab • [Esc] cancel";
+            return (
+                "Delete:",
+                const { &[Binding::new("p", "pane"), Binding::new("r", "row"), Binding::new("w", "whole tab"), Binding::new("Esc", "cancel")] },
+            );
         }
         if let Some(picker) = &self.new_pane_picker {
             return if picker.search.input().is_some() {
-                "Type search • [Enter] find • [Esc] close"
+                ("Type search", const { &[Binding::new("Enter", "find"), Binding::new("Esc", "close")] })
             } else {
-                "[Enter] add preset • [j/k/↑/↓] select • [/] search • [n/N] matches • [Esc] close • [?] help"
+                (
+                    "",
+                    const { &[
+                        Binding::new("Enter", "add preset"),
+                        Binding::new("j/k/↑/↓", "select"),
+                        Binding::new("/", "search"),
+                        Binding::new("n/N", "matches"),
+                        Binding::new("Esc", "close"),
+                        Binding::new("?", "help"),
+                    ] },
+                )
             };
         }
         if let Some(finder) = &self.finder {
             return finder.footer_help();
         }
         if self.field == Field::Path {
-            return "Type path • [→] accept suggestion • [Ctrl+F] browse folders • [Enter/Tab] next • [Shift+Tab] previous • [Esc] close (kept)";
+            return (
+                "Type path",
+                const { &[
+                    Binding::new("→", "accept suggestion"),
+                    Binding::new("Ctrl+F", "browse folders"),
+                    Binding::new("Enter/Tab", "next"),
+                    Binding::new("Shift+Tab", "previous"),
+                    CLOSE,
+                ] },
+            );
         }
         if self.field == Field::BaseBranch {
-            return "Type branch • [→] accept suggestion • [Ctrl+F] pick branch • [Enter/Tab] next • [Shift+Tab] previous • [Esc] close (kept)";
+            return (
+                "Type branch",
+                const { &[
+                    Binding::new("→", "accept suggestion"),
+                    Binding::new("Ctrl+F", "pick branch"),
+                    Binding::new("Enter/Tab", "next"),
+                    Binding::new("Shift+Tab", "previous"),
+                    CLOSE,
+                ] },
+            );
         }
         if self.field == Field::Layout {
             return match self.layout_mode {
-                LayoutEditMode::Navigate => "[Tab] next • [Shift+Tab] back • [Enter] review • [?] help • [Esc] close (kept) • [q] discard",
-                LayoutEditMode::EditCommand => "Type pane command • [Enter] finish • [Esc] close (kept)",
+                LayoutEditMode::Navigate => (
+                    "",
+                    const { &[
+                        Binding::new("Tab", "next"),
+                        Binding::new("Shift+Tab", "back"),
+                        Binding::new("Enter", "review"),
+                        Binding::new("?", "help"),
+                        CLOSE,
+                        Binding::new("q", "discard"),
+                    ] },
+                ),
+                LayoutEditMode::EditCommand => ("Type pane command", const { &[Binding::new("Enter", "finish"), CLOSE] }),
             };
         }
         if self.in_text_field() {
-            return "Type value • [Enter/Tab] next • [Shift+Tab] previous • [Esc] close (kept)";
+            return ("Type value", const { &[Binding::new("Enter/Tab", "next"), Binding::new("Shift+Tab", "previous"), CLOSE] });
         }
-        "[Enter/Tab] next • [Shift+Tab] previous • [?] help • [Esc] close (kept) • [q] discard"
+        (
+            "",
+            const { &[
+                Binding::new("Enter/Tab", "next"),
+                Binding::new("Shift+Tab", "previous"),
+                Binding::new("?", "help"),
+                CLOSE,
+                Binding::new("q", "discard"),
+            ] },
+        )
     }
 
-    pub fn active_help_lines(&self, theme: &UiTheme) -> Vec<Line<'static>> {
+    pub fn active_help_lines(&self, theme: &Theme) -> Vec<Line<'static>> {
+        const FORM_KEYS: &[Binding] = &[
+            Binding::new("Enter/Tab", "next field; review from Layout"),
+            Binding::new("Shift+Tab", "previous field"),
+            Binding::new("Ctrl+F", "in Path / Base branch: browse and search"),
+            Binding::new("→", "accept suggestion"),
+            Binding::new("Esc", "close; changes are kept for the next open"),
+            Binding::new("q", "discard"),
+            Binding::new("?", "toggle help"),
+            Binding::new("←/→ Space", "choose installed multiplexer"),
+            Binding::new("Space", "toggle capability"),
+            Binding::new("h/l", "select capability"),
+            Binding::new("r/p", "toggle rtui / pantsui"),
+        ];
+        const LAYOUT_KEYS: &[Binding] = &[
+            Binding::new("o", "open tab presets"),
+            Binding::new("o f", "full-development (replaces layout with 7 tabs by role)"),
+            Binding::new("n r", "new row inside current tab"),
+            Binding::new("n p", "new pane in current row"),
+            Binding::new("d w", "delete whole tab"),
+            Binding::new("d r", "delete selected row"),
+            Binding::new("d p", "delete selected pane"),
+            Binding::new("h/l", "previous/next pane"),
+            Binding::new("j/k", "next/previous row"),
+            Binding::new("[ / ]", "previous/next tab"),
+            Binding::new("i", "edit selected pane command"),
+            Binding::new("Backspace", "delete command character in edit mode"),
+            Binding::new("+/-", "increase/decrease selected pane ratio"),
+            Binding::new("{/}", "decrease/increase selected row ratio"),
+        ];
+        let heading = |text: &str| Line::from(Span::styled(text.to_string(), theme.help_title()));
+        let current = |title: &str| {
+            let (text, keys) = self.footer_help();
+            let mut lines = vec![heading(title)];
+            if !text.is_empty() {
+                lines.push(prose(text, theme));
+            }
+            lines.extend(help_lines(keys, theme));
+            lines
+        };
         if self.finder.is_some() {
-            return vec![
-                Line::from(Span::styled("Finder", theme.help_title())),
-                theme.shortcut_line(self.footer_help()),
-                theme.shortcut_line("[/] search names (smartcase); [n/N] visits matches and wraps."),
-                theme.shortcut_line("[Esc] closes the picker unchanged, also while typing a search."),
-            ];
+            let mut lines = current("Finder");
+            lines.push(prose("/ searches names (smartcase); n/N visit matches and wrap.", theme));
+            lines.push(prose("Esc closes the picker unchanged, also while typing a search.", theme));
+            return lines;
         }
         if self.new_pane_picker.is_some() {
-            return vec![
-                Line::from(Span::styled("Tab preset picker", theme.help_title())),
-                theme.shortcut_line(self.footer_help()),
-                theme.shortcut_line("[/] search preset names and descriptions; [Enter] finds a match."),
-                theme.shortcut_line("Search uses smartcase; [n/N] visits matches and wraps at either end."),
-                theme.shortcut_line("[Esc] closes the picker, also while typing a search."),
-                theme.shortcut_line("Outside search, a preset's shortcut adds it immediately."),
-            ];
+            let mut lines = current("Tab preset picker");
+            lines.extend([
+                prose("/ searches preset names and descriptions; Enter finds a match.", theme),
+                prose("Search uses smartcase; n/N visit matches and wrap at either end.", theme),
+                prose("Esc closes the picker, also while typing a search.", theme),
+                prose("Outside search, a preset's shortcut adds it immediately.", theme),
+            ]);
+            return lines;
         }
         if self.confirm == ConfirmState::ConfirmCreate {
-            return vec![
-                Line::from(Span::styled(if self.edit_slug.is_some() { "Save project changes?" } else { "Create project?" }, theme.help_title())),
-                theme.shortcut_line(if self.edit_slug.is_some() { "[y]es — save changes" } else { "[y]es — create project" }),
-                theme.shortcut_line("[n]o — return to editing"),
-                theme.shortcut_line("[?] toggle help"),
-            ];
+            return current(if self.edit_slug.is_some() { "Save project changes?" } else { "Create project?" });
         }
+        let mut lines = vec![heading(if self.edit_slug.is_some() { "Edit project keys" } else { "Create project keys" })];
+        lines.extend(help_lines(FORM_KEYS, theme));
         if self.edit_slug.is_some() {
-            return vec![
-                Line::from(Span::styled("Edit project shortcuts", theme.help_title())),
-                theme.shortcut_line("[Enter/Tab] next field; review from Layout"),
-                theme.shortcut_line("[Shift+Tab] previous field • [Esc] close, changes kept • [q] discard • [?] help"),
-                theme.shortcut_line("[Ctrl+F] in Path / Base branch: browse and search • [→] accept suggestion"),
-                theme.shortcut_line("[←/→] / [Space] choose multiplexer"),
-                theme.shortcut_line("[Space] toggle capability • [h/l] select • [r]tui / [p]antsui"),
-                theme.shortcut_line("Layout changes apply when you start a new session."),
-            ];
+            lines.push(prose("Layout changes apply when you start a new session.", theme));
         }
-        vec![
-            Line::from(Span::styled("Create project shortcuts", theme.help_title())),
-            theme.shortcut_line(""),
-            theme.shortcut_line("[Enter/Tab] next field; review from Layout"),
-            theme.shortcut_line("[Shift+Tab] previous field"),
-            theme.shortcut_line("[Ctrl+F] in Path / Base branch: browse and search • [→] accept suggestion"),
-            theme.shortcut_line("[Esc] close; changes are kept for the next open • [q] discard"),
-            theme.shortcut_line("[?] toggle help"),
-            theme.shortcut_line("[←/→] / [Space] choose installed multiplexer"),
-            theme.shortcut_line("[Space] toggle capability • [h/l] select • [r]tui / [p]antsui"),
-            theme.shortcut_line(""),
-            Line::from(Span::styled("Layout editor", theme.title())),
-            theme.shortcut_line("[o]pen tab presets"),
-            theme.shortcut_line("[n]ew [r]ow inside current tab"),
-            theme.shortcut_line("[n]ew [p]ane in current row"),
-            theme.shortcut_line("[d]elete selected [w] whole tab"),
-            theme.shortcut_line("[d]elete selected [r]ow"),
-            theme.shortcut_line("[d]elete selected [p]ane"),
-            theme.shortcut_line("Presets: editor, ide, git, docker, rtui, pantsui, k9s, monitor"),
-            theme.shortcut_line("[o] then [f]: full-development (replaces layout with 7 tabs by role)"),
-            theme.shortcut_line("[h/l] previous/next pane"),
-            theme.shortcut_line("[j/k] next/previous row"),
-            theme.shortcut_line("[Left bracket/Right bracket] previous/next tab"),
-            theme.shortcut_line("[i]nsert/edit selected pane command"),
-            theme.shortcut_line("type              In edit mode: write pane command"),
-            theme.shortcut_line("[Backspace] delete command character in edit mode"),
-            theme.shortcut_line("[+/-] increase/decrease selected pane ratio"),
-            theme.shortcut_line("[{/}] decrease/increase selected row ratio"),
-            theme.shortcut_line(""),
+        lines.push(Line::default());
+        lines.push(Line::from(Span::styled("Layout editor", theme.title())));
+        lines.extend(help_lines(LAYOUT_KEYS, theme));
+        lines.extend([
+            prose("Presets: editor, ide, git, docker, rtui, pantsui, k9s, monitor", theme),
+            Line::default(),
             Line::from(Span::styled("Model", theme.title())),
-            theme.shortcut_line("Tab = screen (tmux window); row = horizontal band; pane = terminal."),
-            theme.shortcut_line("Commands are started in their pane; blank command opens a shell."),
-        ]
+            prose("Tab = screen (tmux window); row = horizontal band; pane = terminal.", theme),
+            prose("Commands are started in their pane; blank command opens a shell.", theme),
+        ]);
+        lines
     }
 
-    fn layout_lines(&self, theme: &UiTheme) -> Vec<Line<'static>> {
+    fn layout_lines(&self, theme: &Theme) -> Vec<Line<'static>> {
         let mut lines = vec![];
         if self.layout_unknown {
             lines.extend([
                 Line::from(Span::styled("The current layout file could not be read.", theme.help_title())),
-                theme.shortcut_line("It is kept unless you change the layout here."),
-                theme.shortcut_line(""),
+                prose("It is kept unless you change the layout here.", theme),
+                Line::default(),
             ]);
         }
         let count = self.layout.len();
@@ -187,8 +248,8 @@ impl CreateProjectState {
         for (index, tab) in self.layout.iter().enumerate() {
             let selected = index == self.selected_tab;
             let text = format!(
-                "{} {:>2} {:<16} {}",
-                if selected { ">" } else { " " },
+                "{}{:>2} {:<16} {}",
+                if selected { theme.marker(true) } else { "  " },
                 index + 1,
                 tab.name,
                 tab_summary(tab)
@@ -196,25 +257,29 @@ impl CreateProjectState {
             lines.push(if selected { Line::from(Span::styled(text, theme.selected())) } else { Line::from(text) });
         }
         if self.field == Field::Layout && self.confirm == ConfirmState::Editing {
-            lines.push(theme.shortcut_line(""));
-            let hints: &[&str] = if self.layout_mode == LayoutEditMode::EditCommand {
+            lines.push(Line::default());
+            const MOVE_KEYS: &[Binding] = &[
+                Binding::new("←/→", "pane"),
+                Binding::new("↑/↓", "row"),
+                Binding::new("[ / ]", "tab"),
+                Binding::new("o", "open tab presets"),
+                Binding::new("n p / n r", "new pane / row"),
+                Binding::new("i", "edit pane command"),
+                Binding::new("d p/r/w", "delete pane / row / tab"),
+                Binding::new("+/-", "pane width"),
+                Binding::new("{/}", "row height"),
+            ];
+            let notes: &[&str] = if self.layout_mode == LayoutEditMode::EditCommand {
                 &["Editing selected pane command", "Type a command; leave blank for a shell."]
             } else if self.pending_n {
                 &["Add a terminal at the end of this row", "or a new row at the bottom of this tab."]
             } else if self.pending_delete {
                 &["Delete the selected pane, its row,", "or the whole tab."]
             } else {
-                &[
-                    "Move: [←/→] pane • [↑/↓] row",
-                    "Tabs: left/right bracket keys",
-                    "Add: [o]pen tab presets",
-                    "     [n]ew [p]ane / [n]ew [r]ow",
-                    "Edit: [i]nsert pane command",
-                    "Remove: [d]elete [p]ane/[r]ow/[w] tab",
-                    "Size: [+/-] pane width • [{/}] row height",
-                ]
+                lines.extend(help_lines(MOVE_KEYS, theme));
+                &[]
             };
-            lines.extend(hints.iter().map(|hint| theme.shortcut_line(hint)));
+            lines.extend(notes.iter().map(|note| prose(*note, theme)));
         }
         lines
     }
@@ -235,9 +300,9 @@ fn tab_summary(tab: &LayoutTab) -> String {
         .join(" / ")
 }
 
-fn capability_line(state: &CreateProjectState, theme: &UiTheme) -> Line<'static> {
+fn capability_line(state: &CreateProjectState, theme: &Theme) -> Line<'static> {
     let active = state.field == Field::Capabilities;
-    let prefix = if active { "> " } else { "  " };
+    let prefix = if active { theme.marker(true) } else { "  " };
     let label_style = if active {
         theme.help_title()
     } else {

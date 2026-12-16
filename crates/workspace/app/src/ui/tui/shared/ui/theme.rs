@@ -1,193 +1,125 @@
-use std::{collections::HashMap, fs, path::Path};
-
+//! The app's styles, all taken from the shared kit theme (`tuikit::Theme`).
 use ratatui::{
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders},
 };
+use tuikit::{Binding, Role, Theme, hint_line};
 
-#[derive(Debug, Clone)]
-pub struct UiTheme {
-    pub name: String,
-    pub palette: Palette,
+/// Styles built from more than one kit role.
+pub trait Styles {
+    /// Names: bold body text.
+    fn title(&self) -> Style;
+    /// Section headings: bold primary.
+    fn help_title(&self) -> Style;
+    fn muted(&self) -> Style;
+    /// The cursor row of a focused list.
+    fn selected(&self) -> Style;
+    /// The cursor row: reversed in the focused pane, dim without a background elsewhere.
+    fn cursor(&self, focused: bool) -> Style;
+    /// The cursor marker: `▸` focused, `›` idle, so focus reads without colour.
+    fn marker(&self, focused: bool) -> &'static str;
+    fn kind(&self) -> Style;
+    fn runner_backend(&self) -> Style;
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Palette {
-    pub base: Color,
-    pub lavender: Color,
-    pub text: Color,
-    pub subtle: Color,
-    pub surface0: Color,
-    pub blue: Color,
-    pub pink: Color,
-    pub green: Color,
-    pub yellow: Color,
-    pub red: Color,
-}
-
-impl UiTheme {
-    pub fn load(root: &Path) -> Self {
-        let name = fs::read_to_string(root.join("presets/allc/themes/current"))
-            .ok()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| "catppuccin-mocha".into());
-
-        let palette =
-            fs::read_to_string(root.join("presets/allc/themes").join(format!("{name}.sh")))
-                .ok()
-                .map(|raw| parse_palette(&raw))
-                .unwrap_or_else(Palette::default_dark);
-
-        Self { name, palette }
+impl Styles for Theme {
+    fn title(&self) -> Style {
+        self.style(Role::Text).add_modifier(Modifier::BOLD)
     }
 
-    pub fn panel_block(&self, title: impl Into<String>, focused: bool) -> Block<'static> {
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(if focused {
-                self.focused_border()
-            } else {
-                self.inactive_border()
-            })
-            .title(title.into())
+    fn help_title(&self) -> Style {
+        self.style(Role::Primary).add_modifier(Modifier::BOLD)
     }
 
-    pub fn focused_border(&self) -> Style {
-        Style::new()
-            .fg(self.palette.blue)
-            .add_modifier(Modifier::BOLD)
+    fn muted(&self) -> Style {
+        self.style(Role::Muted)
     }
 
-    pub fn inactive_border(&self) -> Style {
-        Style::new().fg(self.palette.subtle)
+    fn selected(&self) -> Style {
+        self.style(Role::Selection)
     }
 
-    pub fn border(&self) -> Style {
-        self.inactive_border()
-    }
-
-    pub fn shortcut_line(&self, text: &str) -> Line<'static> {
-        let normal = Style::new().fg(self.palette.text);
-        let mut spans = Vec::new();
-        let mut rest = text;
-        while let Some(start) = rest.find('[') {
-            let Some(end) = rest[start..].find(']') else {
-                break;
-            };
-            let end = start + end + 1;
-            spans.push(Span::styled(rest[..start].to_string(), normal));
-            spans.push(Span::styled(
-                rest[start..end].to_string(),
-                Style::new()
-                    .fg(self.palette.blue)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            rest = &rest[end..];
-        }
-        spans.push(Span::styled(rest.to_string(), normal));
-        Line::from(spans)
-    }
-
-    pub fn muted(&self) -> Style {
-        Style::new().fg(self.palette.subtle)
-    }
-
-    pub fn selected(&self) -> Style {
-        Style::new()
-            .fg(self.palette.blue)
-            .bg(self.palette.surface0)
-            .add_modifier(Modifier::BOLD)
-    }
-
-    pub fn title(&self) -> Style {
-        Style::new()
-            .fg(self.palette.text)
-            .add_modifier(Modifier::BOLD)
-    }
-
-    pub fn help_title(&self) -> Style {
-        Style::new()
-            .fg(self.palette.blue)
-            .add_modifier(Modifier::BOLD)
-    }
-
-    pub fn kind(&self) -> Style {
-        Style::new().fg(self.palette.blue)
-    }
-
-    pub fn runner_backend(&self) -> Style {
-        Style::new()
-            .fg(self.palette.green)
-            .add_modifier(Modifier::BOLD)
-    }
-}
-
-impl Palette {
-    fn default_dark() -> Self {
-        Self {
-            base: Color::Rgb(30, 30, 46),
-            lavender: Color::Rgb(180, 190, 254),
-            text: Color::Rgb(205, 214, 244),
-            subtle: Color::Rgb(108, 112, 134),
-            surface0: Color::Rgb(49, 50, 68),
-            blue: Color::Rgb(137, 180, 250),
-            pink: Color::Rgb(245, 194, 231),
-            green: Color::Rgb(166, 227, 161),
-            yellow: Color::Rgb(249, 226, 175),
-            red: Color::Rgb(243, 139, 168),
+    fn cursor(&self, focused: bool) -> Style {
+        if focused {
+            self.selected()
+        } else {
+            self.muted()
         }
     }
-}
 
-fn parse_palette(raw: &str) -> Palette {
-    let values = raw
-        .lines()
-        .filter_map(parse_assignment)
-        .collect::<HashMap<_, _>>();
-    let fallback = Palette::default_dark();
+    fn marker(&self, focused: bool) -> &'static str {
+        if focused {
+            self.glyph("▸ ", "> ")
+        } else {
+            self.glyph("› ", "- ")
+        }
+    }
 
-    let color_or = |key: &str, fallback: Color| color(&values, key).unwrap_or(fallback);
+    fn kind(&self) -> Style {
+        self.style(Role::Primary)
+    }
 
-    Palette {
-        base: color_or("BASE", fallback.base),
-        lavender: color_or("LAVENDER", fallback.lavender),
-        text: color_or("TEXT", fallback.text),
-        subtle: color_or("SUBTLE", fallback.subtle),
-        surface0: color_or("SURFACE0", fallback.surface0),
-        blue: color_or("BLUE", fallback.blue),
-        pink: color_or("PINK", fallback.pink),
-        green: color_or("GREEN", fallback.green),
-        yellow: color_or("YELLOW", fallback.yellow),
-        red: color_or("RED", fallback.red),
+    fn runner_backend(&self) -> Style {
+        self.style(Role::Success).add_modifier(Modifier::BOLD)
     }
 }
 
-fn parse_assignment(line: &str) -> Option<(String, String)> {
-    let (key, value) = line.split_once('=')?;
-    let key = key.trim();
-    if key.is_empty() || key.starts_with('#') {
-        return None;
+/// A line of plain help text.
+pub fn prose(text: impl Into<String>, theme: &Theme) -> Line<'static> {
+    Line::styled(text.into(), theme.style(Role::Text))
+}
+
+/// `prose` then every hint, for panel footers that wrap instead of dropping hints.
+pub fn hints(prose: &str, bindings: &[Binding], theme: &Theme) -> Line<'static> {
+    let mut line = hint_line(bindings, usize::MAX, theme);
+    if !prose.is_empty() {
+        let gap = if bindings.is_empty() { "" } else { "  " };
+        line.spans.insert(
+            0,
+            Span::styled(format!("{prose}{gap}"), theme.style(Role::Text)),
+        );
     }
-    let value = value.trim().trim_matches('"').trim_matches('\'');
-    key.chars()
-        .all(|character| character.is_ascii_uppercase() || character == '_')
-        .then(|| (key.to_string(), value.to_string()))
+    line
 }
 
-fn color(values: &HashMap<String, String>, key: &str) -> Option<Color> {
-    values.get(key).and_then(|value| parse_hex_color(value))
+/// Shows `path` with the home folder as `~`.
+pub fn home_path(path: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && path.starts_with(&home) => match &path[home.len()..] {
+            "" => "~".into(),
+            rest if rest.starts_with('/') => format!("~{rest}"),
+            _ => path.into(),
+        },
+        _ => path.into(),
+    }
 }
 
-fn parse_hex_color(value: &str) -> Option<Color> {
-    let hex = value.strip_prefix('#')?;
-    (hex.len() == 6)
-        .then(|| {
-            let red = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let green = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let blue = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            Some(Color::Rgb(red, green, blue))
-        })
-        .flatten()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tuikit::Depth;
+
+    #[test]
+    fn focus_is_visible_without_colour() {
+        let mono = Theme {
+            depth: Depth::Mono,
+            ascii: true,
+        };
+        assert_ne!(mono.cursor(true), mono.cursor(false));
+        assert_ne!(mono.marker(true), mono.marker(false));
+        let line = hints("Type value", &[Binding::new("Enter", "next")], &mono);
+        assert_eq!(line.to_string(), "Type value  [Enter] next");
+    }
+
+    #[test]
+    fn home_becomes_a_tilde_only_at_a_folder_boundary() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        if home.is_empty() {
+            return;
+        }
+        assert_eq!(home_path(&format!("{home}/code/pde")), "~/code/pde");
+        assert_eq!(home_path(&home), "~");
+        assert_eq!(home_path(&format!("{home}x/pde")), format!("{home}x/pde"));
+        assert_eq!(home_path("/opt/pde"), "/opt/pde");
+    }
 }

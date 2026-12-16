@@ -2,7 +2,7 @@ pub fn render(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &mut WorkspaceState,
-    theme: &UiTheme,
+    theme: &Theme,
 ) -> Rect {
     // Two columns when wide; one stacked column (focused card enlarged) when narrow.
     let focus_index = match state.focus {
@@ -35,21 +35,39 @@ pub fn render(
     ratatui::widgets::Block::bordered().inner(focused)
 }
 
+/// Cells left for row text inside a frame, after the borders and the cursor marker.
+fn row_width(area: Rect) -> usize {
+    usize::from(area.width).saturating_sub(4)
+}
+
+/// A list in a pane frame; the cursor row looks different when the pane is not focused.
+fn pane_list(
+    items: Vec<ListItem<'static>>,
+    title: &str,
+    focused: bool,
+    width: u16,
+    theme: &Theme,
+) -> List<'static> {
+    List::new(items)
+        .block(panels::frame(title, focused, width, theme))
+        .highlight_style(theme.cursor(focused))
+        .highlight_symbol(theme.marker(focused))
+}
+
 fn render_projects(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &mut WorkspaceState,
-    theme: &UiTheme,
+    theme: &Theme,
 ) {
+    let width = row_width(area);
     let items = state
         .projects
         .iter()
-        .map(|project| project_item(project, theme))
+        .map(|project| project_item(project, width, theme))
         .collect::<Vec<_>>();
-    let list = List::new(items)
-        .block(theme.panel_block("[1] Global / Projects", state.focus == FocusPane::Projects))
-        .highlight_style(theme.selected())
-        .highlight_symbol("> ");
+    let focused = state.focus == FocusPane::Projects;
+    let list = pane_list(items, "[1] Global / Projects", focused, area.width, theme);
     frame.render_stateful_widget(list, area, &mut state.project_list);
 }
 
@@ -57,34 +75,32 @@ fn render_workspaces(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &mut WorkspaceState,
-    theme: &UiTheme,
+    theme: &Theme,
 ) {
-    let title = state
-        .detail
-        .as_ref()
-        .map(workspaces_title)
-        .unwrap_or_else(|| "Selected / Workspaces".into());
-    let title = format!("[3] {title}");
+    // The title names the pane; branch, layout and path live in the rows and in Details.
+    let title = match &state.detail {
+        Some(detail) => format!("[3] Selected / Workspaces · {}", detail.project.name),
+        None => "[3] Selected / Workspaces".into(),
+    };
+    let focused = state.focus == FocusPane::Workspaces;
     if state.workspace_rows().is_empty()
-        && let Some(status) = state.detail_status()
+        && let Some(status) = state.detail_status(theme)
     {
         frame.render_widget(
             Paragraph::new(status)
-                .block(theme.panel_block(title, state.focus == FocusPane::Workspaces))
+                .block(panels::frame(&title, focused, area.width, theme))
                 .wrap(Wrap { trim: true }),
             area,
         );
         return;
     }
+    let width = row_width(area);
     let rows = state
         .workspace_rows()
         .iter()
-        .map(|row| workspace_item(row, theme))
+        .map(|row| workspace_item(row, width, theme))
         .collect::<Vec<_>>();
-    let list = List::new(rows)
-        .block(theme.panel_block(title, state.focus == FocusPane::Workspaces))
-        .highlight_style(theme.selected())
-        .highlight_symbol("> ");
+    let list = pane_list(rows, &title, focused, area.width, theme);
     frame.render_stateful_widget(list, area, &mut state.workspace_list);
 }
 
@@ -92,7 +108,7 @@ fn render_global_sessions(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &mut WorkspaceState,
-    theme: &UiTheme,
+    theme: &Theme,
 ) {
     render_session_panel(
         frame,
@@ -101,7 +117,7 @@ fn render_global_sessions(
         state.focus == FocusPane::GlobalSessions,
         &state.global_sessions,
         &mut state.global_session_list,
-        "No active global tmux/zellij sessions.",
+        Line::from("No active global tmux/zellij sessions."),
         theme,
     );
 }
@@ -110,22 +126,23 @@ fn render_project_sessions(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &mut WorkspaceState,
-    theme: &UiTheme,
+    theme: &Theme,
 ) {
     let title = state
         .selected_project()
         .map(|project| format!("[4] Selected / Sessions for {}", project.slug))
         .unwrap_or_else(|| "[4] Selected / Sessions".into());
-    let empty_text = state.detail_status()
-        .unwrap_or("No active tmux/zellij sessions for selected project.").to_string();
+    let empty = state
+        .detail_status(theme)
+        .unwrap_or_else(|| Line::from("No active tmux/zellij sessions for selected project."));
     render_session_panel(
         frame,
         area,
-        title,
+        &title,
         state.focus == FocusPane::ProjectSessions,
         &state.project_sessions,
         &mut state.project_session_list,
-        &empty_text,
+        empty,
         theme,
     );
 }
@@ -135,43 +152,31 @@ fn render_project_sessions(
 fn render_session_panel(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
-    title: impl Into<String>,
+    title: &str,
     focused: bool,
     sessions: &[SessionRow],
     list_state: &mut ListState,
-    empty_text: &str,
-    theme: &UiTheme,
+    empty: Line<'static>,
+    theme: &Theme,
 ) {
-    let title = title.into();
     if sessions.is_empty() {
-        let empty = Paragraph::new(empty_text)
-            .block(theme.panel_block(title, focused))
+        let empty = Paragraph::new(empty)
+            .block(panels::frame(title, focused, area.width, theme))
             .wrap(Wrap { trim: true });
         frame.render_widget(empty, area);
         return;
     }
 
+    let width = row_width(area);
     let rows = sessions
         .iter()
-        .map(|session| session_item(session, theme))
+        .map(|session| session_item(session, width, theme))
         .collect::<Vec<_>>();
-    let list = List::new(rows)
-        .block(theme.panel_block(title, focused))
-        .highlight_style(theme.selected())
-        .highlight_symbol("> ");
+    let list = pane_list(rows, title, focused, area.width, theme);
     frame.render_stateful_widget(list, area, list_state);
 }
 
-fn workspaces_title(detail: &ProjectInspect) -> String {
-    let branch = detail.project.base_branch.as_deref().unwrap_or("-");
-    let layout = detail.project.layout_variant.as_deref().unwrap_or("-");
-    format!(
-        "Selected / Workspaces  {} ({}) branch:{branch} layout:{layout} path:{}",
-        detail.project.name, detail.project.slug, detail.project.path
-    )
-}
-
-fn project_item(project: &Project, theme: &UiTheme) -> ListItem<'static> {
+fn project_item(project: &Project, width: usize, theme: &Theme) -> ListItem<'static> {
     let branch = project.base_branch.as_deref().unwrap_or("-");
     let layout = project.layout_variant.as_deref().unwrap_or("-");
     ListItem::new(vec![
@@ -179,14 +184,17 @@ fn project_item(project: &Project, theme: &UiTheme) -> ListItem<'static> {
             Span::styled(project.name.clone(), theme.title()),
             Span::raw(format!(" ({})", project.slug)),
         ]),
-        Line::from(format!(
-            "    branch: {branch}  layout: {layout}  path: {}",
-            project.path
+        Line::from(fit(
+            &format!(
+                "    branch: {branch}  layout: {layout}  path: {}",
+                home_path(&project.path)
+            ),
+            width,
         )),
     ])
 }
 
-fn workspace_item(row: &WorkspaceRow, theme: &UiTheme) -> ListItem<'static> {
+fn workspace_item(row: &WorkspaceRow, width: usize, theme: &Theme) -> ListItem<'static> {
     let marker = if row.kind == "main" {
         "main"
     } else {
@@ -212,18 +220,30 @@ fn workspace_item(row: &WorkspaceRow, theme: &UiTheme) -> ListItem<'static> {
             Span::styled(format!("  [{marker}]"), theme.kind()),
             Span::raw(format!("  sessions: {sessions}")),
         ]),
-        Line::from(format!("    {}", row.path)),
+        Line::from(fit(&format!("    {}", home_path(&row.path)), width)),
     ])
 }
 
-fn session_item(row: &SessionRow, theme: &UiTheme) -> ListItem<'static> {
-    let backend = match row.backend {
+fn backend_name(backend: SessionBackend) -> &'static str {
+    match backend {
         SessionBackend::Tmux => "tmux",
         SessionBackend::Zellij => "zellij",
-    };
-    ListItem::new(Line::from(vec![
+    }
+}
+
+/// `tmux  label`, plus the session name only when the label does not already say it.
+fn session_item(row: &SessionRow, width: usize, theme: &Theme) -> ListItem<'static> {
+    let backend = backend_name(row.backend);
+    let mut spans = vec![
         Span::styled(backend, theme.runner_backend()),
         Span::raw(format!("  {}", row.label)),
-        Span::raw(format!("\n    {}", row.session)),
-    ]))
+    ];
+    if row.label != row.session {
+        spans.push(Span::styled(format!("  {}", row.session), theme.muted()));
+    }
+    let mut line = Line::from(spans);
+    if line.width() > width {
+        line = Line::from(fit(&line.to_string(), width));
+    }
+    ListItem::new(line)
 }

@@ -82,7 +82,10 @@ fn navigation_stays_responsive_while_worker_is_blocked_and_skips_queued_projects
     assert!(before.elapsed() < Duration::from_millis(100));
     assert_eq!(state.selected_project().unwrap().slug, "gamma");
     assert!(state.detail.is_none());
-    assert_eq!(state.detail_status(), Some("Loading…"));
+    assert_eq!(
+        status(&state).as_deref(),
+        Some("~ LOADING  Loading workspaces…")
+    );
 
     release.send(()).unwrap();
     assert_eq!(
@@ -166,10 +169,13 @@ fn background_errors_are_visible_and_recoverable_without_losing_selection() {
         state.accept_background(failed).as_deref(),
         Some("cannot inspect alpha")
     );
-    assert_eq!(state.detail_status(), Some("cannot inspect alpha"));
+    assert_eq!(
+        status(&state).as_deref(),
+        Some("x ERROR  cannot inspect alpha · [r]efresh to retry")
+    );
     assert_eq!(state.selected_project().unwrap().slug, "alpha");
     state.accept_background(result(0, "alpha"));
-    assert!(state.detail_status().is_none());
+    assert!(status(&state).is_none());
     assert_eq!(state.workspace_rows().len(), 1);
 }
 
@@ -215,4 +221,12 @@ fn session_snapshot_contains_both_backends_and_supports_an_empty_registry() {
     });
     assert_eq!(state.global_sessions.len(), 2);
     assert_eq!(state.global_session_list.selected(), Some(0));
+}
+
+fn status(state: &WorkspaceState) -> Option<String> {
+    let theme = tuikit::Theme {
+        depth: tuikit::Depth::Mono,
+        ascii: true,
+    };
+    state.detail_status(&theme).map(|line| line.to_string())
 }

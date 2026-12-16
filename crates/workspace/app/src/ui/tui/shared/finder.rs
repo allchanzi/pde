@@ -10,12 +10,50 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     text::Span,
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
-use tuikit::smart_contains;
+use tuikit::{Binding, PINNED, Theme, smart_contains};
 use workspace_core::worktree::list_branches;
 
-use super::{selection::PickerSearch, ui::theme::UiTheme};
+use super::{
+    selection::PickerSearch,
+    ui::theme::{Styles, hints},
+};
+
+const SEARCH_KEYS: &[Binding] = &[
+    Binding::new("Enter", "find").priority(PINNED),
+    Binding::new("Esc", "close").priority(PINNED),
+];
+const FOLDER_SEARCH_KEYS: &[Binding] = &[
+    Binding::new("Enter", "keep matches").priority(PINNED),
+    Binding::new("Esc", "close").priority(PINNED),
+];
+const RESULT_KEYS: &[Binding] = &[
+    Binding::new("Enter", "pick folder"),
+    Binding::new("l/→", "open"),
+    Binding::new("h/←", "back to browsing"),
+    Binding::new("j/k", "select"),
+    Binding::new("/", "search again"),
+    Binding::new("Esc", "close"),
+];
+const FOLDER_KEYS: &[Binding] = &[
+    Binding::new("Enter", "pick folder"),
+    Binding::new(".", "pick current"),
+    Binding::new("l/→", "open"),
+    Binding::new("h/←", "up"),
+    Binding::new("j/k", "select"),
+    Binding::new("/", "search all folders"),
+    Binding::new("Esc", "close"),
+];
+const BRANCH_KEYS: &[Binding] = &[
+    Binding::new("Enter", "pick branch"),
+    Binding::new("j/k/↑/↓", "select"),
+    Binding::new("gg/G", "first/last"),
+    Binding::new("/", "search"),
+    Binding::new("n/N", "matches"),
+    Binding::new("Esc", "close"),
+    Binding::new("?", "help"),
+];
 
 /// Expands a leading `~` so typed paths can be looked up on disk.
 pub fn expand_home(value: &str) -> PathBuf {
@@ -318,38 +356,25 @@ impl Finder {
         FinderStep::Stay
     }
 
-    pub fn footer_help(&self) -> &'static str {
+    /// What to type, if anything, and the keys of the current state.
+    pub fn footer_help(&self) -> (&'static str, &'static [Binding]) {
         match (self.searching(), &self.dir) {
-            (true, Some(_)) => "Type to search all folders • [Enter] keep matches • [Esc] close",
-            (true, None) => "Type search • [Enter] find • [Esc] close",
-            (false, Some(_)) if self.results.is_some() => {
-                "[Enter] pick folder • [l/→] open • [h/←] back to browsing • [j/k] select • [/] search again • [Esc] close"
-            }
-            (false, Some(_)) => {
-                "[Enter] pick folder • [.] pick current • [l/→] open • [h/←] up • [j/k] select • [/] search all folders • [Esc] close"
-            }
-            (false, None) => {
-                "[Enter] pick branch • [j/k/↑/↓] select • [gg/G] first/last • [/] search • [n/N] matches • [Esc] close • [?] help"
-            }
+            (true, Some(_)) => ("Type to search all folders", FOLDER_SEARCH_KEYS),
+            (true, None) => ("Type search", SEARCH_KEYS),
+            (false, Some(_)) if self.results.is_some() => ("", RESULT_KEYS),
+            (false, Some(_)) => ("", FOLDER_KEYS),
+            (false, None) => ("", BRANCH_KEYS),
         }
     }
 
-    pub fn render(
-        &self,
-        frame: &mut Frame<'_>,
-        popup: Rect,
-        theme: &UiTheme,
-        cursor_enabled: bool,
-    ) {
+    pub fn render(&self, frame: &mut Frame<'_>, popup: Rect, theme: &Theme, cursor_enabled: bool) {
         frame.render_widget(Clear, popup);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(match (&self.title, &self.dir) {
-                (Some(title), _) => title.as_str(),
-                (None, Some(_)) => " Choose folder ",
-                (None, None) => " Choose branch ",
-            })
-            .border_style(theme.focused_border());
+        let title = match (&self.title, &self.dir) {
+            (Some(title), _) => title.trim(),
+            (None, Some(_)) => "Choose folder",
+            (None, None) => "Choose branch",
+        };
+        let block = panels::frame(title, true, popup.width, theme);
         let [info, list, search, shortcuts] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
@@ -367,12 +392,13 @@ impl Finder {
                 ),
                 "(no matching folders)",
             ),
-            (Some(dir), None) => (dir.display().to_string(), "(no subfolders)"),
+            (Some(dir), None) => (display_path(dir), "(no subfolders)"),
             (None, _) => (
                 "Local and origin branches".into(),
                 "(no branches: is the path a git repository?)",
             ),
         };
+        let heading = tuikit::fit(&heading, usize::from(info.width));
         frame.render_widget(Paragraph::new(Span::styled(heading, theme.title())), info);
         if self.entries.is_empty() {
             frame.render_widget(Paragraph::new(Span::styled(empty, theme.muted())), list);
@@ -384,16 +410,17 @@ impl Finder {
                 .map(|name| ListItem::new(format!("{name}{slash}")));
             frame.render_stateful_widget(
                 List::new(items)
-                    .highlight_style(theme.selected())
-                    .highlight_symbol("> "),
+                    .highlight_style(theme.cursor(true))
+                    .highlight_symbol(theme.marker(true)),
                 list,
                 &mut ListState::default().with_selected(Some(self.selected)),
             );
         }
         self.search
             .render(frame, search, theme.help_title(), cursor_enabled);
+        let (text, keys) = self.footer_help();
         frame.render_widget(
-            Paragraph::new(theme.shortcut_line(self.footer_help())).wrap(Wrap { trim: true }),
+            Paragraph::new(hints(text, keys, theme)).wrap(Wrap { trim: true }),
             shortcuts,
         );
     }

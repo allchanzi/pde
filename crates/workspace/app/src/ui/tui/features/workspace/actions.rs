@@ -21,7 +21,12 @@ impl WorkspaceState {
     }
 
     fn update_action(&self) -> Effect {
-        Effect::Suspend(update_command())
+        Effect::ConfirmCommand {
+            title: "Update PDE?".into(),
+            target: "PDE, rtui and pantsui".into(),
+            scope: "Leaves the TUI and reinstalls the binaries; it comes back when done".into(),
+            command: update_command(),
+        }
     }
 
     fn apply_detail(&mut self, detail: Option<ProjectInspect>) {
@@ -44,7 +49,7 @@ impl WorkspaceState {
                 .map(|project| Effect::OpenWorktree { slug: project.slug.clone(), path: project.path.clone(), base: project.base_branch.clone(), new: true })
                 .unwrap_or(Effect::None),
             FocusPane::GlobalSessions | FocusPane::ProjectSessions => {
-                Effect::Message("Sessions: [Enter] attach • [d]elete selected session".into())
+                Effect::Message("Sessions: [Enter] attach • [d] kill session".into())
             }
         }
     }
@@ -66,20 +71,19 @@ impl WorkspaceState {
             FocusPane::Projects => self
                 .selected_project()
                 .map(|project| Effect::ConfirmCommand {
-                    prompt: format!(
-                        "[y]es / [n]o • Remove project \"{}\" from the registry? Files stay on disk.",
-                        project.slug
-                    ),
+                    title: "Unregister project?".into(),
+                    target: format!("{} ({})", project.slug, home_path(&project.path)),
+                    scope: "Removes it from the PDE registry; files stay on disk".into(),
                     command: delete_project_command(&project.slug),
                 })
                 .unwrap_or(Effect::None),
             FocusPane::Workspaces => self
                 .selected_workspace()
                 .and_then(|row| row.branch.as_ref().map(|branch| (row, branch)))
-                .map(|(_, branch)| Effect::ConfirmCommand {
-                    prompt: format!(
-                        "[y]es / [n]o • Delete worktree \"{branch}\"? Uncommitted changes are lost."
-                    ),
+                .map(|(row, branch)| Effect::ConfirmCommand {
+                    title: "Delete worktree?".into(),
+                    target: format!("{branch} ({})", home_path(&row.path)),
+                    scope: "Removes the worktree folder; uncommitted changes are lost".into(),
                     command: delete_worktree_command(
                         self.selected_project()
                             .map(|project| project.slug.as_str())
@@ -125,10 +129,11 @@ impl WorkspaceState {
 
     fn kill_session_action(&self, pane: SessionPane) -> Effect {
         self.selected_session(pane)
-            .map(|session| (session.session.clone(), kill_session_command(session)))
-            .map(|(name, command)| Effect::ConfirmCommand {
-                prompt: format!("[y]es / [n]o • Kill session \"{name}\"? Its processes stop."),
-                command,
+            .map(|session| Effect::ConfirmCommand {
+                title: "Kill session?".into(),
+                target: format!("{} {}", backend_name(session.backend), session.session),
+                scope: "Stops every program running in it; unsaved work there is lost".into(),
+                command: kill_session_command(session),
             })
             .unwrap_or_else(|| Effect::Message("No active session selected".into()))
     }

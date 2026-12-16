@@ -1,9 +1,14 @@
 impl WorkspaceState {
-    pub fn shortcuts(&self) -> &'static str {
+    /// The focused pane's keys, then search, details, menu and help.
+    pub fn footer_keys(&self) -> Vec<Binding> {
+        [self.pane_keys(), FOOTER_KEYS].concat()
+    }
+
+    fn pane_keys(&self) -> &'static [Binding] {
         match self.focus {
-            FocusPane::Projects => "[Enter/o] open • [e]dit • [a]dd • [b]ranch • [d]elete",
-            FocusPane::Workspaces => "[Enter/o] open • [e]dit • [a]dd • [b]ranch • [d]elete",
-            FocusPane::GlobalSessions | FocusPane::ProjectSessions => "[Enter/o] attach • [d]elete session",
+            FocusPane::Projects => PROJECT_KEYS,
+            FocusPane::Workspaces => WORKSPACE_KEYS,
+            FocusPane::GlobalSessions | FocusPane::ProjectSessions => SESSION_KEYS,
         }
     }
 

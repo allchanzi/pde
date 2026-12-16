@@ -13,7 +13,10 @@ use ratatui::{
     text::{Line, Span},
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
-use tuikit::{Nav, NavKeys, NavStep, next_match, smart_contains};
+use tuikit::{
+    Binding, Nav, NavKeys, NavStep, PINNED, Status, Theme, fit, help_lines, next_match,
+    smart_contains,
+};
 
 use workspace_core::workspace::{
     Project, ProjectInspect, SessionBackend, SessionRow, WorkspaceRow, active_project_sessions,
@@ -24,10 +27,65 @@ use workspace_core::workspace::{
 
 use crate::ui::tui::{
     app::Effect,
-    shared::{selection, ui::theme::UiTheme},
+    shared::{
+        selection,
+        ui::theme::{Styles, home_path},
+    },
 };
 
-const HELP: &str = "[?] help • [j/k] select • [h/l/1-4] focus • [gg/G] first/last • [Ctrl+u/d] half page • [Ctrl+b/f] full page • [Enter/o] open or attach • [/] search • [a]dd • [b]ranch • [e]dit • [d]elete • [r]efresh • [u]pdate • [q]uit";
+// `d` ranks second: it means something different in every pane.
+const PROJECT_KEYS: &[Binding] = &[
+    Binding::new("Enter", "open").priority(9),
+    Binding::new("a", "add project").priority(7),
+    Binding::new("e", "edit").priority(6),
+    Binding::new("b", "branch").priority(5),
+    Binding::new("d", "unregister").priority(8),
+];
+
+const WORKSPACE_KEYS: &[Binding] = &[
+    Binding::new("Enter", "open").priority(9),
+    Binding::new("a", "add worktree").priority(7),
+    Binding::new("e", "edit project").priority(6),
+    Binding::new("b", "branch").priority(5),
+    Binding::new("d", "delete worktree").priority(8),
+];
+
+const SESSION_KEYS: &[Binding] = &[
+    Binding::new("Enter", "attach").priority(9),
+    Binding::new("d", "kill session").priority(8),
+];
+
+/// Shown after the pane keys in the footer.
+const FOOTER_KEYS: &[Binding] = &[
+    Binding::new("/", "search").priority(3),
+    Binding::new("v", "details").priority(2),
+    Binding::new("Space", "menu").priority(PINNED),
+    Binding::new("?", "help").priority(PINNED),
+];
+
+/// Every key outside the pane keys, for the help overlay.
+const GLOBAL_KEYS: &[Binding] = &[
+    Binding::new("o", "same as Enter"),
+    Binding::new("j/k ↓/↑", "select next/previous item"),
+    Binding::new("h/l", "focus left/right"),
+    Binding::new("1-4", "jump to a pane"),
+    Binding::new("Tab/Shift+Tab", "next/previous pane"),
+    Binding::new("Ctrl+h/j/k/l", "focus in that direction"),
+    Binding::new("gg/G Home/End", "first/last item"),
+    Binding::new("Ctrl+d/u", "half page"),
+    Binding::new("Ctrl+f/b", "full page"),
+    Binding::new("/", "search, smartcase"),
+    Binding::new("n/N", "next/previous match"),
+    Binding::new("v", "details of the selected project"),
+    Binding::new("r", "refresh"),
+    Binding::new("u", "update PDE, rtui and pantsui (asks first)"),
+    Binding::new("Space", "menu (which-key)"),
+    Binding::new("mouse drag", "select text; y or Ctrl+c copies"),
+    Binding::new("Esc", "dismiss the message"),
+    Binding::new("Ctrl+c", "cancel what is open or pending"),
+    Binding::new("?", "toggle help"),
+    Binding::new("q", "quit"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusPane {
@@ -117,6 +175,19 @@ impl WorkspaceState {
             detail_loading: false,
             detail_error: None,
         }
+    }
+}
+
+#[cfg(test)]
+impl WorkspaceState {
+    pub(crate) fn fixture_projects(&mut self, projects: Vec<Project>) {
+        self.projects = projects;
+        selection::select_first_when_present(&mut self.project_list, self.projects.len());
+    }
+
+    pub(crate) fn fixture_sessions(&mut self, sessions: Vec<SessionRow>) {
+        self.global_sessions = sessions;
+        selection::clamp_selection(&mut self.global_session_list, self.global_sessions.len());
     }
 }
 
