@@ -187,7 +187,8 @@ fn clip(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
 /// overdrawn: `right` is shortened with "…", or dropped when too little is left.
 fn padded(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: u16) -> Line<'static> {
     let left = clip(left, usize::from(width));
-    let free = usize::from(width).saturating_sub(left.iter().map(Span::width).sum::<usize>() + 1);
+    // Two cells keep the right-hand counts visibly apart from the left text.
+    let free = usize::from(width).saturating_sub(left.iter().map(Span::width).sum::<usize>() + 2);
     let right = if free < 12 {
         Vec::new()
     } else {
