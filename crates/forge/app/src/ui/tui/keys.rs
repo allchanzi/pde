@@ -1760,6 +1760,7 @@ mod tests {
         let theme = tuikit::Theme {
             depth: tuikit::Depth::Mono,
             ascii: true,
+            palette: tuikit::Palette::MOCHA,
         };
         tuikit::hint_line(&app.hints(), width, &theme)
             .spans
