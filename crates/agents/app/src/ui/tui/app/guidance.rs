@@ -726,18 +726,25 @@ pub(crate) fn draw_hints(frame: &mut Frame<'_>, nav: &Navigation, config: &Confi
         )
     } else if context(nav) == Context::Workflow {
         let mut parts = nav.workflow.as_ref().map(|w| w.hints()).unwrap_or_default();
-        // One help hint: `?` where the workflow takes it, else the global key.
-        if !parts.iter().any(|p| p == "[?] Help") {
-            parts.push(texts::fill(
+        // One help hint, always shown: `?` where the workflow takes it, else the global key.
+        let help = match parts.iter().position(|p| p == "[?] Help") {
+            Some(index) => parts.remove(index),
+            None => texts::fill(
                 texts::help::HELP_HINT,
                 &[("help", &super::shortcuts::label(config.ui.help_key))],
-            ));
-        }
+            ),
+        };
         parts.push(texts::fill(
             texts::help::ACTIONS_HINT,
             &[("menu", &super::shortcuts::label(config.ui.menu_key))],
         ));
-        fit_priority(&parts, area.width)
+        let reserved = u16::try_from(Span::raw(help.as_str()).width() + 2).unwrap_or(u16::MAX);
+        let rest = fit_priority(&parts, area.width.saturating_sub(reserved));
+        if rest.is_empty() {
+            help
+        } else {
+            format!("{rest}  {help}")
+        }
     } else if context(nav) == Context::Menu {
         let matches = super::ux::menu_matches(&nav.ux.menu_query);
         let runnable = nav.ux.menu.is_some_and(|index| {
