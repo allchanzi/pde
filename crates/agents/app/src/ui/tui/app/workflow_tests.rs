@@ -585,7 +585,7 @@ printf '{{"type":"turn.completed"}}\n'"#,
     for (select, number) in [("g", 1), ("G", 2)] {
         keys(&mut nav, select);
         let label = |nav: &Navigation| wf(nav).tasks()[number - 1].state.label();
-        keys(&mut nav, "ry");
+        keys(&mut nav, "xy");
         wait(&mut nav, &mut jobs, |nav| label(nav) != "RUNNING");
         assert_eq!(label(&nav), "VERIFIED", "{:?}", wf(&nav).tasks());
         keys(&mut nav, "my");
@@ -596,4 +596,49 @@ printf '{{"type":"turn.completed"}}\n'"#,
     assert_eq!(git(&["status", "--porcelain"]), "");
     assert_eq!(git(&["worktree", "list"]).lines().count(), 1);
     assert_eq!(git(&["branch", "--format=%(refname:short)"]), "main");
+}
+
+#[test]
+fn narrow_workflow_footer_keeps_the_views_own_keys_and_one_help_hint() {
+    let state = Temp::new("hints-state");
+    let project = Temp::new("hints-project");
+    fs::create_dir(project.0.join("docs")).unwrap();
+    fs::write(project.0.join("docs/plan.md"), "# Plan\n").unwrap();
+    let mut nav = Navigation::default();
+    open(&mut nav, &state.0, &project.0, "fake-codex".into());
+    nav.workflow
+        .as_mut()
+        .unwrap()
+        .engine
+        .as_mut()
+        .unwrap()
+        .import("docs/plan.md", "")
+        .unwrap();
+    send(&mut nav, KeyCode::Enter);
+    let config = crate::app::config::Config::parse(Vec::<std::ffi::OsString>::new()).unwrap();
+    let theme = crate::presentation::theme::Theme::default();
+    let footer = |width: u16| {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 24)).unwrap();
+        terminal
+            .draw(|f| super::super::guidance::draw_hints(f, &nav, &config, &theme))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..width)
+            .map(|x| buffer[(x, 23)].symbol().to_string())
+            .collect::<String>()
+    };
+    let narrow = footer(80);
+    for key in ["[a/r/d/u] Decide", "[c] Comment", "[f] Filter"] {
+        assert!(narrow.contains(key), "{narrow}");
+    }
+    let wide = footer(160);
+    assert!(
+        wide.contains("[⇧W ⇧R ⇧A ⇧I] Steps") && wide.contains("[?] Help"),
+        "{wide}"
+    );
+    assert!(
+        !wide.contains("Alt+i") && !narrow.contains("Alt+i"),
+        "{wide}"
+    );
 }

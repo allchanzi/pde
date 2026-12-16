@@ -1661,10 +1661,13 @@ fn role_templates_choose_client_model_and_reviewers() {
     let retried = starts(&mut wf).remove(0);
     assert_eq!(retried.model.as_deref(), Some("haiku"));
     run(&mut wf, &retried, done(&review(&[("minor", "Wording")])));
-    assert!(
-        wf.status().starts_with("REVIEW COMPLETE"),
-        "{}",
-        wf.status()
+    // An undecided finding makes deciding the next action, with a gauge.
+    assert_eq!(wf.status(), "DECIDE  [░░░░░░░░░░] 0/1 decided");
+    let id = workflow(&wf).findings[0].id.clone();
+    engine(&mut wf).decide(&id, Decision::Deferred).unwrap();
+    assert_eq!(
+        wf.status(),
+        "REVIEW COMPLETE: 1/1 — [⇧W]rite revision or [⇧A]pprove"
     );
 
     // The author has its own template, and an invalid file starts nothing.
@@ -1719,7 +1722,7 @@ fn tasks_follow_their_dependencies_and_survive_a_restart() {
     let _serial = crate::contracts::process_test_lock();
     let fx = Fixture::new();
     let mut wf = approved(&fx);
-    press(&mut wf, "5r");
+    press(&mut wf, "5x");
     assert!(wf.notice.contains("no tasks yet"), "{}", wf.notice);
     press(&mut wf, "p");
     assert!(starts(&mut wf).is_empty(), "planning asks first");
@@ -1734,9 +1737,9 @@ fn tasks_follow_their_dependencies_and_survive_a_restart() {
     assert!(text.contains("2 Use store (after 1)"), "{text}");
 
     // A dependent task waits; independent ones run at the same time.
-    press(&mut wf, "jr");
+    press(&mut wf, "jx");
     assert!(wf.confirm.is_none() && wf.notice.contains("Merge task(s) 1 first"));
-    press(&mut wf, "kr");
+    press(&mut wf, "kx");
     assert!(task_starts(&mut wf).is_empty(), "running asks first");
     let text = screen(&mut wf, 60, 16);
     assert!(
@@ -1744,7 +1747,7 @@ fn tasks_follow_their_dependencies_and_survive_a_restart() {
         "{text}"
     );
     assert!(text.contains("$ test -f a"), "{text}");
-    press(&mut wf, "yGry");
+    press(&mut wf, "yGxy");
     let running = task_starts(&mut wf);
     assert_eq!(running.len(), 2);
     let TaskStep::Run(first) = &running[0].step else {
@@ -1800,7 +1803,7 @@ fn tasks_follow_their_dependencies_and_survive_a_restart() {
     press(&mut wf, "5gmy");
     let merge = task_starts(&mut wf).remove(0);
     finish(&mut wf, &merge.id, TaskOutcome::Merged { note: None });
-    press(&mut wf, "jry");
+    press(&mut wf, "jxy");
     let second = task_starts(&mut wf).remove(0);
     finish(
         &mut wf,
@@ -1811,7 +1814,7 @@ fn tasks_follow_their_dependencies_and_survive_a_restart() {
         },
     );
     assert!(screen(&mut wf, 100, 30).contains("boom"));
-    press(&mut wf, "ry");
+    press(&mut wf, "xy");
     let again = task_starts(&mut wf).remove(0);
     let TaskStep::Run(again_run) = &again.step else {
         panic!()
@@ -1824,14 +1827,20 @@ fn tasks_follow_their_dependencies_and_survive_a_restart() {
             .any(|e| matches!(e, Effect::Cancel(id) if id == &again.id))
     );
     finish(&mut wf, &again.id, TaskOutcome::Cancelled);
-    press(&mut wf, "dy");
+    // Plain d and r do nothing in Tasks; Shift+D asks with the task's title.
+    press(&mut wf, "dr");
+    assert!(wf.confirm.is_none() && task_starts(&mut wf).is_empty());
+    press(&mut wf, "D");
+    let text = screen(&mut wf, 130, 40);
+    assert!(text.contains("Discard task 2 \"Use store\"?"), "{text}");
+    press(&mut wf, "y");
     let discard = task_starts(&mut wf).remove(0);
     finish(&mut wf, &discard.id, TaskOutcome::Discarded);
     assert_eq!(wf.tasks()[1].state, TaskState::Planned);
 
     // A changed document is no longer the approved plan.
     fx.write("docs/a.md", "# Changed\n");
-    press(&mut wf, "r");
+    press(&mut wf, "x");
     assert!(
         wf.notice.contains("not the current approval"),
         "{}",
@@ -1946,5 +1955,130 @@ fn fix_inbox_lists_fixes_and_opens_this_projects_fix_as_a_brief() {
         wf.form.fields[0]
             .text
             .starts_with("Fix: KeyError: x\n\nFrom sentui.\n\nKeyError in app/view.py:42")
+    );
+}
+
+/// The bottom row of a screen, without trailing blanks.
+fn bar(text: &str) -> String {
+    text.lines().last().unwrap().trim_end().to_owned()
+}
+
+#[test]
+fn findings_show_focus_glyphs_next_action_and_cut_titles_with_an_ellipsis() {
+    let fx = Fixture::new();
+    let long = "A very long finding title that cannot possibly fit into the findings list";
+    let mut wf = reviewed(
+        &fx,
+        [
+            done(&review(&[("major", long), ("blocker", "Two")])),
+            done(&review(&[])),
+            done(&review(&[])),
+        ],
+    );
+    for (width, height) in [(130, 40), (80, 24)] {
+        let text = screen(&mut wf, width, height);
+        assert!(
+            text.contains("◐ DECIDE  [░░░░░░░░░░] 0/2 decided"),
+            "{text}"
+        );
+        assert!(!text.contains("ACTIVE") && !text.contains("REVIEW COMPLETE"));
+        assert!(text.contains("▶[1] Findings"), "{text}");
+        // Focus is the rounded border, not a word or color alone.
+        assert!(text.contains('╭'), "{text}");
+        assert!(
+            text.contains("▲ major") && text.contains("◆ blocker"),
+            "{text}"
+        );
+        assert!(text.contains("? open") && text.contains('…'), "{text}");
+        assert!(bar(&text).contains("[⇧W]rite revision"), "{text}");
+    }
+    wf.key(key(KeyCode::Char('d')));
+    let text = screen(&mut wf, 130, 40);
+    assert!(text.contains("⧗ deferred"), "{text}");
+    assert!(text.contains("[█████░░░░░] 1/2 decided"), "{text}");
+
+    // A missing working document is expected until exported: muted, not ▲.
+    fs::remove_file(fx.project.0.join("docs/a.md")).unwrap();
+    engine(&mut wf).refresh_live();
+    let text = screen(&mut wf, 130, 40);
+    assert!(
+        text.contains("○ document not written yet — [e] in Jobs"),
+        "{text}"
+    );
+    assert!(!text.contains("▲ DOCUMENT"), "{text}");
+    // Jobs: `w` no longer writes, [e]xport does.
+    press(&mut wf, "4w");
+    assert!(!fx.project.0.join("docs/a.md").exists());
+    let text = screen(&mut wf, 130, 40);
+    assert!(bar(&text).contains("[e]xport to file"), "{text}");
+    assert!(!text.contains("[w]rite"), "{text}");
+    press(&mut wf, "e");
+    assert_eq!(fx.read("docs/a.md"), "# Doc\n");
+}
+
+#[test]
+fn bars_end_on_whole_labels_and_team_has_no_leading_separator() {
+    let fx = Fixture::new();
+    fx.write("docs/a.md", "# Doc\n");
+    let mut wf = fx.open();
+    engine(&mut wf).import("docs/a.md", "").unwrap();
+    wf.key(key(KeyCode::Enter));
+    press(&mut wf, "5");
+    let text = screen(&mut wf, 130, 40);
+    let line = bar(&text);
+    for label in ["e[x]ecute", "[⇧D]iscard", "[⇧I]mplement"] {
+        assert!(line.contains(label), "{line}");
+    }
+    assert!(!text.contains("[r]un") && !text.contains("[d]iscard"));
+    // No tasks: one hint line instead of an empty detail box.
+    assert!(text.contains("Task detail shows here once"), "{text}");
+    assert!(!text.contains("Task detail ─"), "{text}");
+    // Narrower: labels that do not fit are left out whole, never cut.
+    let line = bar(&screen(&mut wf, 90, 24));
+    let mut labels = wf.page_buttons();
+    labels.extend(wf.bar().into_iter().map(|(label, _)| label));
+    assert!(labels.iter().any(|l| line.ends_with(l.as_str())), "{line}");
+    press(&mut wf, "6");
+    let line = bar(&screen(&mut wf, 130, 40));
+    assert!(line.trim_start().starts_with("Workflow:"), "{line}");
+}
+
+#[test]
+fn start_reloads_the_inbox_only_with_ctrl_r() {
+    let fx = Fixture::new();
+    let mut wf = fx.open();
+    assert_eq!(wf.page, Page::Start);
+    wf.key(key(KeyCode::Char('r')));
+    assert!(wf.notice.is_empty(), "{}", wf.notice);
+    wf.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    assert!(wf.notice.starts_with("Fix inbox:"), "{}", wf.notice);
+    assert!(wf.hints().contains(&"[Ctrl+r] Reload inbox".to_owned()));
+}
+
+#[test]
+fn help_starts_with_the_views_keys_and_names_all_six_views() {
+    let fx = Fixture::new();
+    let mut wf = reviewed(
+        &fx,
+        [done(&review(&[])), done(&review(&[])), done(&review(&[]))],
+    );
+    let help = wf.help();
+    assert_eq!(help[0], "◆ KEYS IN THIS VIEW");
+    assert!(
+        help[1].contains("[j/k]") && help[1].contains("Move"),
+        "{help:?}"
+    );
+    assert!(help.contains(&"◆ FINDINGS".to_owned()) && help.contains(&"◆ JOBS".to_owned()));
+    assert!(
+        help.iter().any(|l| l.contains("5 Tasks, 6 Team")),
+        "{help:?}"
+    );
+    // The plain footer style spells Shift out.
+    wf.plain = true;
+    assert!(wf.bar()[0].0.starts_with("[Shift+W]"), "{:?}", wf.bar());
+    assert!(
+        wf.hints()
+            .iter()
+            .any(|h| h == "[Shift+W Shift+R Shift+A Shift+I] Steps")
     );
 }

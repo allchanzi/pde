@@ -54,10 +54,11 @@ impl DesignWorkflow {
                 return;
             }
             KeyCode::Char('p') if plain => return self.task_button(0),
-            KeyCode::Char('r') if plain => return self.task_button(1),
+            KeyCode::Char('x') if plain => return self.task_button(1),
             KeyCode::Char('s') if plain => return self.task_button(2),
             KeyCode::Char('m') if plain => return self.task_button(3),
-            KeyCode::Char('d') if plain => return self.task_button(4),
+            // Shift: destructive, kept off the plain `d` that defers in Findings.
+            KeyCode::Char('D') if plain => return self.task_button(4),
             KeyCode::Char('i') if plain => return self.task_button(5),
             KeyCode::Char('o') if plain => return self.task_button(6),
             _ => return,
@@ -71,10 +72,10 @@ impl DesignWorkflow {
     pub fn task_buttons(&self) -> Vec<String> {
         vec![
             "[p]lan".into(),
-            "[r]un".into(),
+            "e[x]ecute".into(),
             "[s]top".into(),
             "[m]erge".into(),
-            "[d]iscard".into(),
+            format!("[{}]iscard", self.shift('D')),
             if self.input_view {
                 "[i]nput: on".into()
             } else {
@@ -192,7 +193,14 @@ impl DesignWorkflow {
                 "Merge task {number} into {target}? If that moved, it is only updated and verified."
             ),
             TaskAction::Discard => {
-                format!("Discard task {number}? Unmerged work is lost: its worktree and branch go.")
+                let title = self
+                    .tasks()
+                    .iter()
+                    .find(|t| t.number == number)
+                    .map_or("", |t| t.title.as_str());
+                format!(
+                    "Discard task {number} \"{title}\"? Unmerged work is lost: its worktree and branch go."
+                )
             }
         }
     }
@@ -200,12 +208,14 @@ impl DesignWorkflow {
     pub(super) fn draw_tasks(&self, frame: &mut Frame<'_>, area: Rect, theme: &Theme) {
         let tasks = self.tasks();
         let list_height = (tasks.len().max(1) as u16 + 2).clamp(3, (area.height / 3).max(3));
-        let [list, detail, bar] = Layout::vertical([
-            Constraint::Length(list_height),
-            Constraint::Min(3),
-            Constraint::Length(1),
-        ])
-        .areas(area);
+        // Without tasks the detail is one hint line, not an empty box.
+        let (list_size, detail_size) = if tasks.is_empty() {
+            (Constraint::Min(3), Constraint::Length(1))
+        } else {
+            (Constraint::Length(list_height), Constraint::Min(3))
+        };
+        let [list, detail, bar] =
+            Layout::vertical([list_size, detail_size, Constraint::Length(1)]).areas(area);
         let visible = usize::from(list.height.saturating_sub(2)).max(1);
         let skip = (self.tasks_cursor + 1).saturating_sub(visible);
         self.target(list, Hit::Tasks);
@@ -257,6 +267,14 @@ impl DesignWorkflow {
             Paragraph::new(lines).block(theme.block("Tasks · [j/k] select", true)),
             list,
         );
+        if tasks.is_empty() {
+            frame.render_widget(
+                Paragraph::new("  Task detail shows here once [p]lan has split the plan.")
+                    .style(Style::new().fg(theme.subtle)),
+                detail,
+            );
+            return self.draw_chips(frame, bar, self.bar_chips(), theme);
+        }
         self.target(detail, Hit::Document);
         frame.render_widget(
             Paragraph::new(
@@ -276,10 +294,7 @@ impl DesignWorkflow {
             .block(theme.block("Task detail", false)),
             detail,
         );
-        let mut chips = self.page_chips();
-        chips.push(("│".into(), None));
-        chips.extend(self.step_chips());
-        self.draw_chips(frame, bar, chips, theme);
+        self.draw_chips(frame, bar, self.bar_chips(), theme);
     }
     fn task_style(state: TaskState, theme: &Theme) -> Style {
         Style::new()

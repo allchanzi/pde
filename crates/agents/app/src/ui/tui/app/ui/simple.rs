@@ -4,7 +4,7 @@ use crate::app::{
     ux::{Controls, FOLDERS_FOCUS, MENU, MODE_FOCUS, SESSION_FOCUS},
 };
 use crate::features::agent_session::Recent;
-use crate::presentation::texts;
+use crate::presentation::{cut_end, texts};
 
 pub(crate) fn state_label(state: State) -> &'static str {
     match state {
@@ -60,26 +60,6 @@ fn short_path(path: &str, width: u16) -> String {
         used += cells;
     }
     format!("…{}", tail.into_iter().rev().collect::<String>())
-}
-/// `text` within `width` cells, ending in "…" when cut.
-fn cut_end(text: &str, width: usize) -> String {
-    if Span::raw(text).width() <= width {
-        return text.into();
-    }
-    let mut out = String::new();
-    let mut used = 1;
-    for ch in text.chars() {
-        let cells = Span::raw(ch.to_string()).width();
-        if used + cells > width {
-            break;
-        }
-        out.push(ch);
-        used += cells;
-    }
-    if width > 0 {
-        out.push('…');
-    }
-    out
 }
 /// Width from which "Current project" and "Actions" sit side by side.
 const WIDE_HOME_WIDTH: u16 = 96;

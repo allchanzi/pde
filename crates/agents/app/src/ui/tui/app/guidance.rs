@@ -142,6 +142,21 @@ pub(crate) fn fit(mut parts: Vec<String>, width: u16) -> String {
             .unwrap_or_default()
     }
 }
+/// `parts` in priority order: each is kept whole if it still fits, else skipped.
+pub(crate) fn fit_priority(parts: &[String], width: u16) -> String {
+    let mut line = String::new();
+    for part in parts {
+        let next = if line.is_empty() {
+            part.clone()
+        } else {
+            format!("{line}  {part}")
+        };
+        if Span::raw(next.as_str()).width() <= usize::from(width) {
+            line = next;
+        }
+    }
+    line
+}
 pub(crate) fn hints(ctx: Context, config: &Config, width: u16, active: bool) -> String {
     let back = if config.ui.vim { "Ctrl+o" } else { "Esc" };
     let first = match ctx {
@@ -710,20 +725,19 @@ pub(crate) fn draw_hints(frame: &mut Frame<'_>, nav: &Navigation, config: &Confi
             area.width,
         )
     } else if context(nav) == Context::Workflow {
-        fit(
-            vec![
-                nav.workflow.as_ref().map(|w| w.hints()).unwrap_or_default(),
-                texts::fill(
-                    texts::help::ACTIONS_HINT,
-                    &[("menu", &super::shortcuts::label(config.ui.menu_key))],
-                ),
-                texts::fill(
-                    texts::help::HELP_HINT,
-                    &[("help", &super::shortcuts::label(config.ui.help_key))],
-                ),
-            ],
-            area.width,
-        )
+        let mut parts = nav.workflow.as_ref().map(|w| w.hints()).unwrap_or_default();
+        // One help hint: `?` where the workflow takes it, else the global key.
+        if !parts.iter().any(|p| p == "[?] Help") {
+            parts.push(texts::fill(
+                texts::help::HELP_HINT,
+                &[("help", &super::shortcuts::label(config.ui.help_key))],
+            ));
+        }
+        parts.push(texts::fill(
+            texts::help::ACTIONS_HINT,
+            &[("menu", &super::shortcuts::label(config.ui.menu_key))],
+        ));
+        fit_priority(&parts, area.width)
     } else if context(nav) == Context::Menu {
         let matches = super::ux::menu_matches(&nav.ux.menu_query);
         let runnable = nav.ux.menu.is_some_and(|index| {
