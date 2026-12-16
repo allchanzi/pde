@@ -227,6 +227,7 @@ fn status(state: &WorkspaceState) -> Option<String> {
     let theme = tuikit::Theme {
         depth: tuikit::Depth::Mono,
         ascii: true,
+        palette: tuikit::Palette::MOCHA,
     };
     state.detail_status(&theme).map(|line| line.to_string())
 }
