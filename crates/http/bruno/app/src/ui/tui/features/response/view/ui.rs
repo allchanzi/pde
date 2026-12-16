@@ -12,6 +12,7 @@ use ratatui::style::Style;
 use crate::ui::tui::features::response::{SEPARATOR, State, find, header_text};
 use crate::ui::tui::shared::ui::UiTheme;
 use bruno_core::http::Response;
+use tuikit::Status;
 
 #[allow(clippy::too_many_arguments)]
 pub fn render(
@@ -24,18 +25,20 @@ pub fn render(
     state: &mut State,
     focused: bool,
 ) -> Rect {
-    let outer = theme.panel_block(
-        "[4] Response  [H]eaders • [y]ank value • [Y]ank body",
-        focused,
-    );
+    let outer = panels::frame("[4] Response", focused, area.width, theme.kit());
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
 
     if let Some(error) = error {
         frame.render_widget(
-            Paragraph::new(error.to_string())
-                .style(theme.status_style(599))
-                .wrap(Wrap { trim: true }),
+            Paragraph::new(vec![
+                Line::from(Span::styled(
+                    format!("{} Request failed", Status::Error.glyph(theme.kit().ascii)),
+                    theme.status_style(599),
+                )),
+                Line::from(error.to_string()),
+            ])
+            .wrap(Wrap { trim: true }),
             inner,
         );
         return inner;
@@ -43,9 +46,9 @@ pub fn render(
 
     let Some(response) = response else {
         let text = if sending {
-            "Sending…"
+            format!("{} sending…", Status::Loading.glyph(theme.kit().ascii))
         } else {
-            "No response yet. Focus a request and press [s]."
+            "No response yet. [s]end runs the loaded request.".to_string()
         };
         frame.render_widget(Paragraph::new(text).style(theme.muted()), inner);
         return inner;
@@ -158,7 +161,7 @@ mod tests {
             size: body.len(),
             content_type: None,
         };
-        let theme = UiTheme::default();
+        let theme = UiTheme;
         let mut state = State::default();
         state.show_headers = true;
         let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
@@ -207,9 +210,11 @@ mod tests {
             "headers scrolled away"
         );
         let x = rows[hit].find("line 30").unwrap() as u16;
-        assert_eq!(
-            buffer[(x, hit as u16)].style().bg,
-            theme.search_current().bg
+        assert!(
+            buffer[(x, hit as u16)]
+                .style()
+                .add_modifier
+                .contains(ratatui::style::Modifier::REVERSED)
         );
     }
 }

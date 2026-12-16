@@ -27,7 +27,12 @@ pub fn render(
             "Enter a collection to see environments",
             theme.muted(),
         ))])
-        .block(theme.panel_block("[1] Environments", focused));
+        .block(panels::frame(
+            "[1] Environments",
+            focused,
+            area.width,
+            theme.kit(),
+        ));
         frame.render_stateful_widget(list, area, &mut state.list);
         return;
     };
@@ -108,7 +113,12 @@ pub fn render(
     }
 
     let list = List::new(items)
-        .block(theme.panel_block("[1] Environments • [Enter] use • [e] map", focused))
+        .block(panels::frame(
+            "[1] Environments",
+            focused,
+            area.width,
+            theme.kit(),
+        ))
         .highlight_style(theme.selected())
         .highlight_symbol("> ");
     frame.render_stateful_widget(list, area, &mut state.list);

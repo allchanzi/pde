@@ -32,7 +32,7 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &mut State) -> Rect
         let empty = if state.is_read_only() {
             "No references configured for this environment."
         } else {
-            "No secrets yet. Press a to add one."
+            "No secrets yet. [a]dd one."
         };
         vec![ListItem::new(Span::styled(empty, theme.muted()))]
     } else if let Access::ReadOnly { status, .. } = &state.access {

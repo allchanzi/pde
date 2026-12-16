@@ -62,7 +62,12 @@ fn render_collections(
     };
 
     let list = List::new(items)
-        .block(theme.panel_block("[2] Collections", focused))
+        .block(panels::frame(
+            "[2] Collections",
+            focused,
+            area.width,
+            theme.kit(),
+        ))
         .highlight_style(theme.selected())
         .highlight_symbol("> ");
     frame.render_stateful_widget(list, area, &mut state.collections);
@@ -80,7 +85,7 @@ fn render_requests(
         .collections
         .selected()
         .and_then(|index| collections.get(index))
-        .map(|collection| format!("[2] {} • [Esc] back", collection.name))
+        .map(|collection| format!("[2] {}", collection.name))
         .unwrap_or_else(|| "[2] Requests".to_string());
 
     let items: Vec<ListItem> = state
@@ -100,7 +105,8 @@ fn render_requests(
                 ]),
                 None => Line::from(vec![
                     Span::raw(indent),
-                    Span::styled(format!("▸ {}", row.label), theme.folder()),
+                    // The tree is always fully expanded.
+                    Span::styled(format!("▾ {}", row.label), theme.folder()),
                 ]),
             }
         })
@@ -108,7 +114,7 @@ fn render_requests(
         .collect();
 
     let list = List::new(items)
-        .block(theme.panel_block(title, focused))
+        .block(panels::frame(&title, focused, area.width, theme.kit()))
         .highlight_style(theme.selected())
         .highlight_symbol("> ");
     frame.render_stateful_widget(list, area, &mut state.requests);

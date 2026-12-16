@@ -31,7 +31,7 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &mut State) -> Rect
 
     let items = if state.entries.is_empty() {
         vec![ListItem::new(Span::styled(
-            "No mappings yet. Press a to add one.",
+            "No mappings yet. [a]dd one.",
             theme.muted(),
         ))]
     } else {

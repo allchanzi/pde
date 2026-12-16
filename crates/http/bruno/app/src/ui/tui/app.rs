@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use tuikit::{Nav, NavKeys, NavStep, ScrollPopup, next_match, smart_contains};
+use tuikit::{
+    Confirm, Message, Nav, NavKeys, NavStep, ScrollPopup, Status, next_match, smart_contains,
+};
 
 use crate::ui::tui::features::collections::{self, Pane};
 use crate::ui::tui::features::request::Field;
@@ -70,8 +72,31 @@ pub enum Overlay {
     ValuePicker(value_picker::State),
 }
 
+/// What a confirmation dialog guards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirmed {
+    /// Send the loaded request to a production environment.
+    Send,
+    /// Quit with unsaved request edits or a request in flight.
+    Quit,
+}
+
+/// Environment names that mean production, whatever the config says.
+const PRODUCTION_NAMES: [&str; 4] = ["prod", "production", "prd", "live"];
+
+/// `Production`, `prod-eu` or `LIVE` look like production; `preprod` or `delivery` do not.
+pub fn looks_like_production(name: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| {
+            PRODUCTION_NAMES
+                .iter()
+                .any(|p| word.eq_ignore_ascii_case(p))
+        })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
+    RevertRequest,
     None,
     Quit,
     ToggleHelp,
@@ -140,7 +165,8 @@ pub struct App {
     pub response: Option<Response>,
     pub error: Option<String>,
     pub overrides: HashMap<String, String>,
-    pub message: String,
+    /// The status-line message; errors stay until Esc or the next message.
+    pub message: Option<Message>,
     pub which_key: whichkey::WhichKey<&'static str>,
     pub project: String,
     nav: NavKeys,
@@ -149,9 +175,8 @@ pub struct App {
     pub pane_rows: usize,
     pub search_input: Option<String>,
     search_query: String,
-    pub pending_quit: bool,
-    /// A send to a `danger` environment waits for `y`.
-    pub pending_send: bool,
+    /// An open confirmation and what it guards.
+    pub confirm: Option<(Confirm, Confirmed)>,
     send_confirmed: bool,
     /// The active environment's mapping with `include` expanded: references only.
     pub secret_bindings: BTreeMap<String, Binding>,
@@ -180,10 +205,11 @@ fn select_with(list: &mut ratatui::widgets::ListState, nav: Nav, len: usize, pag
 impl App {
     /// Keep only the collections the branch changed (`--changed`).
     pub fn only_changed(&mut self, base: Option<&str>) {
-        self.message = match bruno::retain_changed(&self.root, base, &mut self.collections) {
+        let text = match bruno::retain_changed(&self.root, base, &mut self.collections) {
             Ok(status) => status,
             Err(error) => format!("--changed: {error:#}; showing all collections"),
         };
+        self.say(text);
     }
     pub fn new(root: PathBuf, runner: Runner, bruno_options: bruno_cli::Options) -> Result<Self> {
         let root_name = root
@@ -202,7 +228,7 @@ impl App {
         let collection_count = collections.len();
         let (bruno_cli, runtime_message) = send::detect_client(runner, bruno_options)?;
         Ok(Self {
-            theme: UiTheme::default(),
+            theme: UiTheme,
             root,
             collections,
             active_collection: None,
@@ -224,10 +250,16 @@ impl App {
             response: None,
             error: None,
             overrides: HashMap::new(),
-            message: match &user_config_error {
-                Some(error) => format!("{collection_count} collection(s) found · {error}"),
-                None => format!("{collection_count} collection(s) found · {runtime_message}"),
-            },
+            message: Some(match &user_config_error {
+                Some(error) => Message::new(
+                    Status::Error,
+                    format!("{collection_count} collection(s) found · {error}"),
+                ),
+                None => Message::new(
+                    Status::Ready,
+                    format!("{collection_count} collection(s) found · {runtime_message}"),
+                ),
+            }),
             which_key: crate::ui::tui::leader::which_key(),
             project: root_name,
             nav: NavKeys::default(),
@@ -236,8 +268,7 @@ impl App {
             pane_rows: 10,
             search_input: None,
             search_query: String::new(),
-            pending_quit: false,
-            pending_send: false,
+            confirm: None,
             send_confirmed: false,
             secret_bindings: BTreeMap::new(),
             source_sessions: Vec::new(),
@@ -250,8 +281,32 @@ impl App {
         })
     }
 
-    pub fn help(&self) -> &'static str {
-        "[Space] menu • [?] help • [1-4] pane • [s]end • [q]uit"
+    /// Say something in the status line.
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.message = Some(Message::new(Status::Ready, text));
+    }
+
+    /// Report a failure; it stays until Esc or the next message.
+    pub fn fail(&mut self, text: impl Into<String>) {
+        self.message = Some(Message::new(Status::Error, text));
+    }
+
+    /// Report a clipboard copy.
+    fn copied(&mut self, copied: bool, done: String) {
+        if copied {
+            self.say(done);
+        } else {
+            self.fail(
+                "Clipboard copy failed (no pbcopy/wl-copy/xclip/xsel/clip, OSC 52 write failed)",
+            );
+        }
+    }
+
+    /// The text of the status-line message, empty when there is none.
+    pub fn message_text(&self) -> &str {
+        self.message
+            .as_ref()
+            .map_or("", |message| message.text.as_str())
     }
 
     pub fn active_collection(&self) -> Option<&Collection> {
@@ -281,22 +336,26 @@ impl App {
             .unwrap_or(send::SendBackend::Native);
         match result {
             Ok(response) => {
-                self.message = format!(
+                self.say(format!(
                     "{} · {} ms · {}",
                     response.status,
                     response.time_ms,
                     backend.label()
-                );
+                ));
                 let applied = self.apply_response_mappings(&response)?;
                 self.response = Some(response);
                 self.response_state.reset();
                 self.focus = Focus::Response;
                 if applied > 0 {
-                    self.message = format!("{} · {} mapping(s) applied", self.message, applied);
+                    self.say(format!(
+                        "{} · {} mapping(s) applied",
+                        self.message_text(),
+                        applied
+                    ));
                 }
             }
             Err(error) => {
-                self.message = format!("Request failed: {error}");
+                self.fail(format!("Request failed: {error}"));
                 self.error = Some(error);
             }
         }
@@ -322,31 +381,35 @@ impl App {
         if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
             return self.cancel_pending();
         }
-        if self.pending_quit {
-            return Ok(match key.code {
-                KeyCode::Char('y') => Effect::Quit,
-                KeyCode::Char('n') | KeyCode::Esc => {
-                    self.pending_quit = false;
-                    self.message = "Quit cancelled".into();
-                    Effect::None
+        if let Some((confirm, action)) = &mut self.confirm {
+            let action = *action;
+            match confirm.key(key) {
+                None => return Ok(Effect::None),
+                Some(false) => {
+                    self.confirm = None;
+                    self.say(match action {
+                        Confirmed::Send => "Send cancelled",
+                        Confirmed::Quit => "Quit cancelled",
+                    });
+                    return Ok(Effect::None);
                 }
-                _ => Effect::None,
-            });
-        }
-        if self.pending_send {
-            match key.code {
-                KeyCode::Char('y') => {
-                    self.pending_send = false;
-                    self.send_confirmed = true;
-                    self.trigger_send();
+                Some(true) => {
+                    self.confirm = None;
+                    return Ok(match action {
+                        Confirmed::Quit => Effect::Quit,
+                        Confirmed::Send => {
+                            self.send_confirmed = true;
+                            self.trigger_send();
+                            Effect::None
+                        }
+                    });
                 }
-                KeyCode::Char('n') | KeyCode::Esc => {
-                    self.pending_send = false;
-                    self.message = "Send cancelled".into();
-                }
-                _ => {}
             }
-            return Ok(Effect::None);
+        }
+        // Esc acknowledges an error message; it still does its usual job below.
+        if key.code == KeyCode::Esc {
+            self.message
+                .take_if(|message| message.status == Status::Error);
         }
         if self.search_input.is_some() {
             self.search_key(key);
@@ -373,7 +436,7 @@ impl App {
                     self.apply_effect(crate::ui::tui::leader::effect_for(action))
                 }
                 whichkey::Outcome::Unknown => {
-                    self.message = String::from("Unknown Space key");
+                    self.say("Unknown Space key");
                     Ok(Effect::None)
                 }
                 whichkey::Outcome::Pending | whichkey::Outcome::Cancelled => Ok(Effect::None),
@@ -477,16 +540,18 @@ impl App {
     fn cancel_pending(&mut self) -> Result<Effect> {
         self.which_key.cancel();
         self.nav = NavKeys::default();
-        self.pending_quit = false;
-        if std::mem::take(&mut self.pending_send) {
-            self.message = "Send cancelled".into();
+        if let Some((_, action)) = self.confirm.take() {
+            self.say(match action {
+                Confirmed::Send => "Send cancelled",
+                Confirmed::Quit => "Quit cancelled",
+            });
             return Ok(Effect::None);
         }
         if self.search_input.take().is_some() {
             return Ok(Effect::None);
         }
         if self.discard_overlay_edit() {
-            self.message = "Edit discarded".into();
+            self.say("Edit discarded");
             return Ok(Effect::None);
         }
         let editing = self.focus == Focus::Request && self.request_state.editing;
@@ -615,7 +680,7 @@ impl App {
         let backwards = direction == response::Direction::Previous;
         let query = self.search_query.clone();
         if query.is_empty() {
-            self.message = "Nothing to repeat; search with [/] first".into();
+            self.say("Nothing to repeat; search with [/] first");
             return;
         }
         let found = match self.focus {
@@ -642,12 +707,12 @@ impl App {
             }
             Focus::Response => self.jump_in_response(&query, direction),
             _ => {
-                self.message = "Search works in Collections and Response".into();
+                self.say("Search works in Collections and Response");
                 return;
             }
         };
         if !found {
-            self.message = format!("No match for \"{query}\"");
+            self.say(format!("No match for \"{query}\""));
         }
     }
 
@@ -663,7 +728,10 @@ impl App {
             (true, response::Direction::Previous) => " · search hit TOP, continuing at BOTTOM",
             (true, _) => " · search hit BOTTOM, continuing at TOP",
         };
-        self.message = format!("/{query}  [{}/{}]{wrapped}", found.position, found.total);
+        self.say(format!(
+            "/{query}  [{}/{}]{wrapped}",
+            found.position, found.total
+        ));
         true
     }
 
@@ -707,7 +775,6 @@ impl App {
             KeyCode::Char('3') => Effect::FocusPane(Focus::Request),
             KeyCode::Char('4') => Effect::FocusPane(Focus::Response),
             KeyCode::Char('s') => Effect::TriggerSend,
-            KeyCode::Char('S') => Effect::OpenSecrets,
             KeyCode::Char('m') => Effect::OpenMappings,
             KeyCode::Char('M') => Effect::OpenCollectionMappings,
             KeyCode::Char('U') => Effect::CaptureResponseEnv,
@@ -721,7 +788,6 @@ impl App {
             Focus::Environments => match key.code {
                 KeyCode::Enter => Effect::ActivateEnvironment,
                 KeyCode::Char('r') => Effect::ReloadSecrets,
-                KeyCode::Char('e') => Effect::OpenSecretMapping,
                 _ => Effect::None,
             },
             Focus::Collections => self.collections_effect(key),
@@ -735,7 +801,7 @@ impl App {
                 _ => Effect::None,
             },
             Focus::Response => match key.code {
-                KeyCode::Char('H') => Effect::ToggleResponseHeaders,
+                KeyCode::Char('t') => Effect::ToggleResponseHeaders,
                 KeyCode::Char('y') => Effect::OpenValuePicker,
                 KeyCode::Char('Y') => Effect::CopyResponseBody,
                 KeyCode::Esc => Effect::ClearSearchHighlight,
@@ -766,9 +832,36 @@ impl App {
         Ok(match effect {
             Effect::None => Effect::None,
             Effect::Quit if self.sending => {
-                self.pending_quit = true;
-                self.message =
-                    "[y]es / [n]o • A request is in flight. Quit without waiting?".into();
+                self.confirm = Some((
+                    Confirm::new(
+                        "Quit while a request is in flight?",
+                        self.request_label(),
+                        "the response is not waited for",
+                    ),
+                    Confirmed::Quit,
+                ));
+                Effect::None
+            }
+            Effect::Quit if self.request_state.is_modified() => {
+                self.confirm = Some((
+                    Confirm::new(
+                        "Quit and discard request edits?",
+                        self.request_label(),
+                        "unsaved URL, header and body edits are lost",
+                    ),
+                    Confirmed::Quit,
+                ));
+                Effect::None
+            }
+            Effect::RevertRequest => {
+                match self.request_state.source.clone() {
+                    Some(request) if self.request_state.is_modified() => {
+                        self.say(format!("Reverted {} to the file", request.name));
+                        self.request_state.load(request);
+                    }
+                    Some(_) => self.say("No edits to revert"),
+                    None => self.say("No request loaded"),
+                }
                 Effect::None
             }
             Effect::Quit => Effect::Quit,
@@ -871,7 +964,7 @@ impl App {
             Effect::ActivateEnvironment => {
                 self.active_environment = self.environments_state.selected();
                 if let Some(environment) = self.active_environment() {
-                    self.message = format!("Environment: {}", environment.name);
+                    self.say(format!("Environment: {}", environment.name));
                 }
                 self.apply_mapping();
                 Effect::None
@@ -887,14 +980,16 @@ impl App {
             Effect::StartRequestEdit => {
                 if self.request_state.has_request() {
                     self.request_state.editing = true;
-                    self.message =
-                        format!("Editing {} • [Esc] stop", self.request_state.field.label());
+                    self.say(format!(
+                        "Editing {} • [Esc] stop",
+                        self.request_state.field.label()
+                    ));
                 }
                 Effect::None
             }
             Effect::StopRequestEdit => {
                 self.request_state.editing = false;
-                self.message = "Editing stopped".into();
+                self.say("Editing stopped");
                 Effect::None
             }
             Effect::EditRequest(key) => {
@@ -955,7 +1050,7 @@ impl App {
     fn park_overlay(&mut self) {
         let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
         self.parked = Some((self.park_context(), overlay));
-        self.message = "Edit kept · it comes back when you open this editor again".into();
+        self.say("Edit kept · it comes back when you open this editor again");
     }
 
     /// Reopen a parked editor of this kind in the same context; one from elsewhere is dropped.
@@ -965,11 +1060,11 @@ impl App {
         }
         let (context, overlay) = self.parked.take().expect("checked above");
         if context != self.park_context() {
-            self.message = "An unsaved edit from another request or environment was dropped".into();
+            self.say("An unsaved edit from another request or environment was dropped");
             return false;
         }
         self.overlay = overlay;
-        self.message = "Your unsaved edit is back · [Ctrl+c] discards it".into();
+        self.say("Your unsaved edit is back · [Ctrl+c] discards it");
         true
     }
 
@@ -978,10 +1073,10 @@ impl App {
             return;
         }
         let Some(state) = self.secrets_overlay_state() else {
-            self.message = "Enter a collection first".into();
+            self.say("Enter a collection first");
             return;
         };
-        self.message = format!("Secrets: {}", state.title);
+        self.say(format!("Secrets: {}", state.title));
         self.overlay = Overlay::Secrets(state);
     }
 
@@ -1010,23 +1105,26 @@ impl App {
         bruno_core::environments::apply_bindings(&mut self.collections[index].secrets, &bindings);
         self.secret_bindings = bindings;
         if let Some(error) = errors.into_iter().next() {
-            self.message = format!("Mapping: {error}");
+            self.fail(format!("Mapping: {error}"));
         }
     }
 
     /// Re-read the user config (it may have been edited) and re-apply the mapping.
     fn reload_secrets(&mut self) {
         if self.active_collection().is_none() {
-            self.message = "Enter a collection first".into();
+            self.say("Enter a collection first");
             return;
         }
         self.reload_user_config();
         let previous = self.message.clone();
         self.apply_mapping();
         if let Some(error) = &self.config_error {
-            self.message = error.clone();
+            self.fail(error.clone());
         } else if self.message == previous {
-            self.message = format!("Mapping reloaded · {} mapped", self.secret_bindings.len());
+            self.say(format!(
+                "Mapping reloaded · {} mapped",
+                self.secret_bindings.len()
+            ));
         }
         if let Overlay::Secrets(state) = &self.overlay
             && state.is_read_only()
@@ -1051,15 +1149,15 @@ impl App {
             return;
         }
         let Some(collection) = self.active_collection() else {
-            self.message = "Enter a collection first".into();
+            self.say("Enter a collection first");
             return;
         };
         if collection.environments.is_empty() {
-            self.message = "This collection has no environments to map".into();
+            self.say("This collection has no environments to map");
             return;
         }
         if self.config_path.is_none() {
-            self.message = "Cannot locate ~/.config/rtui (HOME is not set)".into();
+            self.say("Cannot locate ~/.config/rtui (HOME is not set)");
             return;
         }
         let index = self
@@ -1080,10 +1178,10 @@ impl App {
             self.secret_sources.clone(),
         );
         self.overlay = Overlay::SecretMapping(state);
-        self.message = match &self.config_error {
+        self.say(match &self.config_error {
             Some(error) => error.clone(),
             None => "Mapping editor · changes are saved to ~/.config/rtui/config.yaml".into(),
-        };
+        });
     }
 
     /// Every variable the collection's requests use or the environment defines, with
@@ -1181,9 +1279,9 @@ impl App {
             Outcome::Close if state.step != secret_mapping::Step::List => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
-                self.message = "Mapping editor closed".into();
+                self.say("Mapping editor closed");
             }
-            Outcome::Message(message) => self.message = message,
+            Outcome::Message(message) => self.say(message),
             Outcome::Set { var, value } => {
                 if let Some(environment) = self.mapping_environment_name() {
                     self.write_mapping(&environment, &var, value.as_ref(), true);
@@ -1192,11 +1290,11 @@ impl App {
             Outcome::Undo => match self.mapping_undo.pop() {
                 Some((environment, var, previous)) => {
                     self.write_mapping(&environment, &var, previous.as_ref(), false);
-                    if !self.message.starts_with("Mapping:") {
-                        self.message = format!("Undone: {var} in {environment}");
+                    if !self.message_text().starts_with("Mapping:") {
+                        self.say(format!("Undone: {var} in {environment}"));
                     }
                 }
-                None => self.message = "Nothing to undo".into(),
+                None => self.say("Nothing to undo"),
             },
             Outcome::LoadKeys { source } => {
                 let path = self
@@ -1215,10 +1313,10 @@ impl App {
                 if let Overlay::SecretMapping(state) = &mut self.overlay {
                     match keys {
                         Ok(keys) if keys.is_empty() => {
-                            self.message = format!("{source} has no keys yet");
+                            self.say(format!("{source} has no keys yet"));
                         }
                         Ok(keys) => state.show_keys(source, keys),
-                        Err(error) => self.message = error,
+                        Err(error) => self.fail(error),
                     }
                 }
             }
@@ -1227,11 +1325,11 @@ impl App {
                     return;
                 };
                 if let Err(error) = secret_map::add_source(&path, &name, &source) {
-                    self.message = format!("Mapping: {error}");
+                    self.fail(format!("Mapping: {error}"));
                     return;
                 }
                 self.reload_user_config();
-                self.message = format!("Source '{name}' added");
+                self.say(format!("Source '{name}' added"));
                 let sources = self.secret_sources.clone();
                 let next = match &mut self.overlay {
                     Overlay::SecretMapping(state) => {
@@ -1278,10 +1376,10 @@ impl App {
                             state.show_keys(source, keys);
                         }
                     }
-                    Ok(_) => {
-                        self.message = format!("Source '{source}' added · the file has no keys yet")
-                    }
-                    Err(error) => self.message = error,
+                    Ok(_) => self.say(format!(
+                        "Source '{source}' added · the file has no keys yet"
+                    )),
+                    Err(error) => self.fail(error),
                 }
             }
         }
@@ -1317,13 +1415,13 @@ impl App {
                     self.mapping_undo
                         .push((environment.to_string(), var.to_string(), previous));
                 }
-                self.message = match value {
+                self.say(match value {
                     Some(_) => format!("Mapped {var} in {environment} · [u]ndo"),
                     None => format!("Unmapped {var} in {environment} · [u]ndo"),
-                };
+                });
             }
             Err(error) => {
-                self.message = format!("Mapping: {error}");
+                self.fail(format!("Mapping: {error}"));
                 return;
             }
         }
@@ -1361,7 +1459,12 @@ impl App {
         let Some(collection) = self.active_collection() else {
             return environments::Summary::default();
         };
-        bruno_core::environments::summary(collection, &self.secret_bindings, &self.overrides)
+        let mut summary =
+            bruno_core::environments::summary(collection, &self.secret_bindings, &self.overrides);
+        for ((_, danger), environment) in summary.badges.iter_mut().zip(&collection.environments) {
+            *danger |= looks_like_production(&environment.name);
+        }
+        summary
     }
 
     /// Status-line text for the active environment (`Production · 1p`) and whether it is
@@ -1369,12 +1472,13 @@ impl App {
     pub fn environment_status(&self) -> Option<(String, bool)> {
         let environment = self.active_environment()?;
         let mapping = self.active_mapping();
+        let danger = self.is_danger();
         if mapping.is_empty() {
-            return Some((environment.name.clone(), mapping.danger));
+            return Some((environment.name.clone(), danger));
         }
         Some((
             format!("{} · {}", environment.name, mapping.badge()),
-            mapping.danger,
+            danger,
         ))
     }
 
@@ -1425,11 +1529,11 @@ impl App {
             return;
         }
         let Some(request) = self.request_state.effective_request() else {
-            self.message = "Load a request first".into();
+            self.say("Load a request first");
             return;
         };
         let Some(collection_index) = self.active_collection else {
-            self.message = "Enter a collection first".into();
+            self.say("Enter a collection first");
             return;
         };
 
@@ -1440,7 +1544,7 @@ impl App {
         let context = VarContext::build(collection, environment, &self.overrides);
         let entries = request_variables(&request, &context);
         self.overlay = Overlay::Variables(variables::State::new(entries));
-        self.message = "Request variables opened".into();
+        self.say("Request variables opened");
     }
 
     fn open_mappings(&mut self) {
@@ -1448,14 +1552,14 @@ impl App {
             return;
         }
         let Some(request) = &self.request_state.source else {
-            self.message = "Load a request first".into();
+            self.say("Load a request first");
             return;
         };
         self.overlay = Overlay::Mappings(mappings::State::new(
             request.post_response_mappings.clone(),
             mappings::Scope::Request,
         ));
-        self.message = "Response mappings opened".into();
+        self.say("Response mappings opened");
     }
 
     fn open_collection_mappings(&mut self) {
@@ -1463,14 +1567,14 @@ impl App {
             return;
         }
         let Some(collection) = self.active_collection() else {
-            self.message = "Enter a collection first".into();
+            self.say("Enter a collection first");
             return;
         };
         self.overlay = Overlay::CollectionMappings(mappings::State::new(
             collection.post_response_mappings.clone(),
             mappings::Scope::Collection,
         ));
-        self.message = "Collection response mappings opened".into();
+        self.say("Collection response mappings opened");
     }
 
     fn open_mapping_value_picker(&mut self) {
@@ -1483,21 +1587,21 @@ impl App {
             }
         };
         if stashed.is_none() {
-            self.message = "Open the mapping editor first".into();
+            self.say("Open the mapping editor first");
             return;
         }
         let Some(response) = &self.response else {
             if let Some((scope, state)) = stashed {
                 self.restore_mapping_editor(scope, state);
             }
-            self.message = "No JSON response available for path picker".into();
+            self.say("No JSON response available for path picker");
             return;
         };
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&response.body) else {
             if let Some((scope, state)) = stashed {
                 self.restore_mapping_editor(scope, state);
             }
-            self.message = "Response body is not JSON".into();
+            self.say("Response body is not JSON");
             return;
         };
         let entries = mapping_source_entries(&value, response);
@@ -1505,30 +1609,30 @@ impl App {
             if let Some((scope, state)) = stashed {
                 self.restore_mapping_editor(scope, state);
             }
-            self.message = "No JSON scalar paths found".into();
+            self.say("No JSON scalar paths found");
             return;
         }
         self.mapping_editor_stash = stashed;
         self.overlay = Overlay::MappingValuePicker(value_picker::State::new(entries));
-        self.message = "Mapping JSON path picker opened".into();
+        self.say("Mapping JSON path picker opened");
     }
 
     fn open_value_picker(&mut self) {
         let Some(response) = &self.response else {
-            self.message = "No response yet".into();
+            self.say("No response yet");
             return;
         };
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&response.body) else {
-            self.message = "Response body is not JSON".into();
+            self.say("Response body is not JSON");
             return;
         };
         let entries = json_value_entries(&value);
         if entries.is_empty() {
-            self.message = "Response JSON has no scalar values".into();
+            self.say("Response JSON has no scalar values");
             return;
         }
         self.overlay = Overlay::ValuePicker(value_picker::State::new(entries));
-        self.message = "JSON value picker opened".into();
+        self.say("JSON value picker opened");
     }
 
     /// Select a saved request at startup; sending remains an explicit user action.
@@ -1569,10 +1673,10 @@ impl App {
         self.environments_state.clamp(env_len);
         self.active_environment =
             (env_len > 0).then(|| self.environments_state.selected().unwrap_or(0));
-        self.message = match &self.config_error {
+        self.say(match &self.config_error {
             Some(error) => format!("Collection: {} · {error}", collection.name),
             None => format!("Collection: {}", collection.name),
-        };
+        });
         self.apply_mapping();
     }
 
@@ -1580,7 +1684,7 @@ impl App {
         let Some(request) = self.collections_state.selected_request().cloned() else {
             return;
         };
-        self.message = format!("Loaded {}", request.name);
+        self.say(format!("Loaded {}", request.name));
         self.request_state.load(request);
         self.focus = Focus::Request;
     }
@@ -1610,11 +1714,11 @@ impl App {
 
     fn trigger_send(&mut self) {
         let Some(request) = self.request_state.effective_request() else {
-            self.message = "No request loaded".into();
+            self.say("No request loaded");
             return;
         };
         let Some(context) = self.send_context() else {
-            self.message = "Enter a collection first".into();
+            self.say("Enter a collection first");
             return;
         };
         let outcome = send::plan(
@@ -1625,9 +1729,9 @@ impl App {
             self.bruno_cli.as_ref(),
         );
         match outcome {
-            send::Outcome::Rejected(reason) => self.message = reason,
+            send::Outcome::Rejected(reason) => self.say(reason),
             send::Outcome::Missing(missing) => {
-                self.message = "Missing variables — enter values".into();
+                self.say("Missing variables — enter values");
                 self.overlay = Overlay::Prompt(prompt::State::new(missing));
             }
             send::Outcome::Ready(job) => {
@@ -1648,40 +1752,62 @@ impl App {
         })
     }
 
-    /// The last step before a request leaves: `danger` environments ask first.
+    /// `METHOD url` of the loaded request, for confirmations.
+    fn request_label(&self) -> String {
+        match &self.request_state.source {
+            Some(request) => format!("{} {}", request.method.as_str(), self.request_state.url),
+            None => "no request loaded".into(),
+        }
+    }
+
+    /// The active environment is production: marked `danger` or named like it.
+    pub fn is_danger(&self) -> bool {
+        self.active_mapping().danger
+            || self
+                .active_environment()
+                .is_some_and(|environment| looks_like_production(&environment.name))
+    }
+
+    /// The last step before a request leaves: production environments ask first.
     fn confirm_dispatch(&mut self) -> bool {
-        if std::mem::take(&mut self.send_confirmed) || !self.active_mapping().danger {
+        if std::mem::take(&mut self.send_confirmed) || !self.is_danger() {
             return true;
         }
         let name = self
             .active_environment()
             .map(|environment| environment.name.clone())
             .unwrap_or_default();
-        self.pending_send = true;
-        self.message = format!("[y]es / [n]o • Send to {name}?");
+        self.confirm = Some((
+            Confirm::new(
+                "Send to production?",
+                self.request_label(),
+                format!("environment {name}: the request really runs there"),
+            ),
+            Confirmed::Send,
+        ));
         false
     }
 
     fn generate_curl(&mut self) {
         let Some(request) = self.request_state.effective_request() else {
-            self.message = "No request loaded".into();
+            self.say("No request loaded");
             return;
         };
         let Some(context) = self.send_context() else {
-            self.message = "Enter a collection first".into();
+            self.say("Enter a collection first");
             return;
         };
         let curl = curl::for_request(&context, &request);
-        self.message = if curl.uses_env {
-            "curl uses $RTUI_* for mapped secrets · run it in `rtui env` · y: copy".into()
+        self.say(if curl.uses_env {
+            "curl uses $RTUI_* for mapped secrets · run it in `rtui env` · [y]ank".into()
         } else if curl.missing == 0 {
-            "curl generated with secrets masked · y: copy · esc: close".into()
+            "curl generated with secrets masked · [y]ank  [Esc] close".into()
         } else {
             format!(
                 "curl generated ({} unresolved var(s) left as placeholders)",
                 curl.missing
             )
-        };
+        });
         self.overlay = Overlay::Curl(curl.command);
     }
 
@@ -1689,11 +1815,8 @@ impl App {
         match key.code {
             KeyCode::Char('y') => {
                 if let Overlay::Curl(command) = &self.overlay {
-                    self.message = if clipboard::copy_to_clipboard(command) {
-                        "Copied curl to clipboard".into()
-                    } else {
-                        "Clipboard copy failed (no pbcopy/wl-copy/xclip/xsel/clip, OSC 52 write failed)".into()
-                    };
+                    let copied = clipboard::copy_to_clipboard(command);
+                    self.copied(copied, "Copied curl to clipboard".into());
                 }
             }
             KeyCode::Esc | KeyCode::Char('c') | KeyCode::Char('q') => {
@@ -1713,7 +1836,7 @@ impl App {
         self.pending_mappings = self.current_post_response_mappings();
         self.sending = true;
         self.send_backend = Some(job.backend);
-        self.message = job.message.clone();
+        self.say(job.message.clone());
         let isolation = self.isolation.clone();
         self.send = Some(SendHandle::spawn_job(move || job.run(&isolation)));
     }
@@ -1806,7 +1929,7 @@ impl App {
             Outcome::Idle => {}
             Outcome::Cancel => {
                 self.overlay = Overlay::None;
-                self.message = "Cancelled".into();
+                self.say("Cancelled");
             }
             Outcome::Entry(entry, done) => {
                 if let Some((name, value)) = entry {
@@ -1936,12 +2059,14 @@ impl App {
             Outcome::Park => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
-                self.message = "Secrets editor closed".into();
+                self.say("Secrets editor closed");
             }
             Outcome::Reload => self.reload_secrets(),
             Outcome::Session(key, value) => {
                 self.set_source_session(&key, value);
-                self.message = format!("Session value set: {key} · the mapping is unchanged");
+                self.say(format!(
+                    "Session value set: {key} · the mapping is unchanged"
+                ));
                 if let Some(state) = self.secrets_overlay_state() {
                     self.overlay = Overlay::Secrets(state);
                 }
@@ -1955,10 +2080,10 @@ impl App {
                     Outcome::Deleted(key) => format!("Deleted secret: {key}"),
                     _ => unreachable!(),
                 };
-                self.message = self.with_gitignore_warning(saved, &file);
+                self.say(self.with_gitignore_warning(saved, &file));
             }
             Outcome::Error(message) => {
-                self.message = message;
+                self.say(message);
             }
         }
 
@@ -2061,21 +2186,21 @@ impl App {
             Outcome::Park => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
-                self.message = "Response mappings closed".into();
+                self.say("Response mappings closed");
             }
             Outcome::OpenPicker => {
                 self.open_mapping_value_picker();
             }
             Outcome::Save | Outcome::Deleted(_) => {
                 self.persist_request_mappings()?;
-                self.message = match outcome {
+                self.say(match outcome {
                     Outcome::Save => "Response mappings saved to request .bru".into(),
                     Outcome::Deleted(name) => format!("Deleted mapping: {name}"),
                     _ => unreachable!(),
-                };
+                });
             }
             Outcome::Error(message) => {
-                self.message = message;
+                self.say(message);
             }
         }
 
@@ -2180,21 +2305,21 @@ impl App {
             Outcome::Park => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
-                self.message = "Collection response mappings closed".into();
+                self.say("Collection response mappings closed");
             }
             Outcome::OpenPicker => {
                 self.open_mapping_value_picker();
             }
             Outcome::Save | Outcome::Deleted(_) => {
                 self.persist_collection_mappings()?;
-                self.message = match outcome {
+                self.say(match outcome {
                     Outcome::Save => "Collection response mappings saved to collection.bru".into(),
                     Outcome::Deleted(name) => format!("Deleted collection mapping: {name}"),
                     _ => unreachable!(),
-                };
+                });
             }
             Outcome::Error(message) => {
-                self.message = message;
+                self.say(message);
             }
         }
 
@@ -2224,7 +2349,7 @@ impl App {
             } else {
                 self.overlay = Overlay::None;
             }
-            self.message = format!("Inserted mapping path: {source}");
+            self.say(format!("Inserted mapping path: {source}"));
             return;
         }
 
@@ -2234,7 +2359,7 @@ impl App {
             } else {
                 self.overlay = Overlay::None;
             }
-            self.message = "Mapping JSON path picker closed".into();
+            self.say("Mapping JSON path picker closed");
         }
     }
 
@@ -2314,7 +2439,7 @@ impl App {
             Outcome::Park => self.park_overlay(),
             Outcome::Close => {
                 self.overlay = Overlay::None;
-                self.message = "Request variables closed".into();
+                self.say("Request variables closed");
             }
             Outcome::StartEdit => {
                 let can_edit_without_environment = match &self.overlay {
@@ -2327,7 +2452,7 @@ impl App {
                     _ => false,
                 };
                 if self.active_environment.is_none() && !can_edit_without_environment {
-                    self.message = "Select an environment first to save variable values".into();
+                    self.say("Select an environment first to save variable values");
                 } else if let Overlay::Variables(state) = &mut self.overlay {
                     state.start_edit();
                 }
@@ -2336,23 +2461,25 @@ impl App {
                 if self.secret_bindings.contains_key(&name) {
                     // Mapped names are never written anywhere from the TUI.
                     self.set_source_session(&name, value);
-                    self.message = format!("Session value set: {name} · the mapping is unchanged");
+                    self.say(format!(
+                        "Session value set: {name} · the mapping is unchanged"
+                    ));
                 } else if let Some(process_name) = bruno::process_env_name(&name) {
                     let file = self.persist_process_env_var(process_name, &value)?;
-                    self.message = self.with_gitignore_warning(
+                    self.say(self.with_gitignore_warning(
                         format!("Saved secret to .env: {process_name}"),
                         &file,
-                    );
+                    ));
                 } else if secret {
                     // Bruno's encrypted desktop secret store is not available to a
                     // standalone CLI process. Keep this value in the rtui session and
                     // pass it through a mode-0600 temporary environment at send time.
                     self.overrides.insert(name.clone(), value);
-                    self.message = format!("Session secret set: {name}");
+                    self.say(format!("Session secret set: {name}"));
                 } else {
                     self.persist_environment_var(&name, &value)?;
                     self.overrides.insert(name.clone(), value);
-                    self.message = format!("Saved variable: {name}");
+                    self.say(format!("Saved variable: {name}"));
                 }
             }
         }
@@ -2384,12 +2511,11 @@ impl App {
         if let Some(entry) = copied {
             match purpose {
                 Purpose::Copy => {
-                    self.message = if clipboard::copy_to_clipboard(&entry.value) {
+                    let copied = clipboard::copy_to_clipboard(&entry.value);
+                    if copied {
                         self.overlay = Overlay::None;
-                        format!("Copied JSON value: {}", entry.path)
-                    } else {
-                        "Clipboard copy failed (no pbcopy/wl-copy/xclip/xsel/clip, OSC 52 write failed)".into()
-                    };
+                    }
+                    self.copied(copied, format!("Copied JSON value: {}", entry.path));
                 }
                 Purpose::Capture => {
                     self.overlay = Overlay::None;
@@ -2401,10 +2527,10 @@ impl App {
 
         if should_close {
             self.overlay = Overlay::None;
-            self.message = match purpose {
-                Purpose::Copy => "JSON value picker closed".into(),
-                Purpose::Capture => "Capture cancelled · nothing saved".into(),
-            };
+            self.say(match purpose {
+                Purpose::Copy => "JSON value picker closed",
+                Purpose::Capture => "Capture cancelled · nothing saved",
+            });
         }
     }
 
@@ -2555,25 +2681,25 @@ impl App {
     /// confirms the shown name and value with Enter.
     fn open_capture_picker(&mut self) {
         if self.active_collection.is_none() {
-            self.message = "Enter a collection first".into();
+            self.say("Enter a collection first");
             return;
         }
         let Some(response) = &self.response else {
-            self.message = "No response to capture from".into();
+            self.say("No response to capture from");
             return;
         };
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&response.body) else {
-            self.message = "Response body is not JSON".into();
+            self.say("Response body is not JSON");
             return;
         };
         let entries = json_value_entries(&value);
         if entries.is_empty() {
-            self.message = "Response has no capture-able JSON value".into();
+            self.say("Response has no capture-able JSON value");
             return;
         }
         let selected = capture_candidate(&entries);
         self.overlay = Overlay::ValuePicker(value_picker::State::capture(entries, selected));
-        self.message = "Pick the value to save as a secret".into();
+        self.say("Pick the value to save as a secret");
     }
 
     /// `Y`: the whole body (or the error) to the clipboard, JSON or not.
@@ -2582,28 +2708,28 @@ impl App {
             (Some(error), _) => (error.clone(), "error"),
             (None, Some(response)) => (response.body.clone(), "response body"),
             (None, None) => {
-                self.message = "No response yet".into();
+                self.say("No response yet");
                 return;
             }
         };
-        self.message = if clipboard::copy_to_clipboard(&text) {
-            format!("Copied {what} ({} B)", text.len())
-        } else {
-            "Clipboard copy failed (no pbcopy/wl-copy/xclip/xsel/clip, OSC 52 write failed)".into()
-        };
+        let copied = clipboard::copy_to_clipboard(&text);
+        self.copied(copied, format!("Copied {what} ({} B)", text.len()));
     }
 
     fn save_capture(&mut self, key: &str, value: String) {
         if self.secret_bindings.contains_key(key) {
             self.set_source_session(key, value);
-            self.message = format!("{key} is mapped · captured value kept for this session");
+            self.say(format!(
+                "{key} is mapped · captured value kept for this session"
+            ));
             return;
         }
-        self.message = match self.persist_process_env_var(key, &value) {
+        let text = match self.persist_process_env_var(key, &value) {
             Ok(file) => self
                 .with_gitignore_warning(format!("Captured {key} into {}", file.display()), &file),
             Err(error) => format!("Failed to save secret: {error:#}"),
         };
+        self.say(text);
     }
 }
 
@@ -2883,6 +3009,23 @@ mod key_tests {
     }
 
     #[test]
+    fn e_and_shift_s_no_longer_open_secret_editors() {
+        let mut app = app();
+        app.focus = Focus::Environments;
+        press(&mut app, KeyCode::Char('e'));
+        press(&mut app, KeyCode::Char('S'));
+        assert!(matches!(app.overlay, Overlay::None));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char('h'));
+        assert_eq!(
+            app.message_text(),
+            "Unknown Space key",
+            "no h alias for help"
+        );
+        assert!(matches!(app.overlay, Overlay::None));
+    }
+
+    #[test]
     fn ctrl_c_closes_what_is_open() {
         let mut app = app();
         press(&mut app, KeyCode::Char('?'));
@@ -2900,10 +3043,12 @@ mod key_tests {
         let mut app = app();
         app.sending = true;
         press(&mut app, KeyCode::Char('q'));
-        assert!(app.pending_quit);
+        assert!(app.confirm.is_some());
+        std::thread::sleep(Confirm::GUARD);
         press(&mut app, KeyCode::Char('n'));
-        assert!(!app.pending_quit);
+        assert!(app.confirm.is_none());
         press(&mut app, KeyCode::Char('q'));
+        std::thread::sleep(Confirm::GUARD);
         let effect = app
             .handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE))
             .unwrap();
@@ -2976,7 +3121,7 @@ mod key_tests {
         app.overlay = Overlay::ValuePicker(value_picker::State::capture(entries, selected));
         press(&mut app, KeyCode::Esc);
         assert!(matches!(app.overlay, Overlay::None));
-        assert_eq!(app.message, "Capture cancelled · nothing saved");
+        assert_eq!(app.message_text(), "Capture cancelled · nothing saved");
     }
 
     #[test]
@@ -2985,7 +3130,7 @@ mod key_tests {
         app.active_collection = None;
         press(&mut app, KeyCode::Char('U'));
         assert!(matches!(app.overlay, Overlay::None));
-        assert_eq!(app.message, "Enter a collection first");
+        assert_eq!(app.message_text(), "Enter a collection first");
     }
 
     #[test]
@@ -2993,13 +3138,15 @@ mod key_tests {
         let mut app = response_app("body");
         app.response = None;
         press(&mut app, KeyCode::Char('Y'));
-        assert_eq!(app.message, "No response yet");
+        assert_eq!(app.message_text(), "No response yet");
     }
 
     #[test]
-    fn uppercase_h_toggles_headers_and_lowercase_moves_focus() {
+    fn t_toggles_headers_and_h_only_moves_focus() {
         let mut app = response_app("body");
         press(&mut app, KeyCode::Char('H'));
+        assert!(!app.response_state.show_headers, "H is free");
+        press(&mut app, KeyCode::Char('t'));
         assert!(app.response_state.show_headers);
         assert_eq!(app.focus, Focus::Response);
         press(&mut app, KeyCode::Char('h'));
@@ -3039,7 +3186,7 @@ mod key_tests {
             app.response_state.scroll, 3,
             "a third of the view stays above the match"
         );
-        assert_eq!(app.message, "/needle  [1/2]");
+        assert_eq!(app.message_text(), "/needle  [1/2]");
         press(&mut app, KeyCode::Char('n'));
         assert_eq!(app.response_state.current_match(), Some(4));
         assert_eq!(app.response_state.scroll, 4, "clamped to the last page");
@@ -3052,10 +3199,10 @@ mod key_tests {
         press(&mut app, KeyCode::Char('N'));
         assert_eq!(app.response_state.current_match(), Some(4));
         assert!(
-            app.message
+            app.message_text()
                 .ends_with("search hit TOP, continuing at BOTTOM"),
             "{}",
-            app.message
+            app.message_text()
         );
         press(&mut app, KeyCode::Esc);
         assert_eq!(app.response_state.highlight, None);
@@ -3064,7 +3211,11 @@ mod key_tests {
             press(&mut app, KeyCode::Char(character));
         }
         press(&mut app, KeyCode::Enter);
-        assert!(app.message.contains("No match"), "{}", app.message);
+        assert!(
+            app.message_text().contains("No match"),
+            "{}",
+            app.message_text()
+        );
     }
 
     #[test]
@@ -3101,7 +3252,7 @@ mod key_tests {
         press(&mut app, KeyCode::Esc);
         press(&mut app, KeyCode::Char(' '));
         press(&mut app, KeyCode::Char('p'));
-        assert_eq!(app.message, "Unknown Space key");
+        assert_eq!(app.message_text(), "Unknown Space key");
     }
 }
 
@@ -3150,7 +3301,7 @@ exec "$@"
             r#"{"name":"api","version":"1","type":"collection"}"#,
         )
         .unwrap();
-        for environment in ["local", "prod"] {
+        for environment in ["local", "prod", "live"] {
             fs::write(
                 dir.join("environments").join(format!("{environment}.bru")),
                 "vars {\n  baseUrl: http://127.0.0.1:9\n  apiKey: plain-in-bru\n}\n",
@@ -3252,7 +3403,7 @@ exec "$@"
             app.poll_send().unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(!app.sending, "send did not finish: {}", app.message);
+        assert!(!app.sending, "send did not finish: {}", app.message_text());
     }
 
     #[test]
@@ -3330,7 +3481,12 @@ exec "$@"
         let summary = app.environments_summary();
         assert_eq!(
             summary.badges,
-            [("env".to_string(), false), ("1p".to_string(), true)]
+            [
+                ("stored".to_string(), true),
+                ("env".to_string(), false),
+                ("1p".to_string(), true)
+            ],
+            "live is production by name"
         );
         assert!(
             summary
@@ -3361,7 +3517,18 @@ exec "$@"
         activate(&mut app, "prod");
         load_request(&mut app);
         app.trigger_send();
-        assert!(app.pending_send, "danger asks first");
+        assert!(app.confirm.is_some(), "danger asks first");
+        // A habitual `y` (yank) right after `s` lands inside the guard and sends nothing.
+        app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE))
+            .unwrap();
+        assert!(app.confirm.is_some() && !app.sending);
+        // Enter takes the focused button, which starts on Cancel.
+        std::thread::sleep(Confirm::GUARD);
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        assert!(app.confirm.is_none() && !app.sending, "default is Cancel");
+        app.trigger_send();
+        std::thread::sleep(Confirm::GUARD);
         app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE))
             .unwrap();
         wait_for_send(&mut app);
@@ -3369,7 +3536,11 @@ exec "$@"
             app.response.as_ref().map(|response| response.status),
             Some(200)
         );
-        assert!(app.message.contains("isolated"), "{}", app.message);
+        assert!(
+            app.message_text().contains("isolated"),
+            "{}",
+            app.message_text()
+        );
 
         let plan = fs::read_to_string(tools.join("plan.json")).unwrap();
         assert!(
@@ -3380,6 +3551,85 @@ exec "$@"
         assert!(op_args.starts_with("run --env-file"), "{op_args}");
         let op_env = fs::read_to_string(tools.join("op-env")).unwrap();
         assert!(op_env.contains("op://Prod/api/credential"), "{op_env}");
+    }
+
+    #[test]
+    fn environments_named_like_production_ask_before_sending_without_config() {
+        let (mut app, _) = fixture("prod-name");
+        activate(&mut app, "live");
+        assert!(!app.active_mapping().danger, "the config does not mark it");
+        assert!(app.is_danger());
+        assert_eq!(
+            app.environment_status().map(|(_, danger)| danger),
+            Some(true)
+        );
+        load_request(&mut app);
+        app.overrides.insert("realm".into(), "example".into());
+        app.focus = Focus::Request;
+        press(&mut app, KeyCode::Char('s'));
+        assert!(
+            app.confirm.is_some() && !app.sending,
+            "{}",
+            app.message_text()
+        );
+        std::thread::sleep(Confirm::GUARD);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.confirm.is_none() && !app.sending);
+        assert_eq!(app.message_text(), "Send cancelled");
+        activate(&mut app, "local");
+        assert!(!app.is_danger());
+    }
+
+    #[test]
+    fn production_names_are_whole_words() {
+        for name in [
+            "prod",
+            "Production",
+            "PRD",
+            "live",
+            "prod-eu",
+            "eu_live",
+            "My Prod",
+        ] {
+            assert!(looks_like_production(name), "{name}");
+        }
+        for name in ["local", "preprod", "delivery", "staging", "product", ""] {
+            assert!(!looks_like_production(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn edited_requests_are_marked_and_quit_asks_and_revert_restores() {
+        let (mut app, _) = fixture("dirty");
+        activate(&mut app, "local");
+        let request = load_request(&mut app);
+        app.focus = Focus::Request;
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE))
+                .unwrap(),
+            Effect::Quit,
+            "clean request quits at once"
+        );
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('q'));
+        press(&mut app, KeyCode::Esc);
+        assert!(app.request_state.is_modified());
+        assert!(app.request_state.url.ends_with('q'), "q typed into the URL");
+        assert!(
+            crate::ui::tui::leader::footer_bindings(&app)
+                .iter()
+                .any(|b| b.key == "Space e u")
+        );
+        press(&mut app, KeyCode::Char('q'));
+        assert!(app.confirm.is_some(), "unsaved edits ask before quitting");
+        std::thread::sleep(Confirm::GUARD);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.confirm.is_none());
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char('e'));
+        press(&mut app, KeyCode::Char('u'));
+        assert!(!app.request_state.is_modified());
+        assert_eq!(app.request_state.url, request.url);
     }
 
     #[test]
@@ -3431,7 +3681,7 @@ exec "$@"
     fn mapping_state(app: &App) -> &secret_mapping::State {
         match &app.overlay {
             Overlay::SecretMapping(state) => state,
-            _ => panic!("mapping editor expected, message: {}", app.message),
+            _ => panic!("mapping editor expected, message: {}", app.message_text()),
         }
     }
 
@@ -3454,7 +3704,9 @@ exec "$@"
         let config_path = tools.join("config.yaml");
 
         activate(&mut app, "prod");
-        press(&mut app, KeyCode::Char('e'));
+        for key in [' ', 'e', 'x'] {
+            press(&mut app, KeyCode::Char(key));
+        }
         let state = mapping_state(&app);
         assert_eq!(state.environment, "prod");
         let rows = state
@@ -3476,13 +3728,17 @@ exec "$@"
         assert!(
             matches!(mapping_state(&app).step, secret_mapping::Step::Keys { .. }),
             "{}",
-            app.message
+            app.message_text()
         );
         for ch in "rea".chars() {
             press(&mut app, KeyCode::Char(ch));
         }
         press(&mut app, KeyCode::Enter);
-        assert!(app.message.starts_with("Mapped baseUrl"), "{}", app.message);
+        assert!(
+            app.message_text().starts_with("Mapped baseUrl"),
+            "{}",
+            app.message_text()
+        );
         let config = fs::read_to_string(&config_path).unwrap();
         assert!(config.contains("baseUrl: env://local/REALM"), "{config}");
         assert!(
@@ -3503,7 +3759,7 @@ exec "$@"
 
         // ] switches the edited environment without leaving the editor.
         press(&mut app, KeyCode::Char(']'));
-        assert_eq!(mapping_state(&app).environment, "local");
+        assert_eq!(mapping_state(&app).environment, "live");
     }
 
     #[test]
