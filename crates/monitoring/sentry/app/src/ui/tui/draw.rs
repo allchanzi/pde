@@ -5,11 +5,12 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph},
+    widgets::Paragraph,
 };
 use rustline::{Rustline, Segment, Separators};
+use tuikit::{Role, Status, Theme};
 
-use crate::ui::tui::app::{App, Tone};
+use crate::ui::tui::app::App;
 use crate::ui::tui::features::event::{Target, Tone as RowTone};
 use crate::ui::tui::features::issues;
 use crate::ui::tui::features::trace::LogTab;
@@ -89,16 +90,26 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
                 rect,
             ),
             Slot::Switcher(rect) => frame.render_widget(
-                Paragraph::new(format!("[1] [2] [3] | focus {}", app.focus + 1))
+                Paragraph::new(format!("[1] [2] [3] │ focus {}", app.focus + 1))
                     .style(theme::muted()),
                 rect,
             ),
         }
     }
     draw_status(frame, app, status);
-    frame.render_widget(Paragraph::new(hints_text(app)).style(theme::muted()), hints);
+    let footer = match &app.form {
+        Some(form) => Line::styled(form.hint(), theme::muted()),
+        None => tuikit::hint_line(&app.bindings(), usize::from(hints.width), Theme::get()),
+    };
+    frame.render_widget(Paragraph::new(footer), hints);
 
-    app.wk.draw(frame, area, 2, "Space", theme::whichkey());
+    app.wk.draw(
+        frame,
+        area,
+        2,
+        "Space",
+        whichkey::Colors::themed(Theme::get()),
+    );
     if app.wk.is_open() {
         app.text_area.set(Rect::default());
     }
@@ -109,9 +120,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         app.text_area.set(form.render(frame, area));
     }
     if let Some(help) = &app.help {
-        let lines = app.help_lines().into_iter().map(Line::from).collect();
-        help.render(frame, area, " Help ", lines, Style::new().fg(theme::CYAN));
+        help.render(frame, area, " Help ", app.help_lines(), theme::accent());
         app.text_area.set(help.text_area.get());
+    }
+    if let Some((confirm, _)) = &app.confirm {
+        confirm.render(frame, area, Theme::get());
+        app.text_area.set(Rect::default());
     }
 }
 
@@ -135,7 +149,7 @@ fn summary(app: &App, panel: usize) -> String {
         },
         1 if app.view_logs => format!("{} loaded", app.logs.items.len()),
         1 => format!(
-            "{} | {} loaded",
+            "{} · {} loaded",
             app.issues.current().map_or("-", |i| i.short_id.as_str()),
             app.issues.items.len()
         ),
@@ -149,27 +163,28 @@ fn summary(app: &App, panel: usize) -> String {
 fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let first = match &app.scope {
         Some(s) => format!(
-            "sentui | {} / {} | {} | last {}",
+            "sentui │ {} / {} │ {} │ last {}",
             s.org.slug,
             s.project.slug,
             app.environment_label(),
             app.filters.period
         ),
         None => format!(
-            "sentui | {} | choose a project in [1]",
+            "sentui │ {} │ choose a project in [1]",
             app.host.trim_start_matches("https://")
         ),
     };
     let view = match &app.detail {
         Some(d) => format!(
-            "{} | event {} of {} | {}",
+            "{} │ event {} of {} │ {}",
             d.issue.short_id,
             d.index + 1,
             issues::count(&d.issue.count),
             issues::state_label(&d.issue)
         ),
-        None if app.view_logs => format!("Logs | {}", app.logs.describe()),
-        None => format!("Issues | {}", app.filters.query),
+        None if app.scope.is_none() => "choose a project in [1]".to_owned(),
+        None if app.view_logs => format!("Logs │ {}", app.logs.describe()),
+        None => format!("Issues │ {}", app.filters.query),
     };
     let updated = if app.view_logs {
         &app.logs.updated
@@ -178,87 +193,92 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
     };
     let updated = updated
         .as_ref()
-        .map(|t| format!(" | last updated {t}"))
+        .map(|t| format!(" │ last updated {t}"))
         .unwrap_or_default();
     let lines = vec![
         Line::styled(first, theme::bold()),
-        Line::styled(format!("{view}{updated} | {}", state(app)), theme::muted()),
+        Line::styled(
+            format!("{view}{updated} │ {}", state(app).word().to_lowercase()),
+            theme::muted(),
+        ),
     ];
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn state(app: &App) -> &'static str {
+fn state(app: &App) -> Status {
     let loading = app.context.loading
         || app.issues.loading
         || app.logs.loading
         || app.trace.as_ref().is_some_and(|t| t.loading)
         || app.span.as_ref().is_some_and(|s| s.attrs.is_none())
         || app.detail.as_ref().is_some_and(|d| d.loading);
-    if loading { "Loading…" } else { "READY" }
+    if loading {
+        Status::Loading
+    } else {
+        Status::Ready
+    }
 }
 
 fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
     let focused = app.focus == panel;
-    let title = match (panel, &app.detail) {
-        (2, Some(d)) => {
-            let id: String = d
-                .view
-                .as_ref()
-                .map(|v| v.id.chars().take(8).collect())
-                .unwrap_or_default();
-            format!("Event {id} - {} - list", d.section.label())
-        }
-        (2, None) if app.view_logs => "Log line".to_owned(),
-        (2, None) => format!(
-            "Preview - {} - text",
-            app.issues.current().map_or("-", |i| i.short_id.as_str())
-        ),
-        _ => panel_name(app, panel).to_owned(),
-    };
-    let marker = if focused { "> " } else { "" };
-    let color = if focused { theme::CYAN } else { theme::SUBTLE };
-    let mut style = Style::new().fg(color);
-    if focused {
-        style = style.add_modifier(Modifier::BOLD);
-    }
-    // Tabs in a title, as gtui names its tabs: the active one underlined.
-    let tab = |name: &'static str, active: bool| {
-        if active {
-            Span::styled(
-                name,
-                Style::new()
-                    .fg(theme::CYAN)
-                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-            )
-        } else {
-            Span::styled(name, theme::muted())
-        }
-    };
-    let block = Block::bordered()
-        .title(if panel == 1 {
-            // `[2]` names both views; `[`/`]` switch.
-            Line::from(vec![
-                Span::styled(format!(" {marker}[2] "), style),
-                tab("Issues", !app.view_logs),
-                Span::styled(" | ", theme::muted()),
-                tab("Logs", app.view_logs),
-                Span::styled(" ", style),
-            ])
-        } else if panel == 2 && app.view_logs && app.detail.is_none() {
-            // `[3]` of a log line: Log line | Span | Trace; `[`/`]` switch while `[3]` is focused.
-            let mut spans = vec![Span::styled(format!(" {marker}[3] "), style)];
-            for (i, t) in LogTab::ALL.iter().enumerate() {
-                if i > 0 {
-                    spans.push(Span::styled(" | ", theme::muted()));
-                }
-                spans.push(tab(t.label(), *t == app.log_tab));
+    let theme = Theme::get();
+    // Tabs follow the frame's own title, the active one bold and underlined.
+    let tabs = |names: &[&'static str], active: usize| {
+        // ratatui draws one border cell between two titles; the space keeps it apart.
+        let mut spans = vec![Span::raw(" ")];
+        for (i, name) in names.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::styled(" │ ", theme::muted()));
             }
-            spans.push(Span::styled(" ", style));
-            Line::from(spans)
-        } else {
-            Line::styled(format!(" {marker}[{}] {title} ", panel + 1), style)
-        })
-        .border_style(Style::new().fg(color));
+            spans.push(if i == active {
+                Span::styled(
+                    *name,
+                    theme::accent().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+                )
+            } else {
+                Span::styled(*name, theme::muted())
+            });
+        }
+        spans.push(Span::raw(" "));
+        Line::from(spans)
+    };
+    let block = if panel == 1 {
+        // `[2]` names both views; `[`/`]` switch.
+        panels::frame("[2]", focused, rect.width, theme)
+            .title(tabs(&["Issues", "Logs"], usize::from(app.view_logs)))
+    } else if panel == 2 && app.view_logs && app.detail.is_none() {
+        // `[3]` of a log line: Log line | Span | Trace; `[`/`]` switch while `[3]` is focused.
+        let labels: Vec<&'static str> = LogTab::ALL.iter().map(|t| t.label()).collect();
+        let active = LogTab::ALL.iter().position(|t| *t == app.log_tab);
+        panels::frame("[3]", focused, rect.width, theme).title(tabs(&labels, active.unwrap_or(0)))
+    } else {
+        let title = match (panel, &app.detail) {
+            (2, Some(d)) => {
+                let total = if d.events.is_empty() {
+                    "?".to_owned()
+                } else {
+                    d.events.len().to_string()
+                };
+                format!(
+                    "{} · {} · event {}/{total}",
+                    d.issue.short_id,
+                    d.section.label(),
+                    d.index + 1
+                )
+            }
+            (2, None) => match app.issues.current() {
+                Some(issue) => format!("Preview · {}", issue.short_id),
+                None => "Preview".to_owned(),
+            },
+            _ => panel_name(app, panel).to_owned(),
+        };
+        panels::frame(
+            &format!("[{}] {title}", panel + 1),
+            focused,
+            rect.width,
+            theme,
+        )
+    };
     let inner = block.inner(rect);
     if focused {
         app.text_area.set(inner);
@@ -278,7 +298,7 @@ fn row_style(selected: bool, focused: bool, matched: bool) -> Style {
         (true, true, _) => theme::cursor(),
         (true, false, _) => theme::bold(),
         (false, _, true) => theme::matched(),
-        _ => Style::new().fg(theme::TEXT),
+        _ => theme::text(),
     }
 }
 
@@ -288,7 +308,7 @@ fn marked(app: &App, key: Option<String>, text: impl Fn(usize) -> String, width:
         return text(width);
     }
     let mark = if key.is_some_and(|k| app.marked(&k)) {
-        "● "
+        Theme::get().glyph("● ", "* ")
     } else {
         "  "
     };
@@ -315,7 +335,8 @@ fn list(
             } else {
                 rows[i].1
             };
-            Line::from(Span::styled(format!("{marker}{}", rows[i].0), style))
+            let text = tuikit::fit(&format!("{marker}{}", rows[i].0), usize::from(area.width));
+            Line::from(Span::styled(text, style))
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), area);
@@ -374,7 +395,7 @@ fn draw_context(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, mat
         .context
         .rows()
         .into_iter()
-        .map(|r| (app.ctx_text(r), Style::new().fg(theme::TEXT)))
+        .map(|r| (app.ctx_text(r), theme::text()))
         .collect();
     list(
         frame,
@@ -403,7 +424,7 @@ fn draw_issues(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
     };
     let mut head = vec![Line::styled(
         format!(
-            "{} - {} - last {} - {} loaded - {more}",
+            "{} · {} · last {} · {} loaded · {more}",
             app.filters.query,
             app.environment_label(),
             app.filters.period,
@@ -419,6 +440,14 @@ fn draw_issues(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
         Constraint::Min(0),
     ])
     .areas(area);
+    let width = rest.width.saturating_sub(2) as usize;
+    let mark_column = if app.marks.is_empty() { "" } else { "  " };
+    if let Some(columns) = issues::header(width.saturating_sub(mark_column.len())) {
+        head.push(Line::styled(
+            format!("  {mark_column}{columns}"),
+            theme::muted(),
+        ));
+    }
     frame.render_widget(Paragraph::new(head), top);
     if list_state.items.is_empty() {
         let text = if list_state.loading {
@@ -433,14 +462,13 @@ fn draw_issues(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
         };
         return notice(frame, rest, vec![Line::styled(text, theme::muted())]);
     }
-    let width = rest.width.saturating_sub(2) as usize;
     let rows = (0..list_state.len())
         .map(|i| {
             let style = match list_state.items.get(i) {
                 Some(issue) if issue.status == "resolved" => {
                     theme::muted().add_modifier(Modifier::CROSSED_OUT)
                 }
-                Some(_) => Style::new().fg(theme::TEXT),
+                Some(_) => theme::text(),
                 None => theme::muted(),
             };
             let key = list_state
@@ -476,7 +504,7 @@ fn draw_logs(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
     let query = logs.describe();
     let mut head = vec![Line::styled(
         format!(
-            "{query} - {} - last {} - {} loaded - {}",
+            "{query} · {} · last {} · {} loaded · {}",
             app.environment_label(),
             app.filters.period,
             logs.items.len(),
@@ -520,7 +548,7 @@ fn draw_logs(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
             {
                 Some(s) if matches!(s.as_str(), "error" | "fatal") => theme::error(),
                 Some(s) if s == "warning" || s == "warn" => theme::warn(),
-                Some(_) => Style::new().fg(theme::TEXT),
+                Some(_) => theme::text(),
                 None => theme::muted(),
             };
             let key = logs
@@ -543,7 +571,7 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
         let rows = app
             .preview_rows()
             .into_iter()
-            .map(|r| (r, Style::new().fg(theme::TEXT)))
+            .map(|r| (r, theme::text()))
             .collect();
         // A log line's tabs have a cursor in [3]; an issue preview is plain text.
         let logs = app.view_logs;
@@ -565,14 +593,14 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
             let style = match r.tone {
                 RowTone::Header => theme::bold(),
                 RowTone::Muted => theme::muted(),
-                RowTone::Code => Style::new().fg(theme::SUBTLE),
+                RowTone::Code => theme::muted(),
                 RowTone::Current => theme::warn().add_modifier(Modifier::BOLD),
                 RowTone::Plain
                     if matches!(r.target, Target::Frame(_)) && r.text.contains("IN APP") =>
                 {
-                    Style::new().fg(theme::BLUE)
+                    theme::primary()
                 }
-                RowTone::Plain => Style::new().fg(theme::TEXT),
+                RowTone::Plain => theme::text(),
             };
             (r.text, style)
         })
@@ -583,7 +611,11 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matc
 }
 
 fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
-    let mode = if app.search_input.is_some() {
+    let theme = Theme::get();
+    let color = |role| theme.color(role);
+    let mode = if app.confirm.is_some() {
+        "CONFIRM"
+    } else if app.search_input.is_some() {
         "SEARCH"
     } else if let Some(form) = &app.form {
         form.mode()
@@ -592,101 +624,59 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
     } else {
         "NORMAL"
     };
-    let (center, color) = if let Some(search) = &app.search_input {
-        (format!("/{}", search.input.text), theme::TEXT)
+    let (center, role) = if let Some(search) = &app.search_input {
+        (format!("/{}", search.input.text), Role::Text)
     } else if app.wk.is_open() {
+        let path: String = app.wk.path().iter().collect();
+        (format!("Space {path} …"), Role::Text)
+    } else if let Some(message) = &app.message {
         (
-            format!(
-                "Space {} …  {}",
-                app.wk.path().iter().collect::<String>(),
-                app.wk.summary()
-            ),
-            theme::TEXT,
-        )
-    } else if let Some((text, tone)) = &app.message {
-        (
-            text.clone(),
-            match tone {
-                Tone::Ok => theme::GREEN,
-                Tone::Error => theme::RED,
-                Tone::Info => theme::TEXT,
-            },
+            format!("{} {}", message.status.glyph(theme.ascii), message.text),
+            message.status.role(),
         )
     } else if let Some(search) = app.search_status() {
-        (search, theme::TEXT)
+        (search, Role::Text)
     } else {
-        (String::new(), theme::TEXT)
+        (String::new(), Role::Text)
     };
+    let state = state(app);
     Rustline::new(
         rustline::Palette {
-            base: theme::BASE,
-            text: theme::TEXT,
+            base: color(Role::Base),
+            text: color(Role::Text),
         },
         Separators::from_env(),
     )
     .left(
-        Segment::new(mode, theme::BASE, theme::BLUE)
+        Segment::new(mode, color(Role::Base), color(Role::Primary))
             .required()
             .max_width(10),
     )
     .left(
-        Segment::new(format!("focus {}", app.focus + 1), theme::BASE, theme::PINK)
-            .min_bar_width(60),
+        Segment::new(
+            format!("focus {}", app.focus + 1),
+            color(Role::Base),
+            color(Role::Accent),
+        )
+        .min_bar_width(60),
     )
     .left(
-        Segment::new(app.cursor_label(), theme::TEXT, theme::SURFACE)
+        Segment::new(app.cursor_label(), color(Role::Text), color(Role::Surface))
             .max_width(32)
             .min_width(4)
             .min_bar_width(50),
     )
     .right(
         Segment::new(
-            state(app),
-            theme::BASE,
-            if state(app) == "READY" {
-                theme::GREEN
-            } else {
-                theme::YELLOW
-            },
+            format!("{} {}", state.glyph(theme.ascii), state.word()),
+            color(Role::Base),
+            color(state.role()),
         )
         .required()
         .bold(false),
     )
-    .center(center, color)
+    .center(center, color(role))
     .draw(frame, area);
-}
-
-fn hints_text(app: &App) -> String {
-    if let Some(form) = &app.form {
-        return form.hint().into();
-    }
-    if app.search_input.is_some() {
-        return "[Enter] Keep search  [Esc] Cancel".into();
-    }
-    let resolve = match app
-        .detail
-        .as_ref()
-        .map(|d| &d.issue)
-        .or_else(|| app.issues.current())
-    {
-        Some(issue) if issue.status == "resolved" => "un[s]olve",
-        _ => "re[s]olve",
-    };
-    if app.view_logs && app.focus == 2 {
-        return "[ ] Log line / Span / Trace  [Enter] Open  [Esc] Back  [y]ank  [r]efresh  [o]pen web  [/] Find  [Space] menu  [?] Help".into();
-    }
-    if app.view_logs && app.focus > 0 {
-        return "[Enter] Line / load more  [F] Search logs  [ ] Issues  [/] Find loaded  [r]efresh  [y]ank message  [x] Mark  [S] Fix in factory  [Space] menu  [?] Help".into();
-    }
-    match (app.focus, &app.detail) {
-        (0, _) => "[Enter] Open  [r]efresh  [F] Filters  [Space] menu  [?] Help".into(),
-        (2, Some(_)) => format!(
-            "[Enter] Toggle  [e]ditor  [J/K] Event  {resolve}  [y]ank  [o]pen web  [Space] menu  [?] Help"
-        ),
-        _ => format!(
-            "[Enter] Details  {resolve}  [o]pen web  [y]ank  [x] Mark  [S] Fix in factory  [F] Filters  [ ] Logs  [Space] menu  [?] Help"
-        ),
-    }
 }
 
 #[cfg(test)]

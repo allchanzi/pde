@@ -85,6 +85,16 @@ impl Issues {
     }
 }
 
+/// Column names over the rows of `row_text`, which shows counts and age only from 60 cells.
+pub fn header(width: usize) -> Option<String> {
+    if width < 60 {
+        return None;
+    }
+    let tail = format!(" {:>5} {:>5}  {:<10} {:>4}", "ev", "users", "state", "age");
+    let room = width.saturating_sub(6 + tail.len() + 2);
+    Some(format!("{:<6}{}{tail}", "level", fit("title", room)))
+}
+
 /// Sentry sends counts as strings or numbers depending on the endpoint.
 pub fn count(value: &Value) -> String {
     let n = match value {

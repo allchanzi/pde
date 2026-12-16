@@ -57,7 +57,6 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> anyhow::
             continue;
         }
         let size = terminal.size()?;
-        app.message = None;
         match app.key(key, tuikit::fits(size.width, size.height)) {
             Some(Effect::Quit) => return Ok(()),
             Some(Effect::Editor(program, args)) => {
@@ -70,11 +69,16 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> anyhow::
                 match status {
                     Ok(s) if s.success() => {}
                     Ok(s) => {
-                        app.message = Some((format!("{program} exited with {s}"), app::Tone::Info))
+                        app.message = Some(tuikit::Message::new(
+                            tuikit::Status::Warning,
+                            format!("{program} exited with {s}"),
+                        ))
                     }
                     Err(e) => {
-                        app.message =
-                            Some((format!("Cannot start {program}: {e}"), app::Tone::Error))
+                        app.message = Some(tuikit::Message::new(
+                            tuikit::Status::Error,
+                            format!("Cannot start {program}: {e}"),
+                        ))
                     }
                 }
             }

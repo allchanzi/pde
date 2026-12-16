@@ -68,10 +68,10 @@ Install from the PDE checkout: `./install.sh sentry`.
 | Key | Action |
 | --- | --- |
 | `j/k`, `gg/G`, `Ctrl+u/d` | Move |
-| `Tab`, `h/l`, `1–3` | Panel |
+| `Tab`, `h/l`, `1–3` | Panel; on an organization in `[1]`, `l` expands and `h` collapses it |
 | `Enter` | Open org/project/issue, toggle frame, show library frames |
-| `Esc`, `Ctrl+o` | Back: search highlight, previous section, close detail |
-| `/`, `n/N` | Search loaded rows |
+| `Esc`, `Ctrl+o` | Back, one step: dismiss an error, clear the search highlight, previous section, then `[3]` → `[2]` → `[1]`. The footer names what Esc does; it is absent where Esc does nothing |
+| `/`, `n/N` | Search loaded rows; `/` starts empty, Enter on no match keeps the search open |
 | `F` | Filters: Sentry query, environment, period, sort; in Logs the log search |
 | `Enter` / `Ctrl+F` on a choice field | Dropdown: `j/k`, `gg/G`, `/` search, `n/N`, `Enter` pick, `Esc` close (as the PDE branch picker) |
 | `F` → `Template`, `[Save as]`, `[Delete]` | Saved filters: pick one to fill the form, then `[Apply]`; kept per form (issues, log search) in the config |
@@ -79,13 +79,13 @@ Install from the PDE checkout: `./install.sh sentry`.
 | `Enter` on a log line | `[3]` loads all its attributes; rows with the searched text are highlighted, `n/N` jump |
 | `[` / `]`, `Space v l` / `Space v i` | Switch the tabs of the focused panel: `[2]` between Issues and Logs, `[3]` of a log line between Log line, Span and Trace (in `[3]` of an issue they only hint); titles show the tabs, the active one underlined (as gtui's tabs) |
 | `[` / `]` in `[3]`, `t` | In Logs, `[3]` has tabs `Log line | Span | Trace`, switched with `[`/`]` while `[3]` is focused (`t` opens Trace). Span and Trace load by themselves once the cursor in `[2]` rests (300 ms). Span: the request span of the line (the transaction's root, e.g. `http.server`), JSON first, so the request (`event.serialized_request`) is on top. Trace: the whole trace (all projects), spans as a tree, each log line under its span, `▶` on the line; a cut trace says `1000+ spans (first 1000)`. In `[3]`: Enter opens (a Trace row lists its attributes under it, again hides them), Esc steps back (opened row, Log line tab, `[2]`), `y` copies the row or value under the cursor (inside a JSON value the whole JSON), `r` reloads the tab |
-| `s` | Resolve / unresolve (press again to undo) |
+| `s` | Resolve / unresolve; the status line then says `[s] undo` |
 | `J/K` | Older / newer event |
 | `e` | Open the `LOCAL` frame in the editor |
 | `o`, `y` | Open in browser (on a log line: its trace), copy short ID / event ID / `path:line` / log message |
-| `x`, `X`, `S` | Mark an issue or log line (`●`), clear marks, send the marked items (or the one under the cursor) to factory's Fix inbox through Temporal. An issue carries its loaded event's stack trace; a log line all its attributes; an unmarked log line under the cursor also its request span and its trace tree (`▶` on the line), loaded before it is sent. See factory's README, "Fix inbox" |
+| `x`, `X`, `S`, `Space x s` | Mark an issue or log line (`●`), clear marks, send to factory's Fix inbox through Temporal. `S` sends only marked items; `Space x s` sends the marked items, else the one under the cursor. Both first show a confirm naming what is sent (`y` sends, `Esc` cancels). An issue carries its loaded event's stack trace; a log line all its attributes; an unmarked log line under the cursor also its request span and its trace tree (`▶` on the line), loaded before it is sent. See factory's README, "Fix inbox" |
 | `Space` | Menu; `Space Space` searchable actions |
-| `?`, `q` | Help, close / quit |
+| `?`, `q` | Help (the keys of the focused panel, as in the footer, then the rest), close / quit; `q` asks first when marks would be lost |
 
 ## Status
 
