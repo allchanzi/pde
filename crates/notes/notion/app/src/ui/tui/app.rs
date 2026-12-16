@@ -4,8 +4,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::text::Line;
 use serde_json::Value;
-use tuikit::{NavKeys, NavStep, ScrollPopup, next_match, smart_contains};
+use tuikit::{
+    Binding, Confirm, Message, NavKeys, NavStep, PINNED, ScrollPopup, Status, next_match,
+    smart_contains,
+};
 use whichkey::{Outcome as WkOutcome, WhichKey};
 
 use crate::ui::tui::features::capture::{self, Capture};
@@ -23,6 +27,22 @@ use crate::ui::tui::shared::notion::{ApiResult, Client};
 use crate::ui::tui::shared::palette::{Outcome as PaletteOutcome, Palette};
 
 const NONE: &str = "(none)";
+
+/// Keys that work in every panel; help lists them under the keys of the context.
+const GLOBAL_KEYS: &[Binding] = &[
+    Binding::new("j/k gg/G Ctrl+u/d", "move"),
+    Binding::new("Tab h/l 1-3", "change panel"),
+    Binding::new("Enter", "open data source/page/child, expand toggle"),
+    Binding::new("-", "parent container in [2]"),
+    Binding::new("Esc Ctrl+o", "dismiss error, clear find, back in [3]"),
+    Binding::new("/ n/N", "find in loaded rows, next/previous match"),
+    Binding::new("a", "new item in the data source shown in [2]"),
+    Binding::new("x", "toggle to-do or the only checkbox (asks first)"),
+    Binding::new("p", "pin / unpin the page or data source"),
+    Binding::new("F r", "filters, refresh"),
+    Binding::new("o y", "open in browser, yank URL"),
+    Binding::new("q", "close the open page, then quit"),
+];
 const PREVIEW_DELAY: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,13 +138,6 @@ pub enum Effect {
     Quit,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    Info,
-    Ok,
-    Error,
-}
-
 pub struct SearchInput {
     pub panel: usize,
     pub input: LineInput,
@@ -164,7 +177,10 @@ pub struct App {
     pub server_search: Option<LineInput>,
     pub search: [String; 3],
     pub search_input: Option<SearchInput>,
-    pub message: Option<(String, Tone)>,
+    /// Errors stay until Esc; other messages expire after `Message::TTL`.
+    pub message: Option<Message>,
+    /// A Notion write waiting for `Confirm`; the job runs on yes.
+    pub confirm: Option<(Confirm, Job)>,
 }
 
 impl App {
@@ -209,6 +225,7 @@ impl App {
             search: Default::default(),
             search_input: None,
             message: None,
+            confirm: None,
         })
     }
 
@@ -221,13 +238,13 @@ impl App {
         let _ = self.jobs.send(Box::new(job));
     }
 
-    pub fn say(&mut self, text: impl Into<String>, tone: Tone) {
-        self.message = Some((text.into(), tone));
+    pub fn say(&mut self, text: impl Into<String>, status: Status) {
+        self.message = Some(Message::new(status, text));
     }
 
     fn save_state(&mut self) {
         if let Err(e) = config::save(&self.state) {
-            self.say(format!("Could not save state: {e}"), Tone::Error);
+            self.say(format!("Could not save state: {e}"), Status::Error);
         }
     }
 
@@ -272,7 +289,7 @@ impl App {
                 self.focus = 1;
             }
             None => {
-                self.say("Already at top", Tone::Info);
+                self.say("Already at top", Status::Idle);
                 self.focus = 0;
             }
         }
@@ -292,7 +309,7 @@ impl App {
         }
         let filter = match self.items.filter.to_json() {
             Ok(f) => f,
-            Err(e) => return self.say(e, Tone::Error),
+            Err(e) => return self.say(e, Status::Error),
         };
         let seq = self.next_seq();
         self.items.seq = seq;
@@ -325,6 +342,7 @@ impl App {
 
     /// Load the preview once the cursor has rested on a row; fast `j/k` sends nothing.
     pub fn tick(&mut self) {
+        self.message.take_if(|m| m.expired(Instant::now()));
         let Some((due, id)) = self.preview_due.clone() else {
             return;
         };
@@ -397,7 +415,7 @@ impl App {
     }
 
     fn resolve_database(&mut self, id: String, title: String) {
-        self.say("Opening database…", Tone::Info);
+        self.say("Opening database…", Status::Idle);
         self.spawn(move |c| Msg::Database {
             res: items::resolve_database(c, &id, &title),
         });
@@ -453,7 +471,7 @@ impl App {
             }
             Msg::Database { res } => match res {
                 Ok(r) => self.open_container(Container::DataSource(r), true),
-                Err(e) => self.say(e.to_string(), Tone::Error),
+                Err(e) => self.say(e.to_string(), Status::Error),
             },
             Msg::CaptureSchema { target, res } => match res {
                 Ok(ds) => {
@@ -473,7 +491,7 @@ impl App {
                     self.form = Some(form);
                     self.form_kind = Some(FormKind::Capture(capture));
                 }
-                Err(e) => self.say(e.to_string(), Tone::Error),
+                Err(e) => self.say(e.to_string(), Status::Error),
             },
             Msg::Created { open, res } => {
                 self.submitting = false;
@@ -489,7 +507,10 @@ impl App {
                         self.form = None;
                         self.form_kind = None;
                         let item = Item::from_object(page);
-                        self.say(format!("Created \"{}\" in {target}", item.title), Tone::Ok);
+                        self.say(
+                            format!("Created \"{}\" in {target}", item.title),
+                            Status::Done,
+                        );
                         self.quit = self.capture_only;
                         if matches!(&self.items.container, Some(Container::DataSource(r)) if r.title == target)
                         {
@@ -502,7 +523,7 @@ impl App {
                     // The form stays open with everything typed, so nothing is lost.
                     Err(e) => match self.form.as_mut() {
                         Some(form) => form.error = Some(e.to_string()),
-                        None => self.say(e.to_string(), Tone::Error),
+                        None => self.say(e.to_string(), Status::Error),
                     },
                 }
             }
@@ -517,10 +538,10 @@ impl App {
                         } else {
                             "Unchecked · x to undo"
                         },
-                        Tone::Ok,
+                        Status::Done,
                     );
                 }
-                Err(e) => self.say(e.to_string(), Tone::Error),
+                Err(e) => self.say(e.to_string(), Status::Error),
             },
             Msg::PropToggled { id, res } => match res {
                 Ok(object) => {
@@ -530,9 +551,9 @@ impl App {
                     if !self.items.filter.conditions.is_empty() {
                         self.items.stale.push(id);
                     }
-                    self.say("Updated · x to undo", Tone::Ok);
+                    self.say("Updated · x to undo", Status::Done);
                 }
-                Err(e) => self.say(e.to_string(), Tone::Error),
+                Err(e) => self.say(e.to_string(), Status::Error),
             },
         }
     }
@@ -542,6 +563,21 @@ impl App {
     pub fn key(&mut self, key: KeyEvent, fits: bool) -> Option<Effect> {
         if !fits {
             return (key.code == KeyCode::Char('q')).then_some(Effect::Quit);
+        }
+        if let Some((confirm, _)) = self.confirm.as_mut() {
+            match confirm.key(key) {
+                Some(true) => {
+                    let (_, job) = self.confirm.take().expect("open");
+                    let _ = self.jobs.send(job);
+                    self.say("Saving to Notion…", Status::Loading);
+                }
+                Some(false) => {
+                    self.confirm = None;
+                    self.say("Cancelled · nothing changed", Status::Idle);
+                }
+                None => {}
+            }
+            return None;
         }
         if let Some(help) = self.help.as_mut() {
             if help.key(key) {
@@ -589,7 +625,7 @@ impl App {
                 }
                 KeyCode::Char(c) => match self.wk.press(c) {
                     WkOutcome::Action(action) => return self.run(action),
-                    WkOutcome::Unknown => self.say("Unknown key", Tone::Info),
+                    WkOutcome::Unknown => self.say("Unknown key", Status::Idle),
                     _ => {}
                 },
                 _ => self.wk.cancel(),
@@ -598,7 +634,10 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
-            self.say("Ctrl+c does not quit; q closes, Esc goes back", Tone::Info);
+            self.say(
+                "Ctrl+c does not quit; q closes, Esc goes back",
+                Status::Idle,
+            );
             return None;
         }
         if ctrl && key.code == KeyCode::Char('o') {
@@ -622,7 +661,13 @@ impl App {
             KeyCode::Char('?') => return self.run(Action::Help),
             KeyCode::Char('q') => return self.run(Action::Quit),
             KeyCode::Esc => {
-                if !self.search[self.focus].is_empty() {
+                if self
+                    .message
+                    .as_ref()
+                    .is_some_and(|m| m.status == Status::Error)
+                {
+                    self.message = None; // Esc acknowledges an error first
+                } else if !self.search[self.focus].is_empty() {
                     self.search[self.focus].clear();
                 } else if self.focus == 2 {
                     self.back();
@@ -645,6 +690,7 @@ impl App {
             KeyCode::Char('x') => return self.run(Action::Toggle),
             KeyCode::Char('o') => return self.run(Action::OpenWeb),
             KeyCode::Char('y') => return self.run(Action::Yank),
+            KeyCode::Char('p') => return self.run(Action::Pin),
             KeyCode::Enter => self.enter(),
             _ => {}
         }
@@ -654,8 +700,25 @@ impl App {
     fn move_cursor(&mut self, nav: tuikit::Nav) {
         match self.focus {
             0 => {
-                let len = Places::rows(&self.state).len();
-                self.places.cursor.nav(nav, len);
+                let rows = Places::rows(&self.state);
+                let before = self.places.cursor.index;
+                self.places.cursor.nav(nav, rows.len());
+                // Headers are labels, not stops: keep going the way the cursor moved.
+                let i = self.places.cursor.index;
+                let stop = |i: &usize| !matches!(rows[*i], PlaceRow::Header(_));
+                if !stop(&i) {
+                    let found = if i >= before {
+                        (i..rows.len())
+                            .find(stop)
+                            .or_else(|| (0..i).rev().find(stop))
+                    } else {
+                        (0..i)
+                            .rev()
+                            .find(stop)
+                            .or_else(|| (i..rows.len()).find(stop))
+                    };
+                    self.places.cursor.index = found.unwrap_or(i);
+                }
             }
             1 => {
                 let len = self.items.len();
@@ -822,9 +885,9 @@ impl App {
 
     fn open(&mut self, url: &str) {
         if clip::open_url(url) {
-            self.say(format!("Opened {url}"), Tone::Ok);
+            self.say(format!("Opened {url}"), Status::Done);
         } else {
-            self.say(format!("Could not open browser: {url}"), Tone::Error);
+            self.say(format!("Could not open browser: {url}"), Status::Error);
         }
     }
 
@@ -850,7 +913,7 @@ impl App {
                 Some(inbox) => self.open_container(Container::DataSource(inbox), false),
                 None => self.say(
                     "Inbox not set: open a data source and press Space ,",
-                    Tone::Info,
+                    Status::Idle,
                 ),
             },
             Action::GoPinned | Action::GoRecent => {
@@ -867,20 +930,20 @@ impl App {
             Action::Parent => self.parent(),
             Action::Children => match self.current_ref().filter(|r| !r.data_source) {
                 Some(r) => self.open_container(Container::Children(r), true),
-                None => self.say("Move to a page first", Tone::Info),
+                None => self.say("Move to a page first", Status::Idle),
             },
             Action::NewInbox => match self.state.inbox.clone() {
                 Some(inbox) => self.start_capture(inbox),
                 None => self.say(
                     "Inbox not set: open a data source and press Space ,",
-                    Tone::Info,
+                    Status::Idle,
                 ),
             },
             Action::Add => match &self.items.container {
                 Some(Container::DataSource(r)) if self.focus != 2 => self.start_capture(r.clone()),
                 _ => self.say(
                     "[a]dd needs a data source in [2]; Space n i adds to Inbox",
-                    Tone::Info,
+                    Status::Idle,
                 ),
             },
             Action::Toggle => self.toggle(),
@@ -891,10 +954,10 @@ impl App {
                     self.save_state();
                     self.say(
                         format!("{} {title}", if pinned { "Pinned" } else { "Unpinned" }),
-                        Tone::Ok,
+                        Status::Done,
                     );
                 }
-                None => self.say("Nothing to pin here", Tone::Info),
+                None => self.say("Nothing to pin here", Status::Idle),
             },
             Action::Refresh => match self.focus {
                 2 => {
@@ -921,18 +984,21 @@ impl App {
                     let title = r.title.clone();
                     self.state.inbox = Some(r.clone());
                     self.save_state();
-                    self.say(format!("Inbox is now {title}"), Tone::Ok);
+                    self.say(format!("Inbox is now {title}"), Status::Done);
                 }
-                _ => self.say("Open a data source in [2] first", Tone::Info),
+                _ => self.say("Open a data source in [2] first", Status::Idle),
             },
             Action::OpenWeb => match self.current_url() {
                 Some(url) => self.open(&url),
-                None => self.say("No URL here", Tone::Info),
+                None => self.say("No URL here", Status::Idle),
             },
             Action::Yank => match self.current_url() {
-                Some(url) if clip::copy(&url) => self.say(format!("Copied {url}"), Tone::Ok),
-                Some(url) => self.say(format!("No clipboard; select manually: {url}"), Tone::Error),
-                None => self.say("No URL here", Tone::Info),
+                Some(url) if clip::copy(&url) => self.say(format!("Copied {url}"), Status::Done),
+                Some(url) => self.say(
+                    format!("No clipboard; select manually: {url}"),
+                    Status::Error,
+                ),
+                None => self.say("No URL here", Status::Idle),
             },
             Action::Help => self.help = Some(ScrollPopup::default()),
             Action::Quit => {
@@ -947,7 +1013,7 @@ impl App {
     }
 
     pub fn start_capture(&mut self, target: Ref) {
-        self.say(format!("Loading {}…", target.title), Tone::Info);
+        self.say(format!("Loading {}…", target.title), Status::Idle);
         self.spawn(move |c| {
             let res = capture::data_source(c, &target.id);
             Msg::CaptureSchema { target, res }
@@ -967,12 +1033,28 @@ impl App {
                 return;
             };
             let Some(checked) = block.checked else {
-                return self.say("x toggles to-do blocks", Tone::Info);
+                return self.say("x toggles to-do blocks", Status::Idle);
             };
-            self.spawn(move |c| {
-                let res = page::toggle_todo(c, &block.id, &block.last_edited, checked);
-                Msg::Toggled { id: block.id, res }
-            });
+            let page = self.page.as_ref().map_or("", |p| p.title.as_str());
+            let confirm = Confirm::new(
+                if checked {
+                    "Uncheck to-do?"
+                } else {
+                    "Check to-do?"
+                },
+                format!("{} · in {page}", block.text.trim()),
+                format!(
+                    "writes to Notion: {} · x again undoes it",
+                    check_change(checked)
+                ),
+            );
+            self.confirm = Some((
+                confirm,
+                Box::new(move |c: &Client| {
+                    let res = page::toggle_todo(c, &block.id, &block.last_edited, checked);
+                    Msg::Toggled { id: block.id, res }
+                }),
+            ));
             return;
         }
         let columns = self.items.checkbox_columns();
@@ -985,16 +1067,27 @@ impl App {
                     "x needs exactly one checkbox property here ({} found)",
                     columns.len()
                 ),
-                Tone::Info,
+                Status::Idle,
             );
         }
         let name = columns[0].clone();
         let checked = item.object["properties"][name.as_str()]["checkbox"] == true;
         let edited = item.object["last_edited_time"].clone();
-        self.spawn(move |c| {
-            let res = items::toggle_checkbox(c, &item.id, &name, checked, &edited);
-            Msg::PropToggled { id: item.id, res }
-        });
+        let confirm = Confirm::new(
+            format!("{} {name}?", if checked { "Uncheck" } else { "Check" }),
+            item.title.clone(),
+            format!(
+                "writes to Notion: {name} {} · x again undoes it",
+                check_change(checked)
+            ),
+        );
+        self.confirm = Some((
+            confirm,
+            Box::new(move |c: &Client| {
+                let res = items::toggle_checkbox(c, &item.id, &name, checked, &edited);
+                Msg::PropToggled { id: item.id, res }
+            }),
+        ));
     }
 
     // ---- forms -----------------------------------------------------------
@@ -1006,7 +1099,7 @@ impl App {
             .as_ref()
             .filter(|_| matches!(self.items.container, Some(Container::DataSource(_))))
         else {
-            return self.say("Filters work on a data source in [2]", Tone::Info);
+            return self.say("Filters work on a data source in [2]", Status::Idle);
         };
         let names: Vec<String> = std::iter::once(NONE.to_owned())
             .chain(
@@ -1145,7 +1238,7 @@ impl App {
                     self.save_state();
                     self.say(
                         "Draft kept · it comes back when you add here again",
-                        Tone::Info,
+                        Status::Idle,
                     );
                 }
                 close(self)
@@ -1209,7 +1302,7 @@ impl App {
                         form.error = None;
                         self.submitting = true;
                         let open = button == "Create and open" && !self.capture_only;
-                        self.say("Creating…", Tone::Info);
+                        self.say("Creating…", Status::Idle);
                         self.spawn(move |c| Msg::Created {
                             open,
                             res: capture::create(c, &body),
@@ -1293,11 +1386,13 @@ impl App {
             }
             KeyCode::Enter => {
                 let query = search.input.text.clone();
+                let (previous, cursor) = search.previous.clone();
                 self.search_input = None;
                 let rows = self.panel_rows(panel);
                 if !query.is_empty() && !rows.iter().any(|r| smart_contains(r, &query)) {
-                    self.say(format!("0 matches in {} loaded", rows.len()), Tone::Info);
-                    self.search[panel].clear();
+                    self.say(format!("0 matches in {} loaded", rows.len()), Status::Idle);
+                    self.search[panel] = previous;
+                    self.set_panel_cursor(panel, cursor);
                 } else {
                     self.search[panel] = query;
                 }
@@ -1322,7 +1417,7 @@ impl App {
         let panel = self.focus;
         let query = self.search[panel].clone();
         if query.is_empty() {
-            return self.say("No search: press /", Tone::Info);
+            return self.say("No search: press /", Status::Idle);
         }
         let rows = self.panel_rows(panel);
         let from = self.panel_cursor(panel);
@@ -1333,10 +1428,10 @@ impl App {
                 let wrapped = if backwards { i > from } else { i < from };
                 self.set_panel_cursor(panel, i);
                 if wrapped {
-                    self.say("Wrapped", Tone::Info);
+                    self.say("Wrapped", Status::Idle);
                 }
             }
-            None => self.say(format!("0 matches in {} loaded", rows.len()), Tone::Info),
+            None => self.say(format!("0 matches in {} loaded", rows.len()), Status::Idle),
         }
     }
 
@@ -1383,24 +1478,124 @@ impl App {
         self.items.loading || self.page.as_ref().is_some_and(|p| p.loading) || self.submitting
     }
 
-    pub fn help_lines(&self) -> Vec<String> {
+    /// Ready, loading, or a failed load or write that has not been dismissed yet.
+    pub fn status(&self) -> Status {
+        let failed = self.items.error.is_some()
+            || self.page.as_ref().is_some_and(|p| p.error.is_some())
+            || self
+                .message
+                .as_ref()
+                .is_some_and(|m| m.status == Status::Error);
+        if failed {
+            Status::Error
+        } else if self.loading() {
+            Status::Loading
+        } else {
+            Status::Ready
+        }
+    }
+
+    /// The keys of the current context: the footer and the top of help both use it.
+    pub fn bindings(&self) -> Vec<Binding> {
+        if self.confirm.is_some() {
+            return vec![
+                Binding::new("y", "confirm").priority(PINNED),
+                Binding::new("Esc", "cancel").priority(PINNED),
+            ];
+        }
+        if let Some(form) = &self.form {
+            return form.bindings();
+        }
+        if self.search_input.is_some() || self.server_search.is_some() {
+            return vec![
+                Binding::new("Enter", "search").priority(PINNED),
+                Binding::new("Esc", "cancel").priority(PINNED),
+            ];
+        }
+        let data_source = matches!(self.items.container, Some(Container::DataSource(_)));
+        let blocks = self.page.as_ref().is_some_and(|p| p.blocks_mode);
+        let mut keys = match self.focus {
+            0 => vec![
+                Binding::new("Enter", "open").priority(9),
+                Binding::new("p", "pin").priority(4),
+                Binding::new("Space s", "search").priority(6),
+                Binding::new("Space n i", "inbox item").priority(5),
+            ],
+            1 => {
+                let mut keys = vec![Binding::new("Enter", "open").priority(9)];
+                if data_source {
+                    keys.extend([
+                        Binding::new("a", "add").priority(8),
+                        Binding::new("x", "toggle").priority(7),
+                        Binding::new("F", "filters").priority(6),
+                    ]);
+                }
+                keys.extend([
+                    Binding::new("p", "pin").priority(4),
+                    Binding::new("-", "parent").priority(5),
+                    Binding::new("r", "refresh").priority(3),
+                    Binding::new("o", "open web").priority(2),
+                    Binding::new("y", "yank").priority(2),
+                ]);
+                keys
+            }
+            _ if blocks => vec![
+                Binding::new("Enter", "open/expand").priority(9),
+                Binding::new("x", "toggle").priority(7),
+                Binding::new("p", "pin").priority(4),
+                Binding::new("Esc", "back").priority(6),
+                Binding::new("o", "open web").priority(2),
+                Binding::new("y", "yank").priority(2),
+            ],
+            _ => vec![
+                Binding::new("Enter", "blocks").priority(9),
+                Binding::new("p", "pin").priority(4),
+                Binding::new("o", "open web").priority(2),
+                Binding::new("y", "yank").priority(2),
+            ],
+        };
+        if self.status() == Status::Error {
+            keys.insert(0, Binding::new("r", "retry").priority(8));
+            if self
+                .message
+                .as_ref()
+                .is_some_and(|m| m.status == Status::Error)
+            {
+                keys.insert(1, Binding::new("Esc", "dismiss").priority(8));
+            }
+            keys.retain(|b| b.label != "refresh");
+        }
+        keys.extend([
+            Binding::new("Space", "menu").priority(PINNED),
+            Binding::new("?", "help").priority(PINNED),
+        ]);
+        keys
+    }
+
+    pub fn help_lines(&self) -> Vec<Line<'static>> {
+        let theme = tuikit::Theme::get();
+        let heading = |text: &'static str| {
+            Line::styled(
+                text,
+                theme
+                    .style(tuikit::Role::Accent)
+                    .add_modifier(ratatui::style::Modifier::BOLD),
+            )
+        };
         let mut lines = vec![
-            "Drag in active pane; [y/Ctrl+c] copy selection, [Esc] cancel".into(),
-            "Navigation".to_owned(),
-            "  j/k  Up/Down  gg/G  Ctrl+u/d   move".into(),
-            "  Tab Shift+Tab  h/l  1-3        change panel".into(),
-            "  Enter  open: data source/page/child, expand toggle".into(),
-            "  -  parent container in [2]     Esc Ctrl+o  back in [3]".into(),
-            "  /  find in loaded rows   n/N  next / previous match".into(),
-            "  q  close the open page, then quit".into(),
-            String::new(),
-            "Actions".into(),
-            "  [a]dd  new item in the data source shown in [2]".into(),
-            "  [x]  toggle to-do block or the only checkbox property".into(),
-            "  [F] filters  [r]efresh  [o]pen web  [y]ank URL".into(),
-            String::new(),
-            "Space menu".into(),
+            Line::styled(
+                "Drag in active pane; [y/Ctrl+c] copy selection, [Esc] cancel",
+                theme.style(tuikit::Role::Muted),
+            ),
+            heading("Keys here"),
         ];
+        lines.extend(tuikit::help_lines(&self.bindings(), theme));
+        lines.push(Line::default());
+        lines.push(heading("Everywhere"));
+        lines.extend(tuikit::help_lines(GLOBAL_KEYS, theme));
+        lines.push(Line::default());
+        lines.push(heading("Space menu"));
+        let mut tree = Vec::new();
         for def in &self.defs {
             let indent = "  ".repeat(def.keys.chars().count());
             let label = if def.action.is_some() {
@@ -1415,13 +1610,27 @@ impl App {
                     c.to_string()
                 }
             });
-            lines.push(format!("{indent}{key:<6} {label}"));
+            tree.push(format!("{indent}{key:<6} {label}"));
         }
-        lines.push(String::new());
-        lines.push(format!(
-            "Token from {} · only pages shared with the integration are visible",
-            self.token_source
+        lines.extend(tree.into_iter().map(Line::raw));
+        lines.push(Line::default());
+        lines.push(Line::styled(
+            format!(
+                "Token from {} · only pages shared with the integration are visible",
+                self.token_source
+            ),
+            theme.style(tuikit::Role::Muted),
         ));
         lines
+    }
+}
+
+fn check_change(checked: bool) -> &'static str {
+    let ascii = tuikit::Theme::get().ascii;
+    match (checked, ascii) {
+        (true, false) => "☑ → ☐",
+        (false, false) => "☐ → ☑",
+        (true, true) => "[x] -> [ ]",
+        (false, true) => "[ ] -> [x]",
     }
 }

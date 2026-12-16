@@ -61,16 +61,17 @@ Install from the PDE checkout: `./install.sh notion`.
 | `Tab`, `h/l`, `1–3` | Panel |
 | `Enter` | Open place, data source or page; in `[3]` open child page/database, expand toggle |
 | `-` | Parent container in `[2]` |
-| `Esc`, `Ctrl+o` | Back: search highlight, previous page, leave blocks mode |
+| `Esc`, `Ctrl+o` | Back: dismiss an error, search highlight, previous page, leave blocks mode |
 | `/`, `n/N` | Search loaded rows; `Space s` searches the workspace |
 | `F` | Filters and sort for the data source (two conditions, and/or); `Template`, `[Save as]` and `[Delete]` keep saved filters per data source |
 | `a` | New item in the data source in `[2]`; `Space n i` adds to the Inbox |
-| `x` | Toggle a to-do block, or the only checkbox property of a row |
+| `x` | Toggle a to-do block, or the only checkbox property of a row (shown as `☐/☑`); asks first because it writes to Notion |
 | `o`, `y` | Open in browser, copy URL |
-| `Space p` | Pin / unpin |
+| `p`, `Space p` | Pin / unpin |
 | `Space` | Menu; `Space Space` searchable actions |
 | `?`, `q` | Help, close / quit |
 
+Errors stay in the status line, with `✗ ERROR` on the right, until `Esc` or the next successful load.
 Writes check Notion's `last_edited_time` first; a newer remote edit shows
 `Changed remotely` instead of overwriting it. Requests go through one queue
 and pause for `Retry-After` after a rate limit.

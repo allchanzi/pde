@@ -155,7 +155,7 @@ Navigácia v NORMAL je **identická s gtui §5**, iba s tromi panelmi (`1–3`).
 | `[a]dd` | `[2]` data source → Add form; `[2]` podstránky → nová podstránka; `[3]` bloky → nový blok pod kurzorom | Rovnaký význam ako `[a]dd` v gtui a PDE: vytvoriť nový objekt v tom, čo je fokusované. Blok sa predvolene pridá ako paragraph, typ sa dá zmeniť vo formulári. |
 | `[e]dit` | Blok bez `RICH` a `READ ONLY` | Inline editácia textu bloku v INSERT. Enter v code/multiline pridá riadok, inak uloží; Esc → FORM s draftom. |
 | `[p]roperties` | Stránka (riadok v `[2]` alebo otvorená v `[3]`) | Formulár vlastností zo schémy, explicitné Save. |
-| `[x]` toggle | To-do blok; v `[2]` checkbox vlastnosť, iba ak je v zobrazených stĺpcoch práve jedna | Prepne okamžite a vratne rovnakým klávesom, bez potvrdenia. Pri žiadnej alebo viacerých checkbox vlastnostiach je nedostupné s dôvodom a ostáva cez `p`. |
+| `[x]` toggle | To-do blok; v `[2]` checkbox vlastnosť, iba ak je v zobrazených stĺpcoch práve jedna | Zapisuje do Notionu, preto sa najprv opýta (`Confirm`: cieľ, zmena `☐ → ☑`, `[y]`/`[Esc]`); vratné rovnakým klávesom. Pri žiadnej alebo viacerých checkbox vlastnostiach je nedostupné s dôvodom a ostáva cez `p`. |
 | `[c]omment` | Stránka alebo blok | Komentár k stránke, alebo k bloku pod kurzorom v režime blokov. |
 | `[o]pen web` | Stránka, blok, súbor | Otvorí URL v browseri alebo aplikácii Notion. |
 | `[y]ank` | Stránka, blok | Kopíruje URL; menu ponúkne aj ID a text bloku. |
@@ -213,7 +213,7 @@ Stránkovanie po 50 riadkoch / 100 blokoch cez cursor API; ostatné pravidlá (L
 | Operácia | Spôsob potvrdenia |
 | --- | --- |
 | Čítanie, refresh, open web, yank, pin | Bez potvrdenia. |
-| Toggle to-do / checkbox | Bez potvrdenia, vratné rovnakým klávesom a v Activity. |
+| Toggle to-do / checkbox | S potvrdením (`Confirm`), vratné rovnakým klávesom a v Activity. |
 | Add, edit bloku, properties, comment, quick capture | Obsah a cieľ v jednom formulári, explicitné Save/Create/Publish. Enter v jednoriadkovom poli ide na ďalšie pole, nikdy neodosiela. |
 | Delete block | CONFIRM s textom bloku a počtom vnorených blokov, Cancel predvolene; Activity ponúkne Restore, ak ho API pre daný blok umožní. |
 | Move to trash (stránka) | CONFIRM s cestou stránky, Cancel predvolene, text `Subpages move to trash too`. Activity ponúkne Restore. |
