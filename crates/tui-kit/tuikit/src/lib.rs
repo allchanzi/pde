@@ -13,7 +13,7 @@ pub use picker::PickerSearch;
 pub use rustline::fit;
 pub use selection::{TextSelection, copy_text};
 pub use status::{Message, Status};
-pub use theme::{Depth, Role, Theme, mocha};
+pub use theme::{Depth, Palette, Role, Theme, mocha, selected_theme, theme_colors};
 
 use std::cell::Cell;
 
