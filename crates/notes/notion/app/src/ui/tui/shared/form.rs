@@ -4,13 +4,14 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
     layout::Rect,
+    style::Modifier,
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
 
-use tuikit::PickerSearch;
+use tuikit::{Binding, PickerSearch, Role, Theme};
 
-use super::{input::LineInput, theme};
+use super::input::LineInput;
 
 pub enum Kind {
     Text(LineInput),
@@ -274,23 +275,41 @@ impl Form {
         }
     }
 
-    /// Footer hint for the focused part of the form.
-    pub fn hint(&self) -> &'static str {
-        if self.naming.is_some() {
-            return "Type template name  [Enter] Save  [Esc] Cancel";
-        }
-        match &self.dropdown {
-            Some(d) if d.search.input().is_some() => "Type search  [Enter] Find  [Esc] Close list",
-            Some(_) => {
-                "[Enter] Pick  [j/k] Move  [gg/G] First/last  [/] Search  [n/N] Match  [Esc] Close"
-            }
-            None => match self.fields.get(self.focus).map(|f| &f.kind) {
-                Some(Kind::Choice { .. }) => {
-                    "[Enter/Ctrl+F] Choose from list  [h/l] Previous/next  [Tab] Next field  [Esc] Close"
+    /// Footer keys for the focused part of the form, for `tuikit::hint_line`.
+    pub fn bindings(&self) -> Vec<Binding> {
+        let keys: &[(&'static str, &'static str, u8)] = if self.naming.is_some() {
+            &[("Enter", "save template", 3), ("Esc", "cancel", 2)]
+        } else {
+            match &self.dropdown {
+                Some(d) if d.search.input().is_some() => {
+                    &[("Enter", "find", 3), ("Esc", "close list", 2)]
                 }
-                _ => "[Tab] Next field  [Esc] Close  [Enter] on a button acts",
-            },
-        }
+                Some(_) => &[
+                    ("Enter", "pick", 5),
+                    ("j/k", "move", 4),
+                    ("gg/G", "first/last", 1),
+                    ("/", "search", 3),
+                    ("n/N", "match", 2),
+                    ("Esc", "close", 5),
+                ],
+                None => match self.fields.get(self.focus).map(|f| &f.kind) {
+                    Some(Kind::Choice { .. }) => &[
+                        ("Enter/Ctrl+F", "choose from list", 4),
+                        ("h/l", "previous/next", 3),
+                        ("Tab", "next field", 2),
+                        ("Esc", "close", 5),
+                    ],
+                    _ => &[
+                        ("Tab", "next field", 3),
+                        ("Esc", "close", 5),
+                        ("Enter", "on a button acts", 2),
+                    ],
+                },
+            }
+        };
+        keys.iter()
+            .map(|&(key, label, priority)| Binding::new(key, label).priority(priority))
+            .collect()
     }
 
     /// Keys while the dropdown is open; picking sets the value and moves to the next field.
@@ -314,6 +333,8 @@ impl Form {
             KeyCode::Char('G') | KeyCode::End => d.selected = last,
             KeyCode::Char('j') | KeyCode::Down => d.selected = (d.selected + 1).min(last),
             KeyCode::Char('k') | KeyCode::Up => d.selected = d.selected.saturating_sub(1),
+            // A search that found nothing left the old row selected: never pick it blindly.
+            KeyCode::Enter if d.search.no_match() => {}
             KeyCode::Enter => {
                 if !options.is_empty() {
                     *index = d.selected;
@@ -458,16 +479,17 @@ impl Form {
         );
         let block = Block::bordered()
             .title(format!(" {} - {} ", self.mode(), self.title))
-            .border_style(theme::cursor().bg(theme::BASE));
+            .border_style(Theme::get().style(Role::Accent));
         let inner = block.inner(rect);
         frame.render_widget(Clear, rect);
         frame.render_widget(block, rect);
 
-        let label_width = self.fields.iter().map(|f| f.label.len()).max().unwrap_or(0) + 1;
+        // One column for the focus marker, one for the gap.
+        let label_width = self.fields.iter().map(|f| f.label.len()).max().unwrap_or(0) + 2;
         let value_width = (inner.width as usize).saturating_sub(label_width + 4);
         let mut lines = vec![
             Line::from(vec![
-                Span::styled("Target ", theme::muted()),
+                Span::styled("Target ", Theme::get().style(Role::Muted)),
                 Span::raw(self.target.clone()),
             ]),
             Line::default(),
@@ -476,9 +498,9 @@ impl Form {
         for (i, field) in self.fields.iter().enumerate() {
             let focused = i == self.focus;
             let style = if focused {
-                theme::cursor()
+                Theme::get().style(Role::Selection)
             } else {
-                theme::bold()
+                Theme::get().style(Role::Text).add_modifier(Modifier::BOLD)
             };
             let value = match &field.kind {
                 Kind::Text(input) => {
@@ -497,8 +519,17 @@ impl Form {
                     w = value_width.saturating_sub(6)
                 ),
             };
+            // The marker shows focus by shape, not only by colour.
+            let marker = if focused {
+                Theme::get().glyph("▸", ">")
+            } else {
+                " "
+            };
             lines.push(Line::from(vec![
-                Span::styled(format!("{:<label_width$}", field.label), theme::muted()),
+                Span::styled(
+                    format!("{marker}{:<w$}", field.label, w = label_width - 1),
+                    Theme::get().style(Role::Muted),
+                ),
                 Span::styled(value, style),
             ]));
         }
@@ -510,9 +541,9 @@ impl Form {
             row.push(Span::styled(
                 format!("{marker}[{button}]"),
                 if focused {
-                    theme::cursor()
+                    Theme::get().style(Role::Selection)
                 } else {
-                    theme::bold()
+                    Theme::get().style(Role::Text).add_modifier(Modifier::BOLD)
                 },
             ));
             row.push(Span::raw("  "));
@@ -526,17 +557,25 @@ impl Form {
                 inner.y + lines.len() as u16,
             ));
             lines.push(Line::from(vec![
-                Span::styled(label, theme::muted()),
-                Span::styled(format!("[ {text:<value_width$} ]"), theme::cursor()),
+                Span::styled(label, Theme::get().style(Role::Muted)),
+                Span::styled(
+                    format!("[ {text:<value_width$} ]"),
+                    Theme::get().style(Role::Selection),
+                ),
             ]));
         }
         if let Some(error) = &self.error {
-            lines.push(Line::styled(error.clone(), theme::error()));
+            lines.push(Line::styled(
+                error.clone(),
+                Theme::get()
+                    .style(Role::Danger)
+                    .add_modifier(Modifier::BOLD),
+            ));
         }
         lines.extend(
             self.note
                 .lines()
-                .map(|l| Line::styled(l.to_owned(), theme::muted())),
+                .map(|l| Line::styled(l.to_owned(), Theme::get().style(Role::Muted))),
         );
         frame.render_widget(Paragraph::new(lines), inner);
         if let Some(position) = cursor {
@@ -569,7 +608,7 @@ impl Form {
                 d.selected + 1,
                 options.len()
             ))
-            .border_style(theme::cursor().bg(theme::BASE));
+            .border_style(Theme::get().style(Role::Accent));
         let inner = block.inner(rect);
         frame.render_widget(Clear, rect);
         frame.render_widget(block, rect);
@@ -587,14 +626,18 @@ impl Form {
             .take(rows)
             .map(|(i, o)| {
                 if i == d.selected {
-                    Line::styled(format!("> {o}"), theme::cursor())
+                    Line::styled(format!("> {o}"), Theme::get().style(Role::Selection))
                 } else {
-                    Line::styled(format!("  {o}"), theme::bold())
+                    Line::styled(
+                        format!("  {o}"),
+                        Theme::get().style(Role::Text).add_modifier(Modifier::BOLD),
+                    )
                 }
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), list);
-        d.search.render(frame, search, theme::muted(), true);
+        d.search
+            .render(frame, search, Theme::get().style(Role::Muted), true);
         inner
     }
 }

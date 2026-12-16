@@ -5,16 +5,17 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Paragraph},
+    widgets::Paragraph,
 };
 use rustline::{Rustline, Segment, Separators};
+use tuikit::{Role, Status, Theme};
 
-use crate::ui::tui::app::{App, Tone};
+use crate::ui::tui::app::App;
 use crate::ui::tui::features::items::Container;
 use crate::ui::tui::features::page::Target;
 use crate::ui::tui::features::places::{Places, Row as PlaceRow};
 use crate::ui::tui::shared::list::Cursor;
-use crate::ui::tui::shared::{theme, time};
+use crate::ui::tui::shared::time;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Slot {
@@ -66,6 +67,7 @@ pub fn layout(body: Rect, height: u16, focus: usize) -> Vec<Slot> {
 }
 
 pub fn draw(frame: &mut Frame<'_>, app: &App) {
+    let theme = Theme::get();
     app.text_area.set(Rect::default());
     let area = frame.area();
     if tuikit::too_small(frame, area) {
@@ -89,20 +91,24 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
                     panel_name(panel),
                     summary(app, panel)
                 ))
-                .style(theme::muted()),
+                .style(theme.style(Role::Muted)),
                 rect,
             ),
             Slot::Switcher(rect) => frame.render_widget(
                 Paragraph::new(format!("[1] [2] [3] | focus {}", app.focus + 1))
-                    .style(theme::muted()),
+                    .style(theme.style(Role::Muted)),
                 rect,
             ),
         }
     }
     draw_status(frame, app, status);
-    frame.render_widget(Paragraph::new(hints_text(app)).style(theme::muted()), hints);
+    frame.render_widget(
+        tuikit::hint_line(&app.bindings(), hints.width.into(), theme),
+        hints,
+    );
 
-    app.wk.draw(frame, area, 2, "Space", theme::whichkey());
+    app.wk
+        .draw(frame, area, 2, "Space", whichkey::Colors::themed(theme));
     if app.wk.is_open() {
         app.text_area.set(Rect::default());
     }
@@ -113,9 +119,18 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         app.text_area.set(form.render(frame, area));
     }
     if let Some(help) = &app.help {
-        let lines = app.help_lines().into_iter().map(Line::from).collect();
-        help.render(frame, area, " Help ", lines, Style::new().fg(theme::CYAN));
+        help.render(
+            frame,
+            area,
+            " Help ",
+            app.help_lines(),
+            theme.style(Role::Accent),
+        );
         app.text_area.set(help.text_area.get());
+    }
+    if let Some((confirm, _)) = &app.confirm {
+        confirm.render(frame, area, theme);
+        app.text_area.set(Rect::default());
     }
 }
 
@@ -174,13 +189,14 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, area: Rect) {
         (_, Some(c)) => c.label(),
         _ => "Places".into(),
     };
-    let state = if app.loading() { "Loading…" } else { "READY" };
+    let theme = Theme::get();
+    let muted = theme.style(Role::Muted);
     let lines = vec![
-        Line::styled(first, theme::bold()),
-        Line::styled(
-            format!("{what} | {} | {state}", time::clock()),
-            theme::muted(),
-        ),
+        Line::styled(first, theme.style(Role::Text).add_modifier(Modifier::BOLD)),
+        Line::from(vec![
+            Span::styled(format!("{what} | {} | ", time::clock()), muted),
+            app.status().indicator(theme),
+        ]),
     ];
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -200,16 +216,13 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
             None => "Page".into(),
         },
     };
-    let color = if focused { theme::CYAN } else { theme::SUBTLE };
-    let mut style = Style::new().fg(color);
-    if focused {
-        style = style.add_modifier(Modifier::BOLD);
-    }
-    let marker = if focused { "> " } else { "" };
-    let block = Block::bordered()
-        .title(format!(" {marker}[{}] {title} ", panel + 1))
-        .title_style(style)
-        .border_style(Style::new().fg(color));
+    let theme = Theme::get();
+    let block = panels::frame(
+        &format!("[{}] {title}", panel + 1),
+        focused,
+        rect.width,
+        theme,
+    );
     let inner = block.inner(rect);
     if focused {
         app.text_area.set(inner);
@@ -224,11 +237,11 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
                 .map(|r| {
                     (
                         Places::text(r, &app.state),
-                        if matches!(r, PlaceRow::Header(_)) {
-                            theme::muted()
+                        theme.style(if matches!(r, PlaceRow::Header(_)) {
+                            Role::Muted
                         } else {
-                            Style::new().fg(theme::TEXT)
-                        },
+                            Role::Text
+                        }),
                     )
                 })
                 .collect();
@@ -248,11 +261,14 @@ fn draw_panel(frame: &mut Frame<'_>, app: &App, panel: usize, rect: Rect) {
 }
 
 fn row_style(selected: bool, focused: bool, matched: bool) -> Style {
+    let theme = Theme::get();
     match (selected, focused, matched) {
-        (true, true, _) => theme::cursor(),
-        (true, false, _) => theme::bold(),
-        (false, _, true) => theme::matched(),
-        _ => Style::new().fg(theme::TEXT),
+        (true, true, _) => theme.style(Role::Selection),
+        (true, false, _) => theme.style(Role::Text).add_modifier(Modifier::BOLD),
+        (false, _, true) => theme
+            .style(Role::Warning)
+            .add_modifier(Modifier::UNDERLINED),
+        _ => theme.style(Role::Text),
     }
 }
 
@@ -282,41 +298,60 @@ fn list(
 }
 
 fn draw_items(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {
+    let theme = Theme::get();
+    let muted = theme.style(Role::Muted);
     let items = &app.items;
     let Some(container) = &items.container else {
         return frame.render_widget(
-            Paragraph::new("Choose a place in [1] or Space s to search").style(theme::muted()),
+            Paragraph::new("Choose a place in [1] or Space s to search").style(muted),
             area,
         );
-    };
-    let more = if items.next.is_some() {
-        "more available"
-    } else {
-        "end of results"
     };
     let filter = if matches!(container, Container::DataSource(_)) {
         format!("{} - ", items.filter.describe())
     } else {
         String::new()
     };
-    let mut head = vec![Line::styled(
-        format!("{filter}{} loaded - {more}", items.items.len()),
-        theme::muted(),
-    )];
-    if let Some(error) = &items.error {
-        head.push(Line::styled(error.clone(), theme::error()));
-    }
+    // A failed load never claims "end of results": the count line becomes the error state.
+    let head = match &items.error {
+        Some(error) => vec![
+            Line::styled(
+                format!("{} load failed · [r]etry", Status::Error.glyph(theme.ascii)),
+                theme.style(Role::Danger).add_modifier(Modifier::BOLD),
+            ),
+            Line::styled(error.clone(), theme.style(Role::Danger)),
+        ],
+        None if items.loading => vec![Line::styled(
+            format!("{filter}{} loaded - loading…", items.items.len()),
+            muted,
+        )],
+        None => vec![Line::styled(
+            format!(
+                "{filter}{} loaded - {}",
+                items.items.len(),
+                if items.next.is_some() {
+                    "more available"
+                } else {
+                    "end of results"
+                }
+            ),
+            muted,
+        )],
+    };
     let [top, rest] = Layout::vertical([
         Constraint::Length(head.len() as u16 + 1),
         Constraint::Min(0),
     ])
     .areas(area);
-    frame.render_widget(Paragraph::new(head), top);
+    frame.render_widget(
+        Paragraph::new(head).wrap(ratatui::widgets::Wrap { trim: true }),
+        top,
+    );
     if items.items.is_empty() {
-        let text = if items.loading {
+        let text = if items.error.is_some() {
+            ""
+        } else if items.loading {
             "Loading…"
-        } else if items.error.is_some() {
-            "[r]efresh to retry"
         } else if matches!(container, Container::DataSource(_))
             && !items.filter.conditions.is_empty()
         {
@@ -326,7 +361,7 @@ fn draw_items(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, match
         };
         return frame.render_widget(
             Paragraph::new(text)
-                .style(theme::muted())
+                .style(muted)
                 .wrap(ratatui::widgets::Wrap { trim: true }),
             rest,
         );
@@ -336,11 +371,11 @@ fn draw_items(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, match
         .map(|i| {
             (
                 items.row_text(i, width),
-                if i < items.items.len() {
-                    Style::new().fg(theme::TEXT)
+                theme.style(if i < items.items.len() {
+                    Role::Text
                 } else {
-                    theme::muted()
-                },
+                    Role::Muted
+                }),
             )
         })
         .collect();
@@ -349,7 +384,7 @@ fn draw_items(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, match
 
 fn draw_page(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matches: &[usize]) {
     let Some(page) = &app.page else {
-        return frame.render_widget(Paragraph::new("").style(theme::muted()), area);
+        return frame.render_widget(Paragraph::new(""), area);
     };
     let rows = page.rows();
     let selectable: Vec<bool> = rows
@@ -361,11 +396,7 @@ fn draw_page(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
         .map(|r| {
             (
                 r.text,
-                if r.muted {
-                    theme::muted()
-                } else {
-                    Style::new().fg(theme::TEXT)
-                },
+                Theme::get().style(if r.muted { Role::Muted } else { Role::Text }),
             )
         })
         .collect();
@@ -375,19 +406,25 @@ fn draw_page(frame: &mut Frame<'_>, app: &App, area: Rect, focused: bool, matche
 }
 
 fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
-    let mode = if app.search_input.is_some() || app.server_search.is_some() {
+    let theme = Theme::get();
+    let text = theme.color(Role::Text);
+    let mode = if app.confirm.is_some() {
+        "CONFIRM"
+    } else if app.search_input.is_some() || app.server_search.is_some() {
         "SEARCH"
     } else if let Some(form) = &app.form {
         form.mode()
     } else if app.palette.is_some() {
         "ACTIONS"
+    } else if app.wk.is_open() {
+        "SPACE"
     } else {
         "NORMAL"
     };
     let (center, color) = if let Some(input) = &app.server_search {
-        (format!("Search workspace: {}_", input.text), theme::TEXT)
+        (format!("Search workspace: {}_", input.text), text)
     } else if let Some(search) = &app.search_input {
-        (format!("/{}", search.input.text), theme::TEXT)
+        (format!("/{}", search.input.text), text)
     } else if app.wk.is_open() {
         (
             format!(
@@ -395,82 +432,218 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 app.wk.path().iter().collect::<String>(),
                 app.wk.summary()
             ),
-            theme::TEXT,
+            text,
         )
-    } else if let Some((text, tone)) = &app.message {
+    } else if let Some(message) = &app.message {
+        let span = message.span(theme);
         (
-            text.clone(),
-            match tone {
-                Tone::Ok => theme::GREEN,
-                Tone::Error => theme::RED,
-                Tone::Info => theme::TEXT,
-            },
+            span.content.into_owned(),
+            theme.color(message.status.role()),
         )
     } else if let Some(search) = app.search_status() {
-        (search, theme::TEXT)
+        (search, text)
     } else {
-        (String::new(), theme::TEXT)
+        (String::new(), text)
     };
-    let state = if app.loading() { "Loading…" } else { "READY" };
-    Rustline::new(
-        rustline::Palette {
-            base: theme::BASE,
-            text: theme::TEXT,
-        },
-        Separators::from_env(),
-    )
-    .left(
-        Segment::new(mode, theme::BASE, theme::BLUE)
-            .required()
-            .max_width(10),
-    )
-    .left(
-        Segment::new(format!("focus {}", app.focus + 1), theme::BASE, theme::PINK)
-            .min_bar_width(60),
-    )
-    .left(
-        Segment::new(app.cursor_label(), theme::TEXT, theme::SURFACE)
-            .max_width(32)
-            .min_width(4)
-            .min_bar_width(50),
-    )
-    .right(
-        Segment::new(
-            state,
-            theme::BASE,
-            if state == "READY" {
-                theme::GREEN
-            } else {
-                theme::YELLOW
-            },
+    let status = app.status();
+    let base = theme.color(Role::Base);
+    Rustline::new(rustline::Palette { base, text }, Separators::from_env())
+        .left(
+            Segment::new(mode, base, theme.color(Role::Primary))
+                .required()
+                .max_width(10),
         )
-        .required()
-        .bold(false),
-    )
-    .center(center, color)
-    .draw(frame, area);
-}
-
-fn hints_text(app: &App) -> String {
-    if let Some(form) = &app.form {
-        return form.hint().into();
-    }
-    if app.search_input.is_some() || app.server_search.is_some() {
-        return "[Enter] Search  [Esc] Cancel".into();
-    }
-    let data_source = matches!(app.items.container, Some(Container::DataSource(_)));
-    match app.focus {
-        0 => "[Enter] Open  [Space s] Search  [Space n i] Inbox item  [Space] menu  [?] Help".into(),
-        1 if data_source => "[Enter] Open  [a]dd  [x] Toggle  [F] Filters  [-] Parent  [o]pen web  [Space] menu  [?] Help".into(),
-        1 => "[Enter] Open  [-] Parent  [o]pen web  [y]ank  [p] Pin (Space p)  [Space] menu  [?] Help".into(),
-        _ if app.page.as_ref().is_some_and(|p| p.blocks_mode) => "[Enter] Open/expand  [x] Toggle  [o]pen web  [y]ank  [Esc] Back  [Space] menu  [?] Help".into(),
-        _ => "[Enter] Blocks  [o]pen web  [y]ank  [Space] menu  [?] Help".into(),
-    }
+        .left(
+            Segment::new(
+                format!("focus {}", app.focus + 1),
+                base,
+                theme.color(Role::Accent),
+            )
+            .min_bar_width(60),
+        )
+        .left(
+            Segment::new(app.cursor_label(), text, theme.color(Role::Surface))
+                .max_width(32)
+                .min_width(4)
+                .min_bar_width(50),
+        )
+        .right(
+            Segment::new(
+                status.indicator(theme).content,
+                base,
+                theme.color(status.role()),
+            )
+            .required()
+            .bold(status == Status::Error),
+        )
+        .center(center, color)
+        .draw(frame, area);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::tui::app::Msg;
+    use crate::ui::tui::features::items::Item;
+    use crate::ui::tui::shared::config::{Ref, State};
+    use crate::ui::tui::shared::notion::ApiError;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
+
+    fn app() -> App {
+        App::new("dummy".into(), "test", State::default()).unwrap()
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE), true);
+    }
+
+    fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| draw(f, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// A data source in [2] with one checkbox property and one unchecked row.
+    fn tasks() -> App {
+        let mut app = app();
+        app.items.container = Some(Container::DataSource(Ref {
+            id: "ds".into(),
+            title: "Tasks".into(),
+            data_source: true,
+        }));
+        app.items.schema = Some(json!({"Done": {"type": "checkbox"}, "Name": {"type": "title"}}));
+        app.items.items = vec![Item {
+            id: "p1".into(),
+            title: "Write notes".into(),
+            data_source: false,
+            database: false,
+            url: String::new(),
+            object: json!({"properties": {"Done": {"type": "checkbox", "checkbox": false}}}),
+        }];
+        app.focus = 1;
+        app
+    }
+
+    #[test]
+    fn footer_at_80_columns_keeps_help_and_whole_hints() {
+        let app = tasks();
+        let rows = screen(&app, 80, 24);
+        let footer = &rows[23];
+        assert!(footer.ends_with("[Space] menu  [?] help"), "{footer}");
+        assert!(
+            footer.starts_with("[Enter] open  [a]dd  [x] toggle"),
+            "{footer}"
+        );
+        for hint in footer.split("  ").filter(|h| h.starts_with('[')) {
+            assert!(hint.contains(']'), "cut hint: {footer}");
+        }
+        assert!(!footer.contains("(Space p)"), "{footer}");
+    }
+
+    #[test]
+    fn footer_only_advertises_bound_keys() {
+        let mut app = app();
+        app.focus = 1;
+        let footer = screen(&app, 200, 30)[29].clone();
+        assert!(footer.contains("[p]in"), "{footer}");
+        // Bare p reaches Pin: on the Search row of [1] there is nothing to pin.
+        app.focus = 0;
+        press(&mut app, KeyCode::Char('p'));
+        assert_eq!(app.message.as_ref().unwrap().text, "Nothing to pin here");
+    }
+
+    #[test]
+    fn load_error_shows_error_state_not_end_of_results() {
+        let mut app = tasks();
+        app.items.items.clear();
+        app.items.seq = 7;
+        app.items.loading = true;
+        app.receive(Msg::Items {
+            seq: 7,
+            append: false,
+            schema: None,
+            res: Err(ApiError::Network("connection refused".into())),
+        });
+        let text = screen(&app, 130, 40).join("\n");
+        assert!(text.contains("load failed · [r]etry"), "{text}");
+        assert!(text.contains("connection refused"), "{text}");
+        assert!(!text.contains("end of results"), "{text}");
+        assert!(!text.contains("READY"), "{text}");
+        assert!(text.contains("ERROR"), "{text}");
+        assert!(screen(&app, 80, 24)[23].starts_with("[r]etry"));
+    }
+
+    #[test]
+    fn errors_stay_until_esc() {
+        let mut app = app();
+        app.say("403 Forbidden", Status::Error);
+        app.tick();
+        assert_eq!(app.status(), Status::Error);
+        press(&mut app, KeyCode::Char('j'));
+        assert!(app.message.is_some(), "a key does not drop the error");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.message.is_none());
+        assert_eq!(app.status(), Status::Ready);
+    }
+
+    #[test]
+    fn toggle_asks_before_writing_and_shows_the_checkbox() {
+        let mut app = tasks();
+        let unchecked = if Theme::get().ascii { "[ ] " } else { "☐ " };
+        assert!(screen(&app, 130, 40).join("\n").contains(unchecked));
+        press(&mut app, KeyCode::Char('x'));
+        let (confirm, _) = app.confirm.as_ref().expect("x asks first");
+        assert_eq!(confirm.title, "Check Done?");
+        assert_eq!(confirm.target, "Write notes");
+        assert!(screen(&app, 80, 24).join("\n").contains("Write notes"));
+        press(&mut app, KeyCode::Esc); // inside the guard: ignored
+        assert!(app.confirm.is_some());
+        std::thread::sleep(tuikit::Confirm::GUARD);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.confirm.is_none());
+        assert!(app.message.as_ref().unwrap().text.starts_with("Cancelled"));
+    }
+
+    #[test]
+    fn find_without_matches_keeps_the_cursor() {
+        let mut app = app();
+        app.places.cursor.index = 2;
+        press(&mut app, KeyCode::Char('/'));
+        for c in "zzz".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.places.cursor.index, 2);
+        assert!(app.search[0].is_empty());
+    }
+
+    #[test]
+    fn place_headers_are_not_cursor_stops() {
+        let mut app = app();
+        app.places.cursor.index = 3; // Data sources, just above "Pinned"
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.places.cursor.index, 3, "no row below the headers");
+        app.state.recent.push(Ref {
+            id: "r".into(),
+            title: "Recent page".into(),
+            data_source: false,
+        });
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(app.places.cursor.index, 6, "skips Pinned and Recent");
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(app.places.cursor.index, 3);
+    }
 
     #[test]
     fn layouts_follow_terminal_size() {

@@ -98,6 +98,19 @@ impl Items {
         } else {
             ""
         };
+        // The checkbox that `x` writes is always visible, so the target is never a guess.
+        let checkbox = match self.checkbox_columns().as_slice() {
+            [name] if matches!(self.container, Some(Container::DataSource(_))) => {
+                let on = item.object["properties"][name.as_str()]["checkbox"] == true;
+                match (on, tuikit::Theme::get().ascii) {
+                    (true, false) => "☑ ",
+                    (false, false) => "☐ ",
+                    (true, true) => "[x] ",
+                    (false, true) => "[ ] ",
+                }
+            }
+            _ => "",
+        };
         if matches!(self.container, Some(Container::DataSource(_))) && !columns.is_empty() {
             let props = &item.object["properties"];
             let status = columns.first().filter(|c| {
@@ -118,15 +131,22 @@ impl Items {
                 .map(|c| format!("{:<10}", fit(&property_text(&props[c.as_str()]), 10)))
                 .collect();
             let tail = format!("  {}{stale}", rest.join(" "));
-            let room = width.saturating_sub(lead.chars().count() + tail.chars().count());
-            return format!("{lead}{}{tail}", fit(&item.title, room));
+            let room = width.saturating_sub(
+                checkbox.chars().count() + lead.chars().count() + tail.chars().count(),
+            );
+            return format!("{checkbox}{lead}{}{tail}", fit(&item.title, room));
         }
         let parent = match &self.container {
             Some(Container::Search(_)) => parent_label(&item.object),
             _ => String::new(),
         };
-        let room = width.saturating_sub(6 + parent.chars().count() + stale.len());
-        format!("{}  {}{parent}{stale}", item.kind(), fit(&item.title, room))
+        let room = width
+            .saturating_sub(6 + checkbox.chars().count() + parent.chars().count() + stale.len());
+        format!(
+            "{checkbox}{}  {}{parent}{stale}",
+            item.kind(),
+            fit(&item.title, room)
+        )
     }
 }
 

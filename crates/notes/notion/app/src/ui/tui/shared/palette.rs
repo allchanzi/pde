@@ -2,12 +2,13 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     Frame,
     layout::Rect,
+    style::Modifier,
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
-use tuikit::{NavKeys, NavStep, smart_contains};
+use tuikit::{NavKeys, NavStep, Role, Theme, smart_contains};
 
-use super::{input::LineInput, list::Cursor, theme};
+use super::{input::LineInput, list::Cursor};
 
 pub enum Outcome<A> {
     Keep,
@@ -88,7 +89,7 @@ impl<A: Clone> Palette<A> {
         let mode = if self.browsing { "BROWSE" } else { "SEARCH" };
         let block = Block::bordered()
             .title(format!(" Actions - {mode} "))
-            .border_style(theme::cursor().bg(theme::BASE));
+            .border_style(Theme::get().style(Role::Accent));
         let inner = block.inner(rect);
         frame.render_widget(Clear, rect);
         frame.render_widget(block, rect);
@@ -110,16 +111,19 @@ impl<A: Clone> Palette<A> {
             ..inner
         };
         let lines: Vec<Line> = if matches.is_empty() {
-            vec![Line::styled("No matching action", theme::muted())]
+            vec![Line::styled(
+                "No matching action",
+                Theme::get().style(Role::Muted),
+            )]
         } else {
             self.cursor
                 .window(matches.len(), body.height as usize)
                 .map(|row| {
                     let label = &self.items[matches[row]].0;
                     let style = if row == self.cursor.index {
-                        theme::cursor()
+                        Theme::get().style(Role::Selection)
                     } else {
-                        theme::bold()
+                        Theme::get().style(Role::Text).add_modifier(Modifier::BOLD)
                     };
                     Line::from(Span::styled(format!(" {label}"), style))
                 })

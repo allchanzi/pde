@@ -64,7 +64,6 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> anyhow::
             continue; // repeats and releases never act
         }
         let size = terminal.size()?;
-        app.message = None;
         if let Some(Effect::Quit) = app.key(key, tuikit::fits(size.width, size.height)) {
             return Ok(());
         }
