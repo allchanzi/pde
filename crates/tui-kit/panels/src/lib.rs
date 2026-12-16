@@ -16,8 +16,9 @@ use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
     style::{Color, Modifier, Style},
-    widgets::Block,
+    widgets::{Block, BorderType},
 };
+use tuikit::{Role, Theme};
 
 /// Describes how many panels there are and when to switch between layouts.
 #[derive(Clone, Debug)]
@@ -164,6 +165,37 @@ pub fn block(number: usize, text: &str, focused: bool, palette: Palette) -> Bloc
         .title(title(number, text))
         .title_style(style)
         .border_style(Style::new().fg(color))
+}
+
+/// `" ▸ text "` when focused, `"   text "` when idle (so titles never shift),
+/// shortened with `…` to fit a frame `width` columns wide.
+pub fn frame_title(text: &str, focused: bool, width: u16, theme: &Theme) -> String {
+    let marker = if focused {
+        theme.glyph("▸", ">")
+    } else {
+        " "
+    };
+    let room = usize::from(width).saturating_sub(6);
+    format!(" {marker} {} ", tuikit::fit(text, room))
+}
+
+/// A pane frame that shows focus by shape as well as colour: Rounded and the
+/// accent role when focused, Plain and the muted role when idle.
+pub fn frame(text: &str, focused: bool, width: u16, theme: &Theme) -> Block<'static> {
+    let (border, role) = if focused {
+        (BorderType::Rounded, Role::Accent)
+    } else {
+        (BorderType::Plain, Role::Muted)
+    };
+    let mut title = theme.style(role);
+    if focused {
+        title = title.add_modifier(Modifier::BOLD);
+    }
+    Block::bordered()
+        .border_type(border)
+        .border_style(theme.style(role))
+        .title(frame_title(text, focused, width, theme))
+        .title_style(title)
 }
 
 /// Proportional multi-column layout for dashboards: columns of weighted panels
@@ -322,6 +354,35 @@ fn split(area: Rect, weights: impl Iterator<Item = u16>) -> Vec<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_shows_focus_by_border_shape_and_truncates_the_title() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let theme = Theme {
+            depth: tuikit::Depth::Mono,
+            ascii: false,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(20, 6)).unwrap();
+        terminal
+            .draw(|f| {
+                let top = Rect::new(0, 0, 20, 3);
+                let bottom = Rect::new(0, 3, 20, 3);
+                f.render_widget(frame("[1] Repositories list", true, 20, &theme), top);
+                f.render_widget(frame("[2] Issues", false, 20, &theme), bottom);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y| (0..20).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        assert_eq!(row(0), "╭ ▸ [1] Repositor… ╮");
+        assert_eq!(row(3), "┌   [2] Issues ────┐");
+        assert!(buffer[(4, 0)].modifier.contains(Modifier::BOLD));
+        assert!(buffer[(0, 3)].modifier.contains(Modifier::DIM));
+        let ascii = Theme {
+            ascii: true,
+            ..theme
+        };
+        assert_eq!(frame_title("x", true, 20, &ascii), " > x ");
+    }
 
     #[test]
     fn focused_panel_keeps_room_for_content_on_a_short_terminal() {

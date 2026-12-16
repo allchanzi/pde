@@ -18,6 +18,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
+use tuikit::{Binding, Role, Theme};
 
 /// A key that either runs an action or opens a group of further keys.
 #[derive(Clone, Debug)]
@@ -128,6 +129,20 @@ impl<A> Keymap<A> {
             }
             None => Step::Unknown,
         }
+    }
+
+    /// The entries of a level as a key table, for [`tuikit::hint_line`] and
+    /// [`tuikit::help_lines`]; `prefix` is prepended to each key (`"Space "`).
+    pub fn bindings(&self, path: &[char], prefix: &str) -> Vec<Binding> {
+        self.entries(path)
+            .unwrap_or_default()
+            .iter()
+            .map(|e| Binding {
+                key: format!("{prefix}{}", e.keys()).into(),
+                label: e.title().into(),
+                priority: 1,
+            })
+            .collect()
     }
 
     /// One-line summary of a level for help text and status hints.
@@ -285,6 +300,21 @@ pub struct Colors {
     pub subtle: Color,
 }
 
+impl Colors {
+    /// The popup colours from the shared theme.
+    pub fn themed(theme: &Theme) -> Self {
+        Self {
+            base: theme.color(Role::Base),
+            border: theme.color(Role::Accent),
+            title: theme.color(Role::Accent),
+            key: theme.color(Role::Primary),
+            group: theme.color(Role::Accent),
+            text: theme.color(Role::Text),
+            subtle: theme.color(Role::Muted),
+        }
+    }
+}
+
 /// Draw the popup above the bottom `reserved` rows of `area`.
 ///
 /// `prefix` names what was pressed so far (for example `Space › Inspect`).
@@ -430,6 +460,19 @@ mod tests {
         assert_eq!(map.summary(&[]), "m Map · ?/h Help · i +Inspect");
         assert_eq!(map.summary(&['i']), "a Activity · t Tools");
         assert_eq!(map.summary(&['z']), "");
+    }
+
+    #[test]
+    fn bindings_share_the_tree_with_footer_and_help() {
+        let keys = map().bindings(&[], "Space ");
+        assert_eq!(keys[1], Binding::new("Space ?/h", "Help"));
+        assert_eq!(keys[2].label, "+Inspect");
+        assert_eq!(map().bindings(&['i'], "")[0], Binding::new("a", "Activity"));
+        let theme = Theme {
+            depth: tuikit::Depth::Mono,
+            ascii: true,
+        };
+        assert_eq!(Colors::themed(&theme).key, Color::Reset);
     }
 
     fn colors() -> Colors {

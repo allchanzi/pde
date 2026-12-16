@@ -11,11 +11,17 @@ pub struct PickerSearch {
     input: Option<String>,
     query: String,
     message: String,
+    no_match: bool,
 }
 
 impl PickerSearch {
     pub fn input(&self) -> Option<&str> {
         self.input.as_deref()
+    }
+
+    /// The last search found nothing: Enter must not act on the unchanged row.
+    pub fn no_match(&self) -> bool {
+        self.no_match
     }
 
     /// Returns true when the key belongs to search rather than picker actions.
@@ -53,6 +59,7 @@ impl PickerSearch {
 
     fn jump(&mut self, selected: &mut usize, labels: &[String], backwards: bool) {
         self.message.clear();
+        self.no_match = false;
         if self.query.is_empty() {
             self.message = "Nothing to repeat; search with [/] first".into();
             return;
@@ -61,7 +68,10 @@ impl PickerSearch {
             smart_contains(&labels[index], &self.query)
         }) {
             Some(index) => *selected = index,
-            None => self.message = format!("No match for \"{}\"", self.query),
+            None => {
+                self.no_match = true;
+                self.message = format!("No match for \"{}\"", self.query);
+            }
         }
     }
 
@@ -167,6 +177,9 @@ mod tests {
         search(&mut picker, &mut selected, &labels, "missing");
         assert_eq!(selected, 0);
         assert!(picker.status().contains("No match"));
+        assert!(picker.no_match(), "Enter is blocked on the stale row");
+        search(&mut picker, &mut selected, &labels, "main");
+        assert!(!picker.no_match());
         search(&mut picker, &mut selected, &[], "main");
         assert_eq!(selected, 0);
         search(&mut picker, &mut selected, &labels, "");

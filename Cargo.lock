@@ -1717,6 +1717,7 @@ version = "0.3.1"
 dependencies = [
  "crossterm",
  "ratatui",
+ "tuikit",
 ]
 
 [[package]]
@@ -3251,6 +3252,7 @@ version = "0.3.1"
 dependencies = [
  "crossterm",
  "ratatui",
+ "rustline",
 ]
 
 [[package]]
@@ -3642,6 +3644,7 @@ version = "0.3.1"
 dependencies = [
  "crossterm",
  "ratatui",
+ "tuikit",
 ]
 
 [[package]]

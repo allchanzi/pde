@@ -26,9 +26,12 @@ pub enum Separators {
 
 impl Separators {
     /// Powerline unless `TUI_FOOTER_PLAIN` is set to anything but `0`, for fonts
-    /// without Powerline glyphs. Applies to every app using this default.
+    /// without Powerline glyphs, or `NO_COLOR` is set (arrows need colour).
+    /// Applies to every app using this default.
     pub fn from_env() -> Self {
+        let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
         match std::env::var_os("TUI_FOOTER_PLAIN") {
+            _ if no_color => Self::Plain,
             Some(value) if !value.is_empty() && value != "0" => Self::Plain,
             _ => Self::Powerline,
         }
