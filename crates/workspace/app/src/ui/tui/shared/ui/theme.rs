@@ -104,6 +104,7 @@ mod tests {
         let mono = Theme {
             depth: Depth::Mono,
             ascii: true,
+            palette: tuikit::Palette::MOCHA,
         };
         assert_ne!(mono.cursor(true), mono.cursor(false));
         assert_ne!(mono.marker(true), mono.marker(false));
