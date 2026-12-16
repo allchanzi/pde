@@ -139,11 +139,12 @@ pub fn help_lines(bindings: &[Binding], theme: &Theme) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Depth;
+    use crate::theme::{Depth, Palette};
 
     const THEME: Theme = Theme {
         depth: Depth::Mono,
         ascii: true,
+        palette: Palette::MOCHA,
     };
 
     fn text(line: &Line) -> String {

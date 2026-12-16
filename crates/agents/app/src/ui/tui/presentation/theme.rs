@@ -4,10 +4,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, BorderType},
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
 
 pub(crate) struct Theme {
     pub name: String,
@@ -39,68 +35,15 @@ impl Default for Theme {
 }
 impl Theme {
     pub fn load() -> Self {
-        if let Some(directory) = std::env::var_os("PDE_THEMES_DIR") {
-            return Self::from_directory(Path::new(&directory));
-        }
-        if let Some(root) = std::env::var_os("PDE_ROOT") {
-            return Self::from_directory(&PathBuf::from(root).join("presets/allc/themes"));
-        }
-        // Discover a normal PDE installation through its theme command symlink.
-        if let Some(paths) = std::env::var_os("PATH") {
-            for path in std::env::split_paths(&paths) {
-                if let Ok(program) = path.join("theme").canonicalize()
-                    && let Some(root) = program.parent().and_then(Path::parent)
-                {
-                    let directory = root.join("presets/allc/themes");
-                    if directory.join("current").is_file() {
-                        return Self::from_directory(&directory);
-                    }
-                }
-            }
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            for ancestor in cwd.ancestors() {
-                for root in [ancestor.to_path_buf(), ancestor.join("pde")] {
-                    let directory = root.join("presets/allc/themes");
-                    if directory.join("current").is_file() {
-                        return Self::from_directory(&directory);
-                    }
-                }
-            }
-        }
-        Self::default()
-    }
-    fn from_directory(directory: &Path) -> Self {
-        let Ok(name) = fs::read_to_string(directory.join("current")) else {
-            return Self::default();
-        };
-        let name = name.trim();
-        if name.is_empty()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        {
-            return Self::default();
-        }
-        let Ok(raw) = fs::read_to_string(directory.join(format!("{name}.sh"))) else {
-            return Self::default();
-        };
-        Self::parse(name, &raw)
+        tuikit::selected_theme().map_or_else(Self::default, |(name, raw)| Self::parse(&name, &raw))
     }
     fn parse(name: &str, raw: &str) -> Self {
         let mut theme = Self {
             name: name.into(),
             ..Self::default()
         };
-        for line in raw.lines() {
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let value = value.trim().trim_matches(['\'', '"']);
-            let Some(color) = hex(value) else {
-                continue;
-            };
-            match key.trim() {
+        for (key, color) in tuikit::theme_colors(raw) {
+            match key {
                 "BASE" => theme.base = color,
                 "TEXT" => theme.text = color,
                 "SUBTLE" => theme.subtle = color,
@@ -147,17 +90,6 @@ impl Theme {
         spans.push(Span::styled(rest.to_owned(), Style::new().fg(self.text)));
         Line::from(spans)
     }
-}
-fn hex(value: &str) -> Option<Color> {
-    let hex = value.strip_prefix('#')?;
-    if hex.len() != 6 || !hex.is_ascii() {
-        return None;
-    }
-    Some(Color::Rgb(
-        u8::from_str_radix(&hex[..2], 16).ok()?,
-        u8::from_str_radix(&hex[2..4], 16).ok()?,
-        u8::from_str_radix(&hex[4..], 16).ok()?,
-    ))
 }
 #[cfg(test)]
 mod tests {

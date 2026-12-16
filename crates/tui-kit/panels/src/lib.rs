@@ -361,6 +361,7 @@ mod tests {
         let theme = Theme {
             depth: tuikit::Depth::Mono,
             ascii: false,
+            palette: tuikit::Palette::MOCHA,
         };
         let mut terminal = Terminal::new(TestBackend::new(20, 6)).unwrap();
         terminal

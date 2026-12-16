@@ -128,7 +128,7 @@ impl Confirm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Depth;
+    use crate::theme::{Depth, Palette};
     use crossterm::event::{KeyEventState, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -175,6 +175,7 @@ mod tests {
         let theme = Theme {
             depth: Depth::Mono,
             ascii: true,
+            palette: Palette::MOCHA,
         };
         let confirm = Confirm::new("Delete branch?", "feature/login", "remote and local");
         let mut terminal = Terminal::new(TestBackend::new(70, 12)).unwrap();
