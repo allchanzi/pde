@@ -16,7 +16,7 @@ responses — all from the terminal.
   only in an isolated helper process at send time.
 - **Secrets** — Bruno-compatible `.env` support: values in a collection's `.env` file
   are referenced as `{{process.env.NAME}}` and are treated as secrets (masked, never
-  written to disk). Any variable still missing at send time is prompted for. Press `S`
+  written to disk). Any variable still missing at send time is prompted for. Press `Space e s`
   to open the collection secret editor and update `.env` values from the TUI.
 - **Requests** — bearer auth, custom headers, path/query params, and `json` / `text` /
   `xml` / `graphql` bodies.
@@ -116,7 +116,7 @@ rtui secrets shop -e Production               # names, references, status; never
 rtui variables shop users/get.bru -e Local
 rtui curl shop users/get.bru -e Local --var id=7
 rtui send shop users/get.bru -e Local --var id=7         # prints progress and the response
-rtui send shop users/get.bru -e Production --yes --json  # --yes confirms `danger` environments
+rtui send shop users/get.bru -e Production --yes --json  # --yes confirms `danger` and production-named environments
 ```
 
 `--var NAME=VALUE` gives a session value, like answering the TUI's missing-variable
@@ -140,21 +140,34 @@ are not applied by the CLI. A ROOT directory whose name equals a command
 | `enter` | Open collection / load request / activate environment |
 | `r` | Reload the secret mapping from the config (Environments pane, secrets popup) |
 | `esc` / `backspace` | Back to the collection list |
-| `i` or `e` | Edit the focused request field |
+| `Enter`, `i` or `e` | Edit the focused request field; edited requests show `◆ modified` |
+| `space e u` | Revert the request's edits to the file |
 | `m` / `M` | Request / collection response mappings (`ctrl-t/p/y` in the form) |
-| `S` | Secrets of the active environment (`.env` editor, or the mapping read-only) |
-| `e` | Secret mapping editor for the selected environment (Environments pane) |
+| `space e s` | Secrets of the active environment (`.env` editor, or the mapping read-only) |
+| `space e x` | Secret mapping editor for the selected environment |
 | `esc` | Stop editing / close popup |
-| `s` | Send the request |
+| `s` | Send the request; a production environment opens a confirmation first (below) |
 | `c` | Open the `curl` popup (`y` copies) |
-| `H` | Toggle response headers (response pane) |
+| `t` | Toggle response headers (response pane) |
 | `y` / `Y` | Pick and copy a JSON value / copy the whole body or error (response pane) |
 | `U` | Pick a JSON value and save it as a secret; `enter` saves, `esc` saves nothing |
-| `?` | Help for the focused pane |
+| `?` | Help for the focused pane; the footer row lists the pane's keys |
 | `ctrl-c` | Cancel what is open or pending; it does not quit |
-| `q` | Close the popup, otherwise quit (asks during a request) |
+| `q` | Close the popup, otherwise quit (asks with unsaved request edits or during a request) |
 
-Set `TUI_FOOTER_PLAIN=1` for fonts without Powerline glyphs.
+**Production.** An environment marked `danger: true`, or named like production
+(`prod`, `production`, `prd` or `live` as a word, any case: `Production`, `prod-eu`),
+is shown in red with `▲`. `s` there opens a dialog naming the request and the
+environment. It starts on Cancel and ignores keys for 250 ms, so a habitual `y` typed
+right after `s` does nothing; then `y` (or Tab and `Enter`) sends, `Esc`/`n` cancels.
+The CLI asks for `--yes` for the same environments.
+
+The Space menu groups: `space e` edit (request, mappings, variables, secrets), `space o`
+response output (`t` headers, `y`/`Y` copy, `u` capture). Earlier `space r` is now
+`space o`, `space h` is gone (use `space ?`), `H` is `t`, and bare `S` and `e` (in
+Environments) moved to `space e s` and `space e x`.
+
+Set `TUI_FOOTER_PLAIN=1` for fonts without Powerline glyphs, `NO_COLOR=1` for no colour.
 
 ## Architecture
 
@@ -215,7 +228,7 @@ collections:
   ~/work/api_requests_collections/MyApi:
     environments:
       Production:                           # the environment's .bru file name
-        danger: true                        # red status line, [y]es / [n]o before sends
+        danger: true                        # red status line, confirmation before sends
         include: [common]                   # every key of the file, by name
         vars:                               # per variable; wins over include
           apiSecret:   op://Prod/My API/secret
@@ -226,7 +239,7 @@ collections:
         include: [local]
 ```
 
-You rarely edit this by hand: press `e` in the Environments pane (or `Space e x`) to
+You rarely edit this by hand: press `Space e x` to
 open the **mapping editor** for the selected environment:
 
 | Key | Action |
@@ -260,7 +273,7 @@ values in the response and returns it. The first send asks 1Password for
 authorization; `op` keeps it for a while. Requests that use no mapped names are sent
 as before.
 
-- `S` shows the active mapping read-only (references, never values); `Enter` sets a
+- `Space e s` shows the active mapping read-only (references, never values); `Enter` sets a
   session value, `r` reloads the config after you edit it (also `r` in Environments).
 - `c` copies curl with mapped secrets as `"${RTUI_name}"`; run it inside
   `rtui env <collection-dir> <environment>` (opens `$SHELL`, or `-- command…`), which

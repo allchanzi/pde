@@ -104,7 +104,7 @@ fn next_effect(app: &mut App, selection: &mut tuikit::TextSelection) -> Result<O
     match app.handle_key(key) {
         Ok(effect) => Ok(Some(effect)),
         Err(error) => {
-            app.message = format!("Error: {error:#}");
+            app.fail(format!("Error: {error:#}"));
             Ok(None)
         }
     }
@@ -115,9 +115,13 @@ fn render(frame: &mut Frame<'_>, app: &mut App) {
     if tuikit::too_small(frame, frame.area()) {
         return;
     }
-    let [main, footer] = Layout::default()
+    let [main, hints, footer] = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(1)])
+        .constraints([
+            Constraint::Min(3),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
         .areas(frame.area());
 
     let has_response = app.response.is_some() || app.error.is_some();
@@ -141,6 +145,9 @@ fn render(frame: &mut Frame<'_>, app: &mut App) {
         return;
     };
 
+    app.message
+        .take_if(|message| message.expired(std::time::Instant::now()));
+    crate::ui::tui::leader::draw_hints(frame, hints, app);
     crate::ui::tui::leader::draw_status(frame, footer, app);
 
     let focused_area = match app.focus {
@@ -229,7 +236,7 @@ fn render(frame: &mut Frame<'_>, app: &mut App) {
         Overlay::MappingValuePicker(state) => value_picker::view::render(
             frame,
             "Mapping sources",
-            "Source picker • [j/k] move • [Enter/y] insert • [q/Esc] close",
+            "Source picker  [j/k] move  [Enter/y] insert  [q/Esc] close",
             theme,
             state,
         ),
@@ -260,89 +267,40 @@ fn render(frame: &mut Frame<'_>, app: &mut App) {
     };
     app.text_area.set(overlay_area);
     crate::ui::tui::leader::draw_which_key(frame, app);
+    if let Some((confirm, _)) = &app.confirm {
+        confirm.render(frame, main, tuikit::Theme::get());
+        app.text_area.set(Rect::default());
+    }
     if app.which_key.is_open() {
         app.text_area.set(Rect::default());
     }
 }
 
 fn render_help_popup(frame: &mut Frame<'_>, area: Rect, app: &App) {
-    let row = |keys: &'static str, text: &'static str| {
-        Line::from(vec![
-            Span::styled(format!("{keys:<16}"), app.theme.title()),
-            Span::raw(text),
-        ])
-    };
-    let (title, pane) = match app.focus {
-        Focus::Environments => (
-            "Environments shortcuts",
-            vec![
-                row("[j/k]", "move"),
-                row("[Enter]", "activate environment"),
-                row("[e]dit", "secret mapping of the selected environment"),
-                row("[r]", "reload the secret mapping from the config"),
-                Line::from(vec![
-                    Span::styled(format!("{:<16}", "source"), app.theme.title()),
-                    Span::raw(format!(
-                        "{} (mapping in ~/.config/rtui/config.yaml)",
-                        app.active_mapping().badge()
-                    )),
-                ]),
-            ],
-        ),
-        Focus::Collections => (
-            "Collections shortcuts",
-            vec![
-                row("[j/k]", "move"),
-                row("[Enter/l]", "open collection / load request"),
-                row("[h/Esc]", "back to the collection list"),
-                row("[/]", "search, smartcase; [n/N] next / previous"),
-            ],
-        ),
-        Focus::Request => (
-            "Request shortcuts",
-            vec![
-                row("[j/k]", "previous / next field"),
-                row("[Enter/i/e]", "edit the field; [Esc] stops"),
-                row("[v]ars", "edit variables in the active environment"),
-            ],
-        ),
-        Focus::Response => (
-            "Response shortcuts",
-            vec![
-                row("[j/k]", "scroll"),
-                row("[H]eaders", "toggle response headers"),
-                row("[y]ank", "pick and copy a JSON value"),
-                row("[Y]ank", "copy the whole body (or error)"),
-                row("[U]", "pick a JSON value and save it as a secret"),
-                row("[/]", "search, smartcase; [n/N] next / previous"),
-                row("[Esc]", "clear the search highlight"),
-            ],
-        ),
-    };
-    let mut lines = vec![Line::from(Span::styled(title, app.theme.help_title()))];
-    lines.extend(pane);
+    let theme = tuikit::Theme::get();
+    let (pane, bindings) = crate::ui::tui::leader::pane_bindings(app);
+    let mut lines = vec![Line::from(Span::styled(
+        format!("{pane} shortcuts"),
+        app.theme.help_title(),
+    ))];
+    lines.extend(tuikit::help_lines(bindings, theme));
+    if app.focus == Focus::Environments {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  {} = where secrets come from (mapping in ~/.config/rtui/config.yaml); ! = production",
+                app.active_mapping().badge()
+            ),
+            app.theme.muted(),
+        )));
+    }
     lines.extend([
         Line::from(""),
         Line::from(Span::styled("Everywhere", app.theme.help_title())),
-        row(
-            "Mouse drag",
-            "select active pane; [y/Ctrl+c] copy, [Esc] cancel",
-        ),
-        row("[Tab/S-Tab]", "next / previous pane"),
-        row("[1-4]", "jump to a pane"),
-        row("[h/l]", "pane beside this one, or depth in Collections"),
-        row("[Ctrl+h/j/k/l]", "pane in that direction"),
-        row("[gg/G]", "first / last"),
-        row("[Ctrl+u/d]", "half page; [Ctrl+b/f] full page"),
-        row("[s]end", "send the request"),
-        row("[c]url", "curl popup; [y] copies"),
-        row("[m/M]", "request / collection response mappings"),
-        row("[S]ecrets", "secrets of the active environment"),
-        row("[Space]", "action menu"),
-        row("[?]", "this help; [Esc] closes"),
-        row("[Ctrl+c]", "cancel what is open or pending"),
-        row("[q]uit", "closes a popup first; asks during a request"),
     ]);
+    lines.extend(tuikit::help_lines(
+        crate::ui::tui::leader::EVERYWHERE,
+        theme,
+    ));
     app.help_popup
         .render(frame, area, " [?] Help ", lines, app.theme.help_title());
 }
@@ -358,7 +316,7 @@ fn render_curl_popup(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.focused_border())
-        .title(" curl  (y: copy · esc: close) ");
+        .title(" curl  [y]ank  [Esc] close ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -431,8 +389,69 @@ mod tests {
                 "[3] Request",
                 "[4] Response",
             ] {
-                assert!(text.contains(&format!("┌{title}")), "{title} in {text}");
+                assert!(text.contains(title), "{title} in {text}");
             }
+            // Focus is shown by shape: the focused pane is rounded and marked.
+            assert!(text.contains("╭ ▸ [2] Collections"), "{text}");
+            assert!(text.contains("┌   [1] Environments"), "{text}");
+            assert!(text.contains("[?] help"), "footer hints: {text}");
         }
+    }
+
+    fn screen(app: &mut App, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn at_80x24_the_url_stays_visible_whatever_field_is_selected() {
+        let root = std::env::temp_dir().join(format!("rtui-url-tests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("api");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("bruno.json"),
+            r#"{"name":"api","version":"1","type":"collection"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("Get.bru"),
+            "meta {\n  name: Get\n  type: http\n  seq: 1\n}\n\npost {\n  url: http://127.0.0.1:9/users\n  body: json\n  auth: none\n}\n\nheaders {\n  x-a: 1\n}\n\nbody:json {\n  {\"a\": 1}\n}\n",
+        )
+        .unwrap();
+        let options = Options {
+            executable: "bru".into(),
+            sandbox: BrunoSandbox::Safe,
+            global_env: None,
+            workspace_path: None,
+            secrets_env_file: None,
+        };
+        let mut app = App::new(root.clone(), Runner::Native, options).unwrap();
+        app.open_request(&dir.join("Get.bru")).unwrap();
+        for _ in 0..3 {
+            let rows = screen(&mut app, 80, 24);
+            let text = rows.join("\n");
+            let url_rows: Vec<_> = rows
+                .iter()
+                .filter(|row| row.contains("127.0.0.1:9/users"))
+                .collect();
+            assert_eq!(url_rows.len(), 1, "{:?}: {text}", app.request_state.field);
+            assert!(text.contains("Headers"), "{text}");
+            assert!(text.contains("Body [json]"), "{text}");
+            app.handle_key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('j'),
+                crossterm::event::KeyModifiers::NONE,
+            ))
+            .unwrap();
+        }
+        // An edit shows the modified mark in the pane title.
+        app.request_state.url.push('x');
+        let text = screen(&mut app, 80, 24).join("\n");
+        assert!(text.contains("◆ modified"), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

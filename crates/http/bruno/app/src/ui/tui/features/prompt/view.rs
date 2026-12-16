@@ -58,7 +58,7 @@ pub fn render(frame: &mut Frame<'_>, theme: &UiTheme, state: &State) -> Rect {
     );
 
     frame.render_widget(
-        Paragraph::new("enter: confirm · esc: cancel").style(theme.muted()),
+        Paragraph::new("[Enter] confirm  [Esc] cancel").style(theme.muted()),
         hint_area,
     );
     inner

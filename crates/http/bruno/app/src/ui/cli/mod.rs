@@ -6,6 +6,8 @@ use anyhow::Result;
 use bruno_core::bruno::model::Auth;
 use bruno_core::send::Event;
 use bruno_core::workspace::{Selection, Workspace};
+
+use crate::ui::tui::app::looks_like_production;
 use bruno_core::{collections, curl, environments};
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
@@ -129,7 +131,7 @@ pub enum Command {
     Send {
         #[command(flatten)]
         request: RequestArgs,
-        /// Confirm a send to an environment marked `danger`.
+        /// Confirm a send to an environment marked `danger` or named like production.
         #[arg(long, short)]
         yes: bool,
     },
@@ -226,7 +228,11 @@ pub fn run(workspace: Workspace, command: Command, json: bool) -> Result<ExitCod
             let environments = environments::list(&workspace.collection(&collection)?);
             print(json, &environments, || {
                 for environment in &environments {
-                    let danger = if environment.danger { " danger" } else { "" };
+                    let danger = if environment.danger || looks_like_production(&environment.name) {
+                        " danger"
+                    } else {
+                        ""
+                    };
                     println!("{} [{}]{danger}", environment.name, environment.badge);
                     for entry in &environment.vars {
                         println!("  {} = {}", entry.name, entry.value);
@@ -272,6 +278,16 @@ pub fn run(workspace: Workspace, command: Command, json: bool) -> Result<ExitCod
         }
         Command::Send { request: args, yes } => {
             let selection = select(&workspace, &args)?;
+            // Names like prod or live are production even when the config does not say so.
+            if let Some(environment) = selection.environment()
+                && !yes
+                && looks_like_production(&environment.name)
+            {
+                anyhow::bail!(
+                    "environment {:?} looks like production: confirm the send with --yes",
+                    environment.name
+                );
+            }
             let job = workspace.plan_send(&selection, &args.request, yes)?;
             let secrets = selection.secret_values();
             let result = job.stream(&workspace.isolation, |event| {
