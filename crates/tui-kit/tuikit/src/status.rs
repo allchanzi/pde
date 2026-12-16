@@ -123,7 +123,7 @@ impl Message {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Depth;
+    use crate::theme::{Depth, Palette};
 
     #[test]
     fn every_status_has_a_glyph_an_ascii_glyph_and_a_word() {
@@ -149,6 +149,7 @@ mod tests {
         let mono = Theme {
             depth: Depth::Mono,
             ascii: true,
+            palette: Palette::MOCHA,
         };
         assert_eq!(Status::Error.indicator(&mono).content, "x ERROR");
     }

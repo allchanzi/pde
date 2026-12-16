@@ -471,6 +471,7 @@ mod tests {
         let theme = Theme {
             depth: tuikit::Depth::Mono,
             ascii: true,
+            palette: tuikit::Palette::MOCHA,
         };
         assert_eq!(Colors::themed(&theme).key, Color::Reset);
     }
