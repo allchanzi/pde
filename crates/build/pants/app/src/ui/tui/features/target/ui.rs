@@ -1,15 +1,18 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{List, ListItem, ListState},
+    widgets::{List, ListItem, ListState, Paragraph},
 };
 use std::collections::BTreeSet;
+use tuikit::{Role, Status, Theme};
 
 use super::model::{TargetItem, TargetStatus};
 use super::tree::{TargetTreeView, TreeBadge, TreeNode, TreeRow, flatten_tree, toggle_path};
-use crate::ui::tui::{entities::Panel, shared::ui::UiTheme};
+use crate::ui::tui::{
+    entities::Panel,
+    shared::ui::{cursor, spinner},
+};
 
 pub struct TargetPanel {
     pub items: Vec<TargetItem>,
@@ -45,6 +48,8 @@ impl TargetPanel {
             filter: String::new(),
         };
         panel.sync_selection();
+        // Start below the root: one stray key on `::` would act on the whole repository.
+        panel.move_cursor_to(usize::from(panel.rows.len() > 1));
         panel
     }
 
@@ -122,10 +127,39 @@ impl TargetPanel {
         self.sync_selection();
     }
 
+    /// Opens every folder holding a match, and keeps the cursor on its row while
+    /// that row still shows; otherwise it goes to the first match, never the root.
     pub fn set_filter(&mut self, filter: impl Into<String>) {
+        let kept = self
+            .current_row()
+            .filter(|row| row.path != "." || row.spec.is_some())
+            .map(|row| (row.path.clone(), row.spec.clone()));
         self.filter = filter.into();
-        self.cursor = 0;
         self.sync_selection();
+        if !self.filter.is_empty() {
+            expand_all(&mut self.tree);
+            self.rows = flatten_tree(&self.tree);
+        }
+        let cursor = kept
+            .and_then(|(path, spec)| {
+                self.rows
+                    .iter()
+                    .position(|row| row.path == path && row.spec == spec)
+            })
+            .or_else(|| self.rows.iter().position(|row| row.spec.is_some()))
+            .unwrap_or(0);
+        self.move_cursor_to(cursor);
+    }
+
+    /// Targets the view and the filter let through.
+    pub fn match_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| {
+                self.view.matches(item)
+                    && (self.filter.is_empty() || tuikit::smart_contains(&item.spec, &self.filter))
+            })
+            .count()
     }
 
     pub fn toggle_tree(&mut self) {
@@ -245,54 +279,59 @@ pub fn render(
     area: Rect,
     panel: &TargetPanel,
     focused: bool,
-    theme: &UiTheme,
+    loading: Option<usize>,
 ) {
+    let theme = Theme::get();
+    let filter = if panel.filter.is_empty() {
+        String::new()
+    } else {
+        match panel.match_count() {
+            0 => format!(" · /{} no match", panel.filter),
+            count => format!(" · /{} ({count})", panel.filter),
+        }
+    };
+    let title = format!(
+        "[{}] {} · {}{filter}",
+        Panel::FileExplorer.shortcut(),
+        Panel::FileExplorer.title(),
+        panel.view.title(),
+    );
+    let block = panels::frame(&title, focused, area.width, theme);
+    if let Some(tick) = loading {
+        let text = format!("{} Loading targets…", spinner(tick));
+        frame.render_widget(
+            Paragraph::new(Span::styled(text, theme.style(Role::Accent))).block(block),
+            area,
+        );
+        return;
+    }
+
     let items = panel
         .rows
         .iter()
-        .enumerate()
-        .map(|(index, row)| {
-            let prefix = "  ".repeat(row.depth);
+        .map(|row| {
+            let fold = match (row.has_children, row.expanded) {
+                (true, true) => theme.glyph("▾ ", "v "),
+                (true, false) => theme.glyph("▸ ", "> "),
+                _ => "  ",
+            };
             ListItem::new(Line::from(vec![
-                Span::raw(prefix),
-                if row.has_children && row.expanded {
-                    Span::raw("▾ ")
-                } else if row.has_children {
-                    Span::raw("▸ ")
-                } else {
-                    Span::raw("  ")
-                },
+                Span::raw("  ".repeat(row.depth)),
+                Span::raw(fold),
                 badge_span(row.badge),
                 Span::raw(" "),
                 Span::raw(row.label.clone()),
-                if index == panel.cursor {
-                    Span::styled("  ←", Style::default().fg(Color::Cyan))
-                } else {
-                    Span::raw("")
-                },
             ]))
         })
         .collect::<Vec<_>>();
 
     let mut state = ListState::default();
     state.select(Some(panel.cursor));
-
-    let title = format!(
-        "[{}] Global / {} / {}{}",
-        Panel::FileExplorer.shortcut(),
-        Panel::FileExplorer.title(),
-        panel.view.title(),
-        if panel.filter.is_empty() {
-            String::new()
-        } else {
-            format!(" / filter: {}", panel.filter)
-        },
-    );
-    let block = theme.panel_block(title, focused);
-
+    let (style, symbol) = cursor(focused);
     let list = List::new(items)
         .block(block)
-        .highlight_style(Style::default().add_modifier(Modifier::BOLD));
+        .highlight_style(style)
+        .highlight_symbol(symbol);
 
     frame.render_stateful_widget(list, area, &mut state);
 }
@@ -329,15 +368,22 @@ fn restore_expanded_paths(node: &mut TreeNode, paths: &BTreeSet<String>) {
     }
 }
 
+fn expand_all(node: &mut TreeNode) {
+    node.expanded = !node.children.is_empty();
+    node.children.iter_mut().for_each(expand_all);
+}
+
+/// The kit status glyph: `✓` passed, `✗` failed, `◐` running, `○` not run.
 fn badge_span(badge: TreeBadge) -> Span<'static> {
-    match badge {
-        TreeBadge::Neutral => Span::raw(" "),
-        TreeBadge::Cached => Span::styled("●", Style::default().fg(Color::Green)),
-        TreeBadge::Failed => Span::styled("●", Style::default().fg(Color::Red)),
-        TreeBadge::Running => Span::styled("●", Style::default().fg(Color::Yellow)),
-        TreeBadge::NeedsRun => Span::styled("●", Style::default().fg(Color::Blue)),
-        TreeBadge::Selected => Span::styled("▶", Style::default().fg(Color::Cyan)),
-    }
+    let status = match badge {
+        TreeBadge::Neutral => return Span::raw(" "),
+        TreeBadge::Cached => Status::Done,
+        TreeBadge::Failed => Status::Error,
+        TreeBadge::Running => Status::Loading,
+        TreeBadge::NeedsRun => Status::Idle,
+    };
+    let theme = Theme::get();
+    Span::styled(status.glyph(theme.ascii), theme.style(status.role()))
 }
 
 #[cfg(test)]
@@ -395,6 +441,7 @@ mod tests {
     #[test]
     fn toggle_tree_collapses_root() {
         let mut panel = TargetPanel::with_items(vec![TargetItem::new("src/lib:lib")]);
+        panel.move_cursor_to(0);
         panel.toggle_tree();
         assert!(!panel.tree.expanded);
     }
@@ -501,6 +548,66 @@ mod tests {
             .expect("directory row");
 
         assert_eq!(panel.current_pants_spec().as_deref(), Some("src/api::"));
+    }
+
+    #[test]
+    fn the_cursor_starts_below_the_root() {
+        let panel = TargetPanel::with_items(vec![TargetItem::new("src/a:a")]);
+        assert_ne!(panel.current_pants_spec().as_deref(), Some("::"));
+        let empty = TargetPanel::with_items(Vec::new());
+        assert_eq!(empty.cursor, 0);
+    }
+
+    #[test]
+    fn filter_opens_folders_with_matches_and_keeps_the_cursor() {
+        let mut panel = TargetPanel::with_items(vec![
+            TargetItem::new("projects/a/ledger/x.py:lib"),
+            TargetItem::new("projects/b/ledger/y.py:lib"),
+            TargetItem::new("shared/other.py:lib"),
+        ]);
+        panel.set_filter("ledger");
+        let specs = panel
+            .rows
+            .iter()
+            .filter_map(|row| row.spec.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            specs,
+            ["projects/a/ledger/x.py:lib", "projects/b/ledger/y.py:lib"]
+        );
+        assert_eq!(panel.match_count(), 2);
+        assert_eq!(
+            panel.current_pants_spec().as_deref(),
+            Some("projects::"),
+            "a folder that still shows keeps the cursor"
+        );
+        panel.move_cursor_to(0);
+        panel.set_filter("ledge");
+        assert_eq!(
+            panel.current_pants_spec().as_deref(),
+            Some("projects/a/ledger/x.py:lib"),
+            "the root is never the cursor while filtering"
+        );
+
+        let second = panel
+            .rows
+            .iter()
+            .position(|row| row.spec.as_deref() == Some("projects/b/ledger/y.py:lib"))
+            .unwrap();
+        panel.move_cursor_to(second);
+        panel.set_filter("y.py");
+        assert_eq!(
+            panel.current_pants_spec().as_deref(),
+            Some("projects/b/ledger/y.py:lib")
+        );
+        panel.set_filter("");
+        assert_eq!(
+            panel.current_pants_spec().as_deref(),
+            Some("projects/b/ledger/y.py:lib"),
+            "clearing keeps the cursor and the open folders"
+        );
+        panel.set_filter("nothing");
+        assert_eq!(panel.match_count(), 0);
     }
 
     #[test]

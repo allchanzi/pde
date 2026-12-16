@@ -43,7 +43,6 @@ pub enum TreeBadge {
     Failed,
     Running,
     NeedsRun,
-    Selected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,17 +67,14 @@ impl TreeNode {
         }
     }
 
-    pub fn leaf(item: &TargetItem, selected: bool, path: String) -> Self {
-        let badge = if selected {
-            TreeBadge::Selected
-        } else {
-            match (item.run_state, item.cache_state) {
-                (TargetRunState::Running, _) => TreeBadge::Running,
-                (_, TargetCacheState::CachedSuccess) => TreeBadge::Cached,
-                (_, TargetCacheState::CachedFailure) => TreeBadge::Failed,
-                (_, TargetCacheState::NeedsRun) => TreeBadge::NeedsRun,
-                _ => TreeBadge::Neutral,
-            }
+    /// The cursor is drawn by the list, so a leaf always shows its own status.
+    pub fn leaf(item: &TargetItem, path: String) -> Self {
+        let badge = match (item.run_state, item.cache_state) {
+            (TargetRunState::Running, _) => TreeBadge::Running,
+            (_, TargetCacheState::CachedSuccess) => TreeBadge::Cached,
+            (_, TargetCacheState::CachedFailure) => TreeBadge::Failed,
+            (_, TargetCacheState::NeedsRun) => TreeBadge::NeedsRun,
+            _ => TreeBadge::Neutral,
         };
 
         Self {
@@ -109,13 +105,11 @@ pub fn build_target_tree(
 
     for (group, grouped_items) in grouped {
         if group == "." {
-            root.children.extend(grouped_items.into_iter().map(|item| {
-                TreeNode::leaf(
-                    item,
-                    selected == Some(item.spec.as_str()),
-                    String::from("."),
-                )
-            }));
+            root.children.extend(
+                grouped_items
+                    .into_iter()
+                    .map(|item| TreeNode::leaf(item, String::from("."))),
+            );
             continue;
         }
         let mut group_node = TreeNode::branch(group);
@@ -158,14 +152,10 @@ fn insert_segments(
     current_path: String,
 ) {
     match segments {
-        [] => current
+        [] => current.children.push(TreeNode::leaf(item, current_path)),
+        [leaf] => current
             .children
-            .push(TreeNode::leaf(item, selected, current_path)),
-        [leaf] => current.children.push(TreeNode::leaf(
-            item,
-            selected,
-            format!("{}/{}", current_path, leaf),
-        )),
+            .push(TreeNode::leaf(item, format!("{}/{}", current_path, leaf))),
         [head, tail @ ..] => {
             let index = current
                 .children
@@ -260,12 +250,12 @@ mod tests {
     }
 
     #[test]
-    fn sets_selected_badge() {
+    fn the_selected_leaf_is_visible_and_keeps_its_status() {
         let items = vec![TargetItem::new("tests/api:test_api").cached_success()];
         let tree = build_target_tree(&items, TargetTreeView::All, Some("tests/api:test_api"));
 
         assert!(flatten_tree(&tree).iter().any(|row| {
-            row.label.contains("tests/api:test_api") && row.badge == TreeBadge::Selected
+            row.label.contains("tests/api:test_api") && row.badge == TreeBadge::Cached
         }));
     }
 

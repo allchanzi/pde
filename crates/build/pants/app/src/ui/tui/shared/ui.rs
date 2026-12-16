@@ -1,113 +1,71 @@
+//! Small pieces of the shared kit's look that several panels use the same way.
 use ratatui::{
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Block, Borders},
+    style::{Modifier, Style},
+    text::Span,
 };
+use tuikit::{Role, Status, Theme};
 
 pub const TAB_JOINER: &str = " • ";
 
-#[derive(Debug, Clone)]
-pub struct UiTheme {
-    text: Color,
-    subtle: Color,
-    blue: Color,
-    green: Color,
-    yellow: Color,
-    cyan: Color,
-    pub base: Color,
-    pub pink: Color,
-    pub red: Color,
-    pub lavender: Color,
-    pub surface: Color,
-}
-
-impl Default for UiTheme {
-    fn default() -> Self {
-        Self {
-            text: Color::Rgb(205, 214, 244),
-            subtle: Color::Rgb(108, 112, 134),
-            blue: Color::Rgb(137, 180, 250),
-            green: Color::Rgb(166, 227, 161),
-            yellow: Color::Rgb(249, 226, 175),
-            cyan: Color::Rgb(148, 226, 213),
-            base: Color::Rgb(30, 30, 46),
-            pink: Color::Rgb(245, 194, 231),
-            red: Color::Rgb(243, 139, 168),
-            lavender: Color::Rgb(180, 190, 254),
-            surface: Color::Rgb(69, 71, 90),
-        }
+/// The cursor row and its gutter marker. The focused pane gets the selection
+/// role and `▸`; an idle pane keeps its place in bold with `›`, so the two never
+/// look alike, with or without colour.
+pub fn cursor(focused: bool) -> (Style, &'static str) {
+    let theme = Theme::get();
+    if focused {
+        (theme.style(Role::Selection), theme.glyph("▸ ", "> "))
+    } else {
+        (
+            Style::new().add_modifier(Modifier::BOLD),
+            theme.glyph("› ", "- "),
+        )
     }
 }
 
-impl UiTheme {
-    pub fn text_color(&self) -> Color {
-        self.text
+/// `✗ failed`: a status glyph and its word, coloured by the status role.
+pub fn status_span(status: Status, word: &str) -> Span<'static> {
+    let theme = Theme::get();
+    Span::styled(
+        format!("{} {word}", status.glyph(theme.ascii)),
+        theme.style(status.role()),
+    )
+}
+
+/// A Braille spinner, `|/-\` when the theme asks for ASCII.
+pub fn spinner(tick: usize) -> &'static str {
+    const BRAILLE: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    const ASCII: [&str; 4] = ["|", "/", "-", "\\"];
+    if Theme::get().ascii {
+        ASCII[tick % ASCII.len()]
+    } else {
+        BRAILLE[tick % BRAILLE.len()]
+    }
+}
+
+/// `…/tests/test_x.py:tests`: keeps the end of a long spec, where the file is.
+pub fn fit_left(text: &str, width: usize) -> String {
+    let count = text.chars().count();
+    if count <= width {
+        return text.to_string();
+    }
+    let keep = width.saturating_sub(1);
+    let tail: String = text.chars().skip(count - keep).collect();
+    format!("…{tail}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_specs_keep_their_end() {
+        assert_eq!(fit_left("src/api/test_x.py:tests", 12), "…_x.py:tests");
+        assert_eq!(fit_left("short", 12), "short");
+        assert_eq!(fit_left("abc", 0), "…");
     }
 
-    pub fn blue_color(&self) -> Color {
-        self.blue
-    }
-
-    pub fn yellow_color(&self) -> Color {
-        self.yellow
-    }
-
-    pub fn subtle_color(&self) -> Color {
-        self.subtle
-    }
-
-    pub fn panel_block(&self, title: impl Into<String>, focused: bool) -> Block<'static> {
-        self.panel_block_line(Line::from(title.into()), focused)
-    }
-
-    pub fn panel_block_line(&self, title: Line<'static>, focused: bool) -> Block<'static> {
-        Block::default()
-            .borders(Borders::ALL)
-            .border_style(if focused {
-                self.focused_border()
-            } else {
-                self.inactive_border()
-            })
-            .title(title)
-    }
-
-    pub fn focused_border(&self) -> Style {
-        Style::new().fg(self.cyan).add_modifier(Modifier::BOLD)
-    }
-
-    pub fn inactive_border(&self) -> Style {
-        Style::new().fg(self.subtle)
-    }
-
-    pub fn active_span(&self, text: impl Into<String>) -> Span<'static> {
-        Span::styled(text.into(), self.focused_border())
-    }
-
-    pub fn inactive_span(&self, text: impl Into<String>) -> Span<'static> {
-        Span::styled(text.into(), self.muted())
-    }
-
-    pub fn muted(&self) -> Style {
-        Style::new().fg(self.subtle)
-    }
-
-    pub fn title(&self) -> Style {
-        Style::new().fg(self.text).add_modifier(Modifier::BOLD)
-    }
-
-    pub fn kind(&self) -> Style {
-        Style::new().fg(self.blue)
-    }
-
-    pub fn value(&self) -> Style {
-        Style::new().fg(self.green).add_modifier(Modifier::BOLD)
-    }
-
-    pub fn warning(&self) -> Style {
-        Style::new().fg(self.yellow).add_modifier(Modifier::BOLD)
-    }
-
-    pub fn help_title(&self) -> Style {
-        Style::new().fg(self.cyan).add_modifier(Modifier::BOLD)
+    #[test]
+    fn focused_and_idle_cursors_differ() {
+        assert_ne!(cursor(true), cursor(false));
     }
 }
