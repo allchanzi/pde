@@ -5,7 +5,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
-use tuikit::{NavKeys, NavStep, ScrollPopup, next_match, smart_contains};
+use tuikit::{
+    Binding, Confirm, Message, NavKeys, NavStep, PINNED, ScrollPopup, Status, Theme, next_match,
+    smart_contains,
+};
 use whichkey::{Outcome as WkOutcome, WhichKey};
 
 use crate::ui::tui::features::context::{Context, Row as CtxRow};
@@ -50,6 +53,7 @@ pub enum Action {
     Mark,
     ClearMarks,
     Send,
+    SendHere,
     OpenWeb,
     Editor,
     Help,
@@ -77,9 +81,10 @@ pub fn leader() -> Vec<Def<Action>> {
         act("f", "Find", Action::Find).also("search /"),
         act("F", "Filters", Action::Filters).also("query environment period sort"),
         act("y", "Yank", Action::Yank).also("copy clipboard"),
-        group("x", "Fix in factory"),
+        group("x", "Send to factory"),
         act("xx", "Mark / unmark", Action::Mark).also("select toggle issue log"),
-        act("xs", "Send marked to factory", Action::Send).also("fix bug queue temporal"),
+        act("xs", "Send marked, else this one", Action::SendHere)
+            .also("fix bug queue temporal factory"),
         act("xc", "Clear marks", Action::ClearMarks).also("unselect reset"),
         act("?", "Help", Action::Help),
         act("q", "Close / quit", Action::Quit).also("exit"),
@@ -141,11 +146,12 @@ pub enum Effect {
     Editor(String, Vec<String>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    Info,
-    Ok,
-    Error,
+/// What an open `Confirm` does when confirmed.
+pub enum Pending {
+    Quit,
+    Send(Vec<(String, String)>),
+    /// Item ID of the log line under the cursor: collect its span and trace, then send.
+    SendLog(String),
 }
 
 pub struct Scope {
@@ -202,7 +208,8 @@ pub struct App {
     pub help: Option<ScrollPopup>,
     pub search: [String; 3],
     pub search_input: Option<SearchInput>,
-    pub message: Option<(String, Tone)>,
+    pub message: Option<Message>,
+    pub confirm: Option<(Confirm, Pending)>,
     /// Issues and log lines marked for Send to factory: (key, text for the fixer).
     pub marks: Vec<(String, String)>,
 }
@@ -262,10 +269,58 @@ impl App {
             search: Default::default(),
             search_input: None,
             message: None,
+            confirm: None,
             marks: Vec::new(),
         };
         app.load_orgs();
         Ok(app)
+    }
+
+    /// An app with no Sentry requests started, for key and render tests.
+    #[cfg(test)]
+    pub fn offline() -> Self {
+        let (tx, rx) = channel();
+        let defs = leader();
+        Self {
+            text_area: Default::default(),
+            client: Client::new(String::new()).expect("client"),
+            host: "https://sentry.example".into(),
+            token_source: "test",
+            config: Config::default(),
+            root: None,
+            tx,
+            rx,
+            seq: 0,
+            focus: 0,
+            context: Context::default(),
+            issues: Issues::default(),
+            logs: Logs::default(),
+            view_logs: false,
+            log_tab: LogTab::default(),
+            trace: None,
+            span: None,
+            trace_open: None,
+            tab_due: None,
+            send_due: None,
+            detail: None,
+            preview: Default::default(),
+            scope: None,
+            filters: Filters::default(),
+            envs: Vec::new(),
+            envs_seq: 0,
+            pending: None,
+            nav: NavKeys::default(),
+            wk: WhichKey::new(keymap(&defs)),
+            defs,
+            palette: None,
+            form: None,
+            help: None,
+            search: Default::default(),
+            search_input: None,
+            message: None,
+            confirm: None,
+            marks: Vec::new(),
+        }
     }
 
     fn next_seq(&mut self) -> u64 {
@@ -280,8 +335,8 @@ impl App {
         });
     }
 
-    fn say(&mut self, text: impl Into<String>, tone: Tone) {
-        self.message = Some((text.into(), tone));
+    fn say(&mut self, text: impl Into<String>, status: Status) {
+        self.message = Some(Message::new(status, text));
     }
 
     fn load_orgs(&mut self) {
@@ -335,7 +390,7 @@ impl App {
             .projects
             .insert(root.display().to_string(), saved);
         if let Err(e) = config::save(&self.config) {
-            self.say(format!("Could not save config: {e}"), Tone::Error);
+            self.say(format!("Could not save config: {e}"), Status::Error);
         }
     }
 
@@ -454,6 +509,8 @@ impl App {
     /// Called every loop turn: loads the Span or Trace tab once the log cursor has rested,
     /// so holding j does not ask Sentry for every line passed.
     pub fn tick(&mut self) {
+        let now = std::time::Instant::now();
+        self.message.take_if(|m| m.expired(now));
         const REST: std::time::Duration = std::time::Duration::from_millis(300);
         if self.tab_due.is_some_and(|t| t.elapsed() >= REST) {
             self.tab_due = None;
@@ -765,7 +822,7 @@ impl App {
                         } else if let Some(gone) = self.issues.replace(items, next) {
                             self.say(
                                 format!("{gone} no longer matches {}", self.filters.query),
-                                Tone::Info,
+                                Status::Ready,
                             );
                         }
                     }
@@ -821,7 +878,7 @@ impl App {
                             self.preview.index = i;
                         }
                     }
-                    Err(e) => self.say(format!("Log line: {e}"), Tone::Error),
+                    Err(e) => self.say(format!("Log line: {e}"), Status::Error),
                 }
             }
             Msg::Trace { seq, res } => {
@@ -857,7 +914,7 @@ impl App {
                 };
                 match res {
                     Ok(ids) => detail.events = ids,
-                    Err(e) => self.say(format!("Events: {e}"), Tone::Error),
+                    Err(e) => self.say(format!("Events: {e}"), Status::Error),
                 }
             }
             Msg::Event { seq, res } => {
@@ -902,9 +959,9 @@ impl App {
                     } else {
                         "Unresolved"
                     };
-                    self.say(format!("{verb} {short} · s to undo"), Tone::Ok);
+                    self.say(format!("{verb} {short} · [s] undo"), Status::Done);
                 }
-                Err(e) => self.say(e.to_string(), Tone::Error),
+                Err(e) => self.say(e.to_string(), Status::Error),
             },
         }
     }
@@ -1038,19 +1095,17 @@ impl App {
             issue.culprit.clone(),
             String::new(),
             format!(
-                "{} | first seen {} ago | last seen {} ago",
+                "{} · first seen {} ago · last seen {} ago",
                 crate::ui::tui::features::issues::state_label(issue),
                 time::ago(&issue.first_seen),
                 time::ago(&issue.last_seen)
             ),
             format!(
-                "{} events | {} users | {}",
+                "{} events · {} users · {}",
                 crate::ui::tui::features::issues::count(&issue.count),
                 crate::ui::tui::features::issues::count(&issue.user_count),
                 issue.assignee()
             ),
-            String::new(),
-            "[Enter] Details  re[s]olve  [o]pen web  [y]ank".into(),
         ]
     }
 
@@ -1085,6 +1140,17 @@ impl App {
         if !fits {
             return (key.code == KeyCode::Char('q')).then_some(Effect::Quit);
         }
+        if let Some((confirm, _)) = self.confirm.as_mut() {
+            match confirm.key(key) {
+                Some(true) => {
+                    let (_, pending) = self.confirm.take().expect("open");
+                    return self.confirmed(pending);
+                }
+                Some(false) => self.confirm = None,
+                None => {}
+            }
+            return None;
+        }
         if let Some(help) = self.help.as_mut() {
             if help.key(key) {
                 self.help = None;
@@ -1118,7 +1184,7 @@ impl App {
                 }
                 KeyCode::Char(c) => match self.wk.press(c) {
                     WkOutcome::Action(action) => return self.run(action),
-                    WkOutcome::Unknown => self.say("Unknown key", Tone::Info),
+                    WkOutcome::Unknown => self.say("Unknown key", Status::Ready),
                     _ => {}
                 },
                 _ => self.wk.cancel(),
@@ -1126,11 +1192,14 @@ impl App {
             return None;
         }
         if ctrl && key.code == KeyCode::Char('c') {
-            self.say("Ctrl+c does not quit; q closes, Esc goes back", Tone::Info);
+            self.say(
+                "Ctrl+c does not quit; q closes, Esc goes back",
+                Status::Ready,
+            );
             return None;
         }
         if ctrl && key.code == KeyCode::Char('o') {
-            self.back();
+            self.escape();
             return None;
         }
         let was_pending = self.nav.is_pending();
@@ -1148,6 +1217,9 @@ impl App {
             KeyCode::Char('?') => return self.run(Action::Help),
             KeyCode::Char('q') => return self.run(Action::Quit),
             KeyCode::Esc => self.escape(),
+            // In [1] l and h open and close an organization; elsewhere they change panel.
+            KeyCode::Char('l') | KeyCode::Right if self.fold_org(true) => {}
+            KeyCode::Char('h') | KeyCode::Left if self.fold_org(false) => {}
             KeyCode::Tab => self.focus = (self.focus + 1) % 3,
             KeyCode::BackTab => self.focus = (self.focus + 2) % 3,
             KeyCode::Char('l') | KeyCode::Right => self.focus = (self.focus + 1).min(2),
@@ -1178,7 +1250,7 @@ impl App {
             // [3] of an issue has no tabs; the views of [2] switch from there.
             KeyCode::Char('[' | ']') if self.focus == 2 => self.say(
                 "[ ] switch Issues / Logs in [2]; Space v i / v l from anywhere",
-                Tone::Info,
+                Status::Ready,
             ),
             KeyCode::Char('[' | ']') => {
                 let action = if self.view_logs {
@@ -1229,9 +1301,69 @@ impl App {
         }
     }
 
-    fn escape(&mut self) {
+    /// `l` (open) or `h` (close) on an organization in [1]; false when there is nothing to do.
+    fn fold_org(&mut self, open: bool) -> bool {
+        let Some(CtxRow::Org(i)) = self.context.current().filter(|_| self.focus == 0) else {
+            return false;
+        };
+        if self.context.orgs[i].expanded == open {
+            return false;
+        }
+        self.toggle_org(i);
+        true
+    }
+
+    fn toggle_org(&mut self, i: usize) {
+        let node = &mut self.context.orgs[i];
+        node.expanded = !node.expanded;
+        if node.expanded && node.projects.is_none() && !node.loading {
+            self.load_projects(i);
+        }
+    }
+
+    /// What Esc does here, for the footer and help; `None` when it does nothing.
+    pub fn escape_label(&self) -> Option<&'static str> {
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| m.status == Status::Error)
+        {
+            return Some("dismiss error");
+        }
         if !self.search[self.focus].is_empty() {
+            return Some("clear search");
+        }
+        match self.focus {
+            0 => None,
+            1 => Some("back to [1]"),
+            _ if self.view_logs && self.detail.is_none() => Some(if self.trace_open.is_some() {
+                "close row"
+            } else if self.log_tab != LogTab::Line {
+                "log line tab"
+            } else {
+                "back to [2]"
+            }),
+            _ => match &self.detail {
+                Some(d) if !d.history.is_empty() => Some("previous section"),
+                _ => Some("back to [2]"),
+            },
+        }
+    }
+
+    /// One step back: an error first, then the search, then one panel level up.
+    fn escape(&mut self) {
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| m.status == Status::Error)
+        {
+            self.message = None;
+        } else if !self.search[self.focus].is_empty() {
             self.search[self.focus].clear();
+        } else if self.focus == 0 {
+            self.say("Nothing to go back to · q quits", Status::Ready);
+        } else if self.focus == 1 {
+            self.focus = 0;
         } else if self.focus == 2 && self.view_logs && self.detail.is_none() {
             // [3] of a log line, one step at a time: close the opened row, back to the
             // Log line tab, then back to the list.
@@ -1243,16 +1375,14 @@ impl App {
             } else {
                 self.focus = 1;
             }
-        } else if self.focus == 2 {
+        } else {
             self.back();
         }
     }
 
-    /// Back in the detail: previous section first, then close it and return to the list.
+    /// Back in [3]: previous section first, then close the detail and return to the list.
     fn back(&mut self) {
-        if let Some(detail) = self.detail.as_mut()
-            && !detail.back()
-        {
+        if !self.detail.as_mut().is_some_and(Detail::back) {
             self.detail = None;
             self.search[2].clear();
             self.focus = 1;
@@ -1262,13 +1392,7 @@ impl App {
     fn enter(&mut self) {
         match self.focus {
             0 => match self.context.current() {
-                Some(CtxRow::Org(i)) => {
-                    let node = &mut self.context.orgs[i];
-                    node.expanded = !node.expanded;
-                    if node.expanded && node.projects.is_none() && !node.loading {
-                        self.load_projects(i);
-                    }
-                }
+                Some(CtxRow::Org(i)) => self.toggle_org(i),
                 Some(CtxRow::Project(o, p)) => {
                     let node = &self.context.orgs[o];
                     let project = node.projects.as_ref().expect("row exists")[p].clone();
@@ -1333,7 +1457,7 @@ impl App {
         };
         let next = detail.index as isize + delta;
         if next < 0 {
-            self.say("Latest event", Tone::Info);
+            self.say("Latest event", Status::Ready);
         } else if next as usize >= detail.events.len() {
             self.say(
                 if detail.events.is_empty() {
@@ -1341,7 +1465,7 @@ impl App {
                 } else {
                     "Oldest loaded event"
                 },
-                Tone::Info,
+                Status::Ready,
             );
         } else {
             self.load_event(next as usize);
@@ -1370,7 +1494,7 @@ impl App {
                 self.focus = 2;
                 self.load_trace(false);
             }
-            Action::Trace => self.say("Choose a log line in Logs first", Tone::Info),
+            Action::Trace => self.say("Choose a log line in Logs first", Status::Ready),
             Action::Issues => {
                 self.detail = None;
                 self.view_logs = false;
@@ -1391,7 +1515,7 @@ impl App {
                     detail.open_section(section);
                     self.focus = 2;
                 }
-                None => self.say("Open an issue first: Enter in [2]", Tone::Info),
+                None => self.say("Open an issue first: Enter in [2]", Status::Ready),
             },
             Action::Resolve => self.resolve(),
             Action::Refresh => match self.focus {
@@ -1415,7 +1539,8 @@ impl App {
                 let previous = (self.search[panel].clone(), self.panel_cursor(panel));
                 self.search_input = Some(SearchInput {
                     panel,
-                    input: LineInput::new(self.search[panel].clone()),
+                    // Empty, as in vim: typing never appends to the last query; n/N repeat it.
+                    input: LineInput::default(),
                     previous,
                 });
             }
@@ -1424,10 +1549,11 @@ impl App {
             Action::Mark => match self.mark_target() {
                 Some((key, _)) if self.marked(&key) => self.marks.retain(|(k, _)| *k != key),
                 Some(mark) => self.marks.push(mark),
-                None => self.say("Move to an issue or a log line to mark it", Tone::Info),
+                None => self.say("Move to an issue or a log line to mark it", Status::Ready),
             },
             Action::ClearMarks => self.marks.clear(),
             Action::Send => self.send_marked(),
+            Action::SendHere => self.send_here(),
             Action::OpenWeb => self.open_web(),
             Action::Editor => return self.editor(),
             Action::Help => self.help = Some(ScrollPopup::default()),
@@ -1435,6 +1561,16 @@ impl App {
                 if self.detail.is_some() && self.focus == 2 {
                     self.detail = None;
                     self.focus = 1;
+                } else if !self.marks.is_empty() {
+                    let n = self.marks.len();
+                    self.confirm = Some((
+                        Confirm::new(
+                            "Quit sentui?",
+                            format!("{n} marked item{}", plural(n)),
+                            "marks are not saved and will be dropped",
+                        ),
+                        Pending::Quit,
+                    ));
                 } else {
                     return Some(Effect::Quit);
                 }
@@ -1446,7 +1582,7 @@ impl App {
     fn resolve(&mut self) {
         let Some(scope) = &self.scope else { return };
         let Some(issue) = self.target_issue() else {
-            self.say("No issue under the cursor", Tone::Info);
+            self.say("No issue under the cursor", Status::Ready);
             return;
         };
         let status = if issue.status == "resolved" {
@@ -1466,7 +1602,7 @@ impl App {
                 },
                 issue.short_id
             ),
-            Tone::Info,
+            Status::Loading,
         );
         self.spawn(move |c| {
             let res = core_issues::set_status(&c, &host, &org, &id, status);
@@ -1505,25 +1641,78 @@ impl App {
         Some(format!("{web}/explore/traces/trace/{id}/"))
     }
 
-    /// Queue the marked items, or the one under the cursor, as one fix for factory.
-    /// An unmarked log line first loads its attributes, span and trace; `tick` sends it.
+    /// `S`: send the marked items, after a confirm. Without marks it only explains,
+    /// so a slipped Shift on `s` never starts a factory job.
     fn send_marked(&mut self) {
-        if self.marks.is_empty()
-            && self.view_logs
+        if self.marks.is_empty() {
+            return self.say(
+                "Nothing marked: x marks a row; Space x s sends the one under the cursor",
+                Status::Warning,
+            );
+        }
+        self.ask_send(self.marks.clone());
+    }
+
+    /// `Space x s`: the marked items, else the one under the cursor, after a confirm.
+    /// An unmarked log line first loads its attributes, span and trace; `tick` sends it.
+    fn send_here(&mut self) {
+        if !self.marks.is_empty() {
+            return self.ask_send(self.marks.clone());
+        }
+        if self.view_logs
             && let Some(line) = self.logs.current()
         {
-            self.send_due = Some(field(line, "sentry.item_id"));
-            self.load_log_item();
-            self.load_span(false);
-            self.load_trace(false);
-            return self.say("Collecting the log line, its span and trace…", Tone::Info);
+            let id = field(line, "sentry.item_id");
+            let target = log_text(line).lines().next().unwrap_or_default().to_owned();
+            self.confirm = Some((
+                Confirm::new(
+                    "Send to factory?",
+                    target,
+                    "1 log line with its span and trace · starts a fix job",
+                ),
+                Pending::SendLog(id),
+            ));
+            return;
         }
-        let items: Vec<(String, String)> = if self.marks.is_empty() {
-            self.mark_target().into_iter().collect()
-        } else {
-            self.marks.clone()
+        match self.mark_target() {
+            Some(item) => self.ask_send(vec![item]),
+            None => self.say("Move to an issue or a log line first", Status::Ready),
+        }
+    }
+
+    fn ask_send(&mut self, items: Vec<(String, String)>) {
+        let n = items.len();
+        let first = items
+            .first()
+            .and_then(|(_, text)| text.lines().next())
+            .unwrap_or_default();
+        let target = match n {
+            1 => first.to_owned(),
+            _ => format!("{first} (+{} more)", n - 1),
         };
-        self.send_items(items);
+        let scope = format!("{n} item{} · starts a fix job", plural(n));
+        self.confirm = Some((
+            Confirm::new("Send to factory?", target, scope),
+            Pending::Send(items),
+        ));
+    }
+
+    fn confirmed(&mut self, pending: Pending) -> Option<Effect> {
+        match pending {
+            Pending::Quit => return Some(Effect::Quit),
+            Pending::Send(items) => self.send_items(items),
+            Pending::SendLog(id) => {
+                self.send_due = Some(id);
+                self.load_log_item();
+                self.load_span(false);
+                self.load_trace(false);
+                self.say(
+                    "Collecting the log line, its span and trace…",
+                    Status::Loading,
+                );
+            }
+        }
+        None
     }
 
     fn try_send_log(&mut self, id: &str) {
@@ -1532,7 +1721,7 @@ impl App {
         };
         if field(line, "sentry.item_id") != id {
             self.send_due = None;
-            return self.say("Not sent: the cursor left the log line", Tone::Info);
+            return self.say("Not sent: the cursor left the log line", Status::Ready);
         }
         let (trace, span) = (field(line, "trace"), field(line, "span_id"));
         let ready = !self.logs.item_loading
@@ -1591,7 +1780,7 @@ impl App {
 
     fn send_items(&mut self, items: Vec<(String, String)>) {
         let Some((_, first)) = items.first() else {
-            return self.say("Mark issues or log lines with x first", Tone::Info);
+            return self.say("Mark issues or log lines with x first", Status::Ready);
         };
         let title = match (items.len(), &self.scope) {
             (1, _) => first.lines().next().unwrap_or_default().to_owned(),
@@ -1612,9 +1801,12 @@ impl App {
         match fixes::Queue::from_env().send(&fix) {
             Ok(id) => {
                 self.marks.clear();
-                self.say(format!("Sent to factory as {id}: {}", fix.title), Tone::Ok);
+                self.say(
+                    format!("Sent to factory as {id}: {}", fix.title),
+                    Status::Done,
+                );
             }
-            Err(error) => self.say(error, Tone::Error),
+            Err(error) => self.say(error, Status::Error),
         }
     }
 
@@ -1633,12 +1825,12 @@ impl App {
             _ => self.target_issue().map(|i| i.short_id.clone()),
         };
         match text {
-            Some(text) if clip::copy(&text) => self.say(format!("Copied {text}"), Tone::Ok),
+            Some(text) if clip::copy(&text) => self.say(format!("Copied {text}"), Status::Done),
             Some(text) => self.say(
                 format!("No clipboard; select manually: {text}"),
-                Tone::Error,
+                Status::Error,
             ),
-            None => self.say("Nothing to copy here", Tone::Info),
+            None => self.say("Nothing to copy here", Status::Ready),
         }
     }
 
@@ -1656,9 +1848,9 @@ impl App {
             _ => self.target_issue().map(|i| i.permalink.clone()),
         };
         match url.filter(|u| !u.is_empty()) {
-            Some(url) if clip::open_url(&url) => self.say(format!("Opened {url}"), Tone::Ok),
-            Some(url) => self.say(format!("Could not open browser: {url}"), Tone::Error),
-            None => self.say("Nothing to open here", Tone::Info),
+            Some(url) if clip::open_url(&url) => self.say(format!("Opened {url}"), Status::Done),
+            Some(url) => self.say(format!("Could not open browser: {url}"), Status::Error),
+            None => self.say("Nothing to open here", Status::Ready),
         }
     }
 
@@ -1682,11 +1874,11 @@ impl App {
                 Some(Effect::Editor(program, args))
             }
             Some((None, _)) => {
-                self.say("No local file for this frame", Tone::Info);
+                self.say("No local file for this frame", Status::Ready);
                 None
             }
             None => {
-                self.say("Move to a stack frame in [3] first", Tone::Info);
+                self.say("Move to a stack frame in [3] first", Status::Ready);
                 None
             }
         }
@@ -1696,7 +1888,7 @@ impl App {
 
     fn open_filters(&mut self, field: usize) {
         let Some(scope) = &self.scope else {
-            self.say("Choose a project in [1] first", Tone::Info);
+            self.say("Choose a project in [1] first", Status::Ready);
             return;
         };
         let mut envs = vec![ALL_ENVIRONMENTS.to_owned()];
@@ -1769,7 +1961,7 @@ impl App {
             .filter_templates
             .insert(form.title.clone(), templates);
         if let Err(e) = config::save(&self.config) {
-            self.say(format!("Could not save template: {e}"), Tone::Error);
+            self.say(format!("Could not save template: {e}"), Status::Error);
         }
     }
 
@@ -1890,15 +2082,17 @@ impl App {
             }
             KeyCode::Enter => {
                 let query = search.input.text.clone();
-                self.search_input = None;
-                let found = self.matches_for(panel, &query);
-                if found.is_empty() && !query.is_empty() {
+                if !query.is_empty() && self.matches_for(panel, &query).is_empty() {
+                    // Keep typing: Enter must not commit a search that found nothing.
                     let total = self.panel_rows(panel).len();
-                    self.say(format!("0 matches in {total} loaded"), Tone::Info);
-                    self.search[panel].clear();
-                } else {
-                    self.search[panel] = query;
+                    self.say(
+                        format!("No match for \"{query}\" in {total} loaded · Esc cancels"),
+                        Status::Warning,
+                    );
+                    return;
                 }
+                self.search_input = None;
+                self.search[panel] = query;
             }
             _ => {
                 search.input.key(key);
@@ -1927,7 +2121,7 @@ impl App {
         let panel = self.focus;
         let query = self.search[panel].clone();
         if query.is_empty() {
-            self.say("No search: press /", Tone::Info);
+            self.say("No search: press /", Status::Ready);
             return;
         }
         let rows = self.panel_rows(panel);
@@ -1939,10 +2133,10 @@ impl App {
                 let wrapped = if backwards { i > from } else { i < from };
                 self.set_panel_cursor(panel, i);
                 if wrapped {
-                    self.say("Wrapped", Tone::Info);
+                    self.say("Wrapped", Status::Ready);
                 }
             }
-            None => self.say(format!("0 matches in {} loaded", rows.len()), Tone::Info),
+            None => self.say(format!("0 matches in {} loaded", rows.len()), Status::Ready),
         }
     }
 
@@ -1963,56 +2157,317 @@ impl App {
         Some(format!("/{query} [{at}/{}] loaded only", matches.len()))
     }
 
-    pub fn help_lines(&self) -> Vec<String> {
-        let mut lines = vec![
-            "Drag in active pane; [y/Ctrl+c] copy selection, [Esc] cancel".into(),
-            "Navigation".to_owned(),
-            "  j/k  Up/Down       move     gg/G Home/End  first/last".into(),
-            "  Ctrl+u/d  Ctrl+b/f  PgUp/PgDn   half page / page".into(),
-            "  Tab Shift+Tab  h/l  1-3        change panel".into(),
-            "  Enter  open / activate     Esc Ctrl+o  back     q  close / quit".into(),
-            "  /  find in loaded rows     n/N  next / previous match".into(),
-            String::new(),
-            "Actions".into(),
-            "  re[s]olve  toggles Resolved / Unresolved (s again undoes)".into(),
-            "  [r]efresh  [F] filters  [o]pen web  [y]ank".into(),
-            "  [x] mark an issue or log line, [X] clear, [S] send marked (or the current one) to factory".into(),
-            "  [e]ditor  open the LOCAL frame under the cursor".into(),
-            "  J/K  older / newer event of the opened issue".into(),
-            "  [ ]  tabs of the focused panel: Issues / Logs in [2] (also Space v i, Space v l)".into(),
-            "  in Logs: [F] searches in Sentry (Text: anywhere in the line), / in loaded".into(),
-            "  in Logs: [3] has tabs Log line | Span | Trace, [ ] there; Span and Trace load by".into(),
-            "    themselves once the cursor in [2] rests. In [3]: Enter opens (a Trace row lists".into(),
-            "    its attributes under it), Esc steps back (row, Log line tab, [2]), y copies the".into(),
-            "    row or value under the cursor (inside JSON: the whole JSON), r reloads the tab".into(),
-            "    Span: the span the line was written in (a server span holds the request)".into(),
-            "    Trace ([t]): the whole trace, spans as a tree, each log under its span".into(),
-            "    trace = one request across services; span = one timed step in it (DB query, HTTP call)".into(),
-            String::new(),
-            "Space menu".into(),
-        ];
-        for def in &self.defs {
-            let indent = "  ".repeat(def.keys.chars().count());
-            let label = if def.action.is_some() {
-                def.label.to_owned()
-            } else {
-                format!("+{}", def.label)
-            };
-            let key = def.keys.chars().last().map_or(String::new(), |c| {
-                if c == ' ' {
-                    "Space".into()
-                } else {
-                    c.to_string()
-                }
-            });
-            lines.push(format!("{indent}{key:<6} {label}"));
+    /// The footer's key table: an open overlay's keys, else those of the focused panel.
+    pub fn bindings(&self) -> Vec<Binding> {
+        if self.confirm.is_some() {
+            return vec![
+                bind("y", "confirm", 9),
+                bind("Enter", "focused button", 5),
+                bind("Tab", "switch button", 2),
+                bind("Esc", "cancel", PINNED),
+            ];
         }
-        lines.push(String::new());
-        lines.push(format!(
-            "Host {} · token from {}",
-            self.host, self.token_source
+        if self.help.is_some() {
+            return vec![bind("j/k", "scroll", 5), bind("Esc", "close", PINNED)];
+        }
+        if self.palette.is_some() {
+            return vec![
+                bind("Enter", "run", 9),
+                bind("Tab", "search / browse", 3),
+                bind("Esc", "close", PINNED),
+            ];
+        }
+        if self.search_input.is_some() {
+            return vec![
+                bind("Enter", "keep search", 9),
+                bind("Esc", "cancel", PINNED),
+            ];
+        }
+        if self.wk.is_open() {
+            let mut keys = self.wk.keymap().bindings(self.wk.path(), "");
+            if !self.wk.path().is_empty() {
+                keys.push(bind("Backspace", "back", PINNED));
+            }
+            keys.push(bind("Esc", "cancel", PINNED));
+            return keys;
+        }
+        self.context_bindings()
+    }
+
+    /// The keys of the focused panel that act right now; footer and help share it.
+    pub fn context_bindings(&self) -> Vec<Binding> {
+        let mut keys = Vec::new();
+        let marks = self.marks.len();
+        let resolve = |keys: &mut Vec<Binding>, issue: Option<&Issue>| {
+            if let Some(issue) = issue {
+                let label = if issue.status == "resolved" {
+                    "unresolve"
+                } else {
+                    "resolve"
+                };
+                keys.push(bind("s", label, 8));
+            }
+        };
+        let mark = |keys: &mut Vec<Binding>, here: bool, marked: bool| {
+            if here {
+                keys.push(bind("x", if marked { "unmark" } else { "mark" }, 6));
+            }
+            if marks > 0 {
+                keys.push(bind("S", format!("send {marks} to factory"), 7));
+                keys.push(bind("X", "clear marks", 3));
+            }
+        };
+        let marked = self.mark_key().is_some_and(|k| self.marked(&k));
+        match (self.focus, self.view_logs) {
+            (0, _) => {
+                let enter = match self.context.current() {
+                    Some(CtxRow::Org(i)) if self.context.orgs[i].expanded => Some("collapse"),
+                    Some(CtxRow::Org(_)) => Some("expand"),
+                    Some(CtxRow::Project(..)) => Some("activate"),
+                    Some(_) => Some("edit"),
+                    None => None,
+                };
+                if let Some(label) = enter {
+                    keys.push(bind("Enter", label, 9));
+                }
+                if matches!(self.context.current(), Some(CtxRow::Org(_))) {
+                    keys.push(bind("h/l", "collapse / expand", 2));
+                }
+                if self.scope.is_some() {
+                    keys.push(bind("F", "filters", 4));
+                }
+                keys.push(bind("r", "refresh", 5));
+            }
+            (1, false) => {
+                if self.issues.on_more_row() {
+                    keys.push(bind("Enter", "load more", 9));
+                } else if self.issues.current().is_some() {
+                    keys.push(bind("Enter", "details", 9));
+                }
+                resolve(&mut keys, self.issues.current());
+                mark(&mut keys, self.issues.current().is_some(), marked);
+                if self.issues.current().is_some() {
+                    keys.push(bind("o", "open web", 4));
+                    keys.push(bind("y", "yank", 4));
+                }
+                if self.scope.is_some() {
+                    keys.push(bind("F", "filters", 5));
+                    keys.push(bind("[ ]", "logs", 5));
+                    keys.push(bind("r", "refresh", 3));
+                }
+            }
+            (_, false) => {
+                match self.detail.as_ref().map(Detail::current) {
+                    Some(Target::Frame(_)) => keys.push(bind("Enter", "toggle frame", 9)),
+                    Some(Target::Libs) => keys.push(bind("Enter", "library frames", 9)),
+                    Some(Target::Event(_)) => keys.push(bind("Enter", "load event", 9)),
+                    Some(Target::None) => {}
+                    None if self.issues.current().is_some() => {
+                        keys.push(bind("Enter", "details", 9))
+                    }
+                    None => {}
+                }
+                if self
+                    .detail
+                    .as_ref()
+                    .and_then(Detail::frame)
+                    .is_some_and(|f| f.local.is_some())
+                {
+                    keys.push(bind("e", "editor", 6));
+                }
+                if self.detail.is_some() {
+                    keys.push(bind("J/K", "older / newer event", 5));
+                }
+                resolve(&mut keys, self.target_issue());
+                mark(&mut keys, self.target_issue().is_some(), marked);
+                if self.target_issue().is_some() {
+                    keys.push(bind("y", "yank", 4));
+                    keys.push(bind("o", "open web", 4));
+                }
+                if self.scope.is_some() {
+                    keys.push(bind("r", "refresh", 3));
+                }
+            }
+            (1, true) => {
+                let line = self.logs.current().is_some();
+                if self.logs.on_more_row() {
+                    keys.push(bind("Enter", "load more", 9));
+                } else if line {
+                    keys.push(bind("Enter", "open line", 9));
+                }
+                if self.scope.is_some() {
+                    keys.push(bind("F", "search logs", 6));
+                    keys.push(bind("[ ]", "issues", 5));
+                }
+                mark(&mut keys, line, marked);
+                if line {
+                    keys.push(bind("t", "trace", 4));
+                    keys.push(bind("y", "yank message", 4));
+                    keys.push(bind("o", "open trace", 3));
+                }
+                if self.scope.is_some() {
+                    keys.push(bind("r", "refresh", 3));
+                }
+            }
+            (_, true) => {
+                let line = self.logs.current().is_some();
+                keys.push(bind("[ ]", "line / span / trace", 8));
+                if line {
+                    let enter = match self.log_tab {
+                        LogTab::Line => "reload line",
+                        LogTab::Span => "reload span",
+                        LogTab::Trace => "open row",
+                    };
+                    keys.push(bind("Enter", enter, 6));
+                    keys.push(bind("y", "yank", 5));
+                    keys.push(bind("o", "open trace", 3));
+                    keys.push(bind("r", "reload", 3));
+                }
+                mark(&mut keys, line, marked);
+            }
+        }
+        if let Some(label) = self.escape_label() {
+            let priority = if self.focus == 2 { 7 } else { 2 };
+            keys.push(bind("Esc", label, priority));
+        }
+        keys.push(bind("/", "find", 3));
+        let quit = if self.detail.is_some() && self.focus == 2 {
+            "close"
+        } else {
+            "quit"
+        };
+        keys.push(bind("q", quit, 2));
+        keys.push(bind("Space", "menu", PINNED));
+        keys.push(bind("?", "help", PINNED));
+        keys
+    }
+
+    /// Help: the keys of the focused panel (the footer's table), the keys that work
+    /// everywhere, and the Space menu.
+    pub fn help_lines(&self) -> Vec<ratatui::text::Line<'static>> {
+        use ratatui::text::Line;
+        let theme = Theme::get();
+        let heading = |text: &str| Line::styled(text.to_owned(), theme::bold());
+        let here = match (self.focus, self.view_logs, self.detail.is_some()) {
+            (0, ..) => "[1] Context",
+            (1, false, _) => "[2] Issues",
+            (1, true, _) => "[2] Logs",
+            (_, true, false) => "[3] Log line / Span / Trace",
+            (_, _, true) => "[3] Issue detail",
+            _ => "[3] Issue preview",
+        };
+        let mut lines = vec![heading(&format!("Keys here: {here}"))];
+        lines.extend(tuikit::help_lines(&self.context_bindings(), theme));
+        lines.push(Line::default());
+        lines.push(heading("Everywhere"));
+        lines.extend(tuikit::help_lines(EVERYWHERE, theme));
+        lines.push(Line::default());
+        lines.push(heading("Logs"));
+        for note in [
+            "  [F] searches in Sentry (Text: anywhere in the line), / in loaded rows.",
+            "  [3] has tabs Log line | Span | Trace; Span and Trace load by themselves once",
+            "  the cursor in [2] rests. In [3]: Enter opens (a Trace row lists its attributes",
+            "  under it), y copies the row or value under the cursor (inside JSON: the whole",
+            "  JSON), r reloads the tab.",
+            "  Span: the span the line was written in (a server span holds the request).",
+            "  Trace ([t]): the whole trace, spans as a tree, each log under its span.",
+            "  trace = one request across services; span = one timed step in it.",
+        ] {
+            lines.push(Line::styled(note, theme::text()));
+        }
+        lines.push(Line::default());
+        lines.push(heading("Space menu"));
+        let menu: Vec<Binding> = self
+            .defs
+            .iter()
+            .map(|def| {
+                let path: Vec<String> = def
+                    .keys
+                    .chars()
+                    .map(|c| {
+                        if c == ' ' {
+                            "Space".into()
+                        } else {
+                            c.to_string()
+                        }
+                    })
+                    .collect();
+                let label = match def.action {
+                    Some(_) => def.label.to_owned(),
+                    None => format!("+{}", def.label),
+                };
+                bind_owned(format!("Space {}", path.join(" ")), label)
+            })
+            .collect();
+        lines.extend(tuikit::help_lines(&menu, theme));
+        lines.push(Line::default());
+        lines.push(Line::styled(
+            format!("Host {} · token from {}", self.host, self.token_source),
+            theme::muted(),
         ));
         lines
+    }
+
+    /// The mark key of the row under the cursor, without building the fix text.
+    fn mark_key(&self) -> Option<String> {
+        if self.view_logs {
+            let line = self.logs.current()?;
+            return Some(format!("log:{}", field(line, "sentry.item_id")));
+        }
+        Some(format!("issue:{}", self.target_issue()?.id))
+    }
+}
+
+/// Keys that work in every panel; listed in help under the focused panel's own keys.
+const EVERYWHERE: &[Binding] = &[
+    Binding::new("j/k ↑/↓", "move"),
+    Binding::new("gg/G", "first / last"),
+    Binding::new("Ctrl+u/d", "half page up / down"),
+    Binding::new("Ctrl+b/f", "page up / down"),
+    Binding::new("Tab 1-3", "change panel (h/l too, except on an org in [1])"),
+    Binding::new(
+        "Esc Ctrl+o",
+        "back: dismiss error, clear search, then [3] → [2] → [1]",
+    ),
+    Binding::new("/", "find in loaded rows; Enter on no match keeps typing"),
+    Binding::new("n/N", "next / previous match"),
+    Binding::new(
+        "[ ]",
+        "tabs of the focused panel: Issues / Logs in [2], a log line's tabs in [3]",
+    ),
+    Binding::new("s", "resolve / unresolve the issue; s again undoes"),
+    Binding::new("x X", "mark the row / clear marks"),
+    Binding::new("S", "send the marked items to factory (asks first)"),
+    Binding::new(
+        "Space x s",
+        "send the marked items, else the row under the cursor (asks first)",
+    ),
+    Binding::new("y", "yank; with a drag selection, y or Ctrl+c copies it"),
+    Binding::new(
+        "q",
+        "close the detail, else quit (asks when marks would be lost)",
+    ),
+    Binding::new("Space", "menu; Space Space searches every action"),
+    Binding::new("?", "this help"),
+];
+
+fn bind(
+    key: &'static str,
+    label: impl Into<std::borrow::Cow<'static, str>>,
+    priority: u8,
+) -> Binding {
+    Binding {
+        key: key.into(),
+        label: label.into(),
+        priority,
+    }
+}
+
+fn bind_owned(key: String, label: String) -> Binding {
+    Binding {
+        key: key.into(),
+        label: label.into(),
+        priority: 1,
     }
 }
 
@@ -2020,9 +2475,14 @@ impl App {
 fn is_action_key(key: KeyEvent) -> bool {
     matches!(
         key.code,
-        KeyCode::Char('s' | 'r' | 'o' | 'e' | 'y' | 'q' | 'F' | 'J' | 'K' | '[' | ']')
-            | KeyCode::Enter
+        KeyCode::Char(
+            's' | 'S' | 'x' | 'X' | 't' | 'r' | 'o' | 'e' | 'y' | 'q' | 'F' | 'J' | 'K' | '[' | ']'
+        ) | KeyCode::Enter
     )
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 /// An issue for the fixer: summary, link and, when loaded, the event's stack trace.
@@ -2115,5 +2575,296 @@ mod fix_tests {
         let text = log_text(&line);
         assert!(text.starts_with("Sentry log t error: db down"));
         assert!(text.contains("\n  trace: abc"));
+    }
+}
+
+#[cfg(test)]
+mod ui_tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn press(app: &mut App, code: KeyCode) -> Option<Effect> {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE), true)
+    }
+
+    fn chars(app: &mut App, text: &str) {
+        for c in text.chars() {
+            press(app, KeyCode::Char(c));
+        }
+    }
+
+    /// Confirm ignores keys during its guard, as a held key must not confirm.
+    fn wait_guard() {
+        std::thread::sleep(Confirm::GUARD + std::time::Duration::from_millis(20));
+    }
+
+    fn issue(id: &str) -> Issue {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "shortId": format!("API-{id}"), "title": format!("Boom {id}"),
+            "status": "unresolved", "substatus": "new"
+        }))
+        .unwrap()
+    }
+
+    /// Issues of a chosen project, focus on [2].
+    fn with_issues() -> App {
+        let mut app = App::offline();
+        app.scope = Some(Scope {
+            org: serde_json::from_value(serde_json::json!({"slug": "acme"})).unwrap(),
+            project: serde_json::from_value(serde_json::json!({"id": "1", "slug": "api"})).unwrap(),
+        });
+        app.issues
+            .replace(vec![issue("1"), issue("2"), issue("3")], None);
+        app.focus = 1;
+        app
+    }
+
+    fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|f| crate::ui::tui::draw::draw(f, app))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    fn footer(app: &App) -> String {
+        screen(app, 80, 24).pop().unwrap()
+    }
+
+    fn wide_footer(app: &App) -> String {
+        screen(app, 160, 32).pop().unwrap()
+    }
+
+    fn keys(app: &App) -> Vec<String> {
+        app.bindings().iter().map(|b| b.key.to_string()).collect()
+    }
+
+    #[test]
+    fn send_without_marks_only_explains() {
+        let mut app = with_issues();
+        press(&mut app, KeyCode::Char('S'));
+        assert!(app.confirm.is_none(), "S without marks never sends");
+        let message = app.message.as_ref().unwrap().text.clone();
+        assert!(message.contains("x marks"), "{message}");
+        assert!(!keys(&app).contains(&"S".to_owned()), "no [S] in footer");
+    }
+
+    #[test]
+    fn send_with_marks_confirms_what_is_sent() {
+        let mut app = with_issues();
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('x'));
+        assert_eq!(app.marks.len(), 2);
+        assert!(footer(&app).contains("[S] send 2 to factory"));
+        press(&mut app, KeyCode::Char('S'));
+        let (confirm, pending) = app.confirm.as_ref().expect("confirm opens");
+        assert!(confirm.target.contains("Boom 1"), "{}", confirm.target);
+        assert!(confirm.target.contains("+1 more"));
+        assert!(confirm.scope.starts_with("2 items"));
+        assert!(matches!(pending, Pending::Send(items) if items.len() == 2));
+        let shown = screen(&app, 80, 24).join("\n");
+        assert!(shown.contains("Send to factory?") && shown.contains("Boom 1"));
+        assert_eq!(keys(&app), ["y", "Enter", "Tab", "Esc"]);
+        wait_guard();
+        press(&mut app, KeyCode::Esc);
+        assert!(app.confirm.is_none());
+        assert_eq!(app.marks.len(), 2, "cancel keeps the marks");
+    }
+
+    #[test]
+    fn space_x_s_confirms_the_row_under_the_cursor() {
+        let mut app = with_issues();
+        chars(&mut app, " xs");
+        let (confirm, _) = app.confirm.as_ref().expect("confirm opens");
+        assert!(confirm.target.contains("Boom 1"));
+        assert!(confirm.scope.starts_with("1 item "));
+    }
+
+    #[test]
+    fn quit_with_marks_asks_first() {
+        let mut app = with_issues();
+        assert!(matches!(
+            press(&mut app, KeyCode::Char('q')),
+            Some(Effect::Quit)
+        ));
+        press(&mut app, KeyCode::Char('x'));
+        assert!(press(&mut app, KeyCode::Char('q')).is_none());
+        assert!(matches!(app.confirm, Some((_, Pending::Quit))));
+        wait_guard();
+        assert!(matches!(
+            press(&mut app, KeyCode::Char('y')),
+            Some(Effect::Quit)
+        ));
+    }
+
+    #[test]
+    fn resolve_result_offers_undo() {
+        let mut app = with_issues();
+        app.receive(Msg::Status {
+            id: "1".into(),
+            res: Ok("resolved".into()),
+        });
+        let message = app.message.as_ref().unwrap();
+        assert_eq!(message.text, "Resolved API-1 · [s] undo");
+        assert!(footer(&app).contains("un"), "footer offers unresolve");
+        assert!(
+            app.bindings()
+                .iter()
+                .any(|b| b.key == "s" && b.label == "unresolve")
+        );
+    }
+
+    #[test]
+    fn escape_goes_where_the_footer_says() {
+        let mut app = with_issues();
+        assert_eq!(app.escape_label(), Some("back to [1]"));
+        assert!(wide_footer(&app).contains("[Esc] back to [1]"));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.focus, 0);
+        assert_eq!(app.escape_label(), None);
+        assert!(!wide_footer(&app).contains("[Esc]"));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.focus, 0);
+        assert!(app.message.as_ref().unwrap().text.contains("q quits"));
+        // Preview in [3]: back to the list.
+        app.focus = 2;
+        assert_eq!(app.escape_label(), Some("back to [2]"));
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.focus, 1);
+        // An error stays until Esc dismisses it, before anything else.
+        app.say("boom", Status::Error);
+        app.tick();
+        assert_eq!(app.escape_label(), Some("dismiss error"));
+        press(&mut app, KeyCode::Esc);
+        assert!(app.message.is_none());
+        assert_eq!(app.focus, 1);
+    }
+
+    #[test]
+    fn enter_on_a_search_without_match_does_nothing() {
+        let mut app = with_issues();
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('/'));
+        chars(&mut app, "zzz");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.search_input.is_some(), "search stays open");
+        assert!(app.detail.is_none(), "no issue opened");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.search_input.is_some() && app.detail.is_none());
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.issues.cursor.index, 1, "Esc restores the cursor");
+        // A new search starts empty instead of appending to the last one.
+        press(&mut app, KeyCode::Char('/'));
+        chars(&mut app, "Boom 3");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.search[1], "Boom 3");
+        press(&mut app, KeyCode::Char('/'));
+        assert_eq!(app.search_input.as_ref().unwrap().input.text, "");
+    }
+
+    #[test]
+    fn footer_keeps_menu_and_help_at_80_columns_and_follows_the_space_menu() {
+        let mut app = with_issues();
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Char('x'));
+            press(&mut app, KeyCode::Char('j'));
+        }
+        let line = footer(&app);
+        assert!(
+            line.trim_end().ends_with("[Space] menu  [?] help"),
+            "{line}"
+        );
+        press(&mut app, KeyCode::Char(' '));
+        let line = footer(&app);
+        assert!(
+            line.contains("[v] +Views") || line.contains("+Views"),
+            "{line}"
+        );
+        assert!(
+            line.contains("[Esc] cancel") && !line.contains("[?] help"),
+            "{line}"
+        );
+        press(&mut app, KeyCode::Char('x'));
+        let line = wide_footer(&app);
+        assert!(
+            line.contains("Send marked") && line.contains("[Backspace] back"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn footer_shows_only_keys_that_act() {
+        let mut app = App::offline();
+        let none: Vec<String> = keys(&app);
+        for key in ["s", "x", "S", "F", "Esc"] {
+            assert!(!none.contains(&key.to_owned()), "{key} in {none:?}");
+        }
+        app = with_issues();
+        app.view_logs = true;
+        let logs = keys(&app);
+        assert!(!logs.contains(&"s".to_owned()), "no resolve on logs");
+        assert!(logs.contains(&"F".to_owned()));
+    }
+
+    #[test]
+    fn help_lists_the_footer_table() {
+        let app = with_issues();
+        let help: Vec<String> = app
+            .help_lines()
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(help[0], "Keys here: [2] Issues");
+        for binding in app.context_bindings() {
+            assert!(
+                help.iter()
+                    .any(|l| l.trim_start().starts_with(binding.key.as_ref())
+                        && l.ends_with(binding.label.as_ref())),
+                "{binding:?} not in help"
+            );
+        }
+    }
+
+    #[test]
+    fn l_and_h_open_and_close_an_org_in_context() {
+        let mut app = App::offline();
+        app.context.set_orgs(vec![
+            serde_json::from_value(serde_json::json!({"slug": "a"})).unwrap(),
+            serde_json::from_value(serde_json::json!({"slug": "b"})).unwrap(),
+        ]);
+        app.context.orgs[0].projects = Some(Vec::new());
+        press(&mut app, KeyCode::Char('l'));
+        assert!(app.context.orgs[0].expanded);
+        assert_eq!(app.focus, 0);
+        press(&mut app, KeyCode::Char('l'));
+        assert_eq!(app.focus, 1, "nothing to open: l changes panel");
+        press(&mut app, KeyCode::Char('h'));
+        press(&mut app, KeyCode::Char('h'));
+        assert!(!app.context.orgs[0].expanded);
+    }
+
+    #[test]
+    fn frames_and_titles_show_focus_and_state() {
+        let app = with_issues();
+        let shown = screen(&app, 120, 32);
+        let all = shown.join("\n");
+        assert!(all.contains("╭ ▸ [2]"), "focused frame is rounded:\n{all}");
+        assert!(
+            all.contains("┌   [1] Context"),
+            "idle frame is plain:\n{all}"
+        );
+        assert!(all.contains("[3] Preview · API-1"), "{all}");
+        assert!(
+            all.contains("level") && all.contains("users"),
+            "column header"
+        );
+        let empty = App::offline();
+        let all = screen(&empty, 120, 32).join("\n");
+        assert!(all.contains("[3] Preview "), "{all}");
+        assert!(all.contains("choose a project in [1]"));
     }
 }

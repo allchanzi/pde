@@ -46,7 +46,7 @@ pub fn text(line: &Line) -> String {
 }
 
 pub fn key() -> Style {
-    Style::new().fg(theme::BLUE)
+    theme::primary()
 }
 
 pub fn title() -> Style {
@@ -57,7 +57,7 @@ pub fn title() -> Style {
 pub fn section(name: &str) -> Styled {
     Styled::new(vec![
         Span::styled("── ", theme::muted()),
-        Span::styled(name.to_owned(), title().fg(theme::CYAN)),
+        Span::styled(name.to_owned(), title().patch(theme::accent())),
         Span::styled(" ──────────", theme::muted()),
     ])
 }
@@ -66,9 +66,9 @@ pub fn section(name: &str) -> Styled {
 pub fn value_style(value: &str) -> Style {
     match value {
         "" | "None" | "null" => theme::muted(),
-        "true" | "false" | "True" | "False" => Style::new().fg(theme::PINK),
-        _ if value.parse::<f64>().is_ok() => Style::new().fg(theme::YELLOW),
-        _ => Style::new().fg(theme::TEXT),
+        "true" | "false" | "True" | "False" => theme::accent(),
+        _ if value.parse::<f64>().is_ok() => theme::warn(),
+        _ => theme::text(),
     }
 }
 
@@ -137,15 +137,15 @@ fn request(value: &Value) -> Vec<Styled> {
         out.push(Styled::new(vec![
             Span::styled(
                 format!("{} ", get("method")),
-                Style::new().fg(theme::BLUE).add_modifier(Modifier::BOLD),
+                theme::primary().add_modifier(Modifier::BOLD),
             ),
-            Span::styled(get("url").to_owned(), Style::new().fg(theme::TEXT)),
+            Span::styled(get("url").to_owned(), theme::text()),
         ]));
         let query = get("query_string");
         if !query.is_empty() {
             out.push(Styled::new(vec![
                 Span::styled("?", theme::muted()),
-                Span::styled(query.to_owned(), Style::new().fg(theme::TEXT)),
+                Span::styled(query.to_owned(), theme::text()),
             ]));
         }
     }
@@ -192,7 +192,7 @@ fn headers(pairs: &[Value]) -> Vec<Styled> {
             Styled::new(vec![
                 Span::raw("  "),
                 Span::styled(format!("{:<width$}  ", format!("{k}:")), key()),
-                Span::styled(v.clone(), Style::new().fg(theme::GREEN)),
+                Span::styled(v.clone(), theme::success()),
             ])
             .yank(v)
         })
@@ -277,9 +277,9 @@ fn compact(value: &Value) -> Vec<Span<'static>> {
 /// A string in quotes, a number, a boolean or null, each in its color.
 fn scalar(value: &Value) -> Vec<Span<'static>> {
     let span = match value {
-        Value::String(s) => Span::styled(format!("\"{s}\""), Style::new().fg(theme::GREEN)),
-        Value::Number(n) => Span::styled(n.to_string(), Style::new().fg(theme::YELLOW)),
-        Value::Bool(b) => Span::styled(b.to_string(), Style::new().fg(theme::PINK)),
+        Value::String(s) => Span::styled(format!("\"{s}\""), theme::success()),
+        Value::Number(n) => Span::styled(n.to_string(), theme::warn()),
+        Value::Bool(b) => Span::styled(b.to_string(), theme::accent()),
         Value::Null => Span::styled("null", theme::muted()),
         other => Span::raw(other.to_string()),
     };
@@ -363,9 +363,9 @@ mod tests {
 
     #[test]
     fn values_are_colored_by_kind() {
-        assert_eq!(value_style("201").fg, Some(theme::YELLOW));
-        assert_eq!(value_style("true").fg, Some(theme::PINK));
-        assert_eq!(value_style("None").fg, Some(theme::SUBTLE));
-        assert_eq!(value_style("POST").fg, Some(theme::TEXT));
+        assert_eq!(value_style("201"), theme::warn());
+        assert_eq!(value_style("true"), theme::accent());
+        assert_eq!(value_style("None"), theme::muted());
+        assert_eq!(value_style("POST"), theme::text());
     }
 }

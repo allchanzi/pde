@@ -211,10 +211,7 @@ impl Trace {
                     format!("{} ", duration(s.duration_ms)),
                     duration_style(s.duration_ms),
                 ));
-                out.push(Text::styled(
-                    clip(&s.description),
-                    Style::new().fg(theme::TEXT),
-                ));
+                out.push(Text::styled(clip(&s.description), theme::text()));
             }
             Row::Log(j) => {
                 let l = &self.logs[j];
@@ -225,7 +222,7 @@ impl Trace {
                 ));
                 out.push(Text::styled(
                     clip(&field(l, "message").replace(['\n', '\r'], " ")),
-                    Style::new().fg(theme::TEXT),
+                    theme::text(),
                 ));
             }
         }
@@ -362,7 +359,7 @@ pub fn span_lines(span: &SpanItem) -> Vec<Styled> {
         let style = match status.chars().next() {
             Some('5') => theme::error(),
             Some('4') => theme::warn(),
-            _ => Style::new().fg(theme::GREEN),
+            _ => theme::success(),
         };
         summary.push(Text::styled(" · ", theme::muted()));
         summary.push(Text::styled(status, style));
@@ -396,11 +393,9 @@ fn clip(text: &str) -> String {
 /// Server requests stand out, outgoing calls and queries in their own color, the rest muted.
 fn op_style(op: &str) -> Style {
     match op {
-        "http.server" | "navigation" | "pageload" => {
-            Style::new().fg(theme::BLUE).add_modifier(Modifier::BOLD)
-        }
-        _ if op.starts_with("http") => Style::new().fg(theme::CYAN),
-        _ if op.starts_with("db") || op.starts_with("cache") => Style::new().fg(theme::YELLOW),
+        "http.server" | "navigation" | "pageload" => theme::primary().add_modifier(Modifier::BOLD),
+        _ if op.starts_with("http") => theme::accent(),
+        _ if op.starts_with("db") || op.starts_with("cache") => theme::warn(),
         _ => theme::muted(),
     }
 }
@@ -428,7 +423,7 @@ fn severity_style(severity: &str) -> Style {
     match severity {
         "error" | "fatal" => theme::error(),
         "warning" | "warn" => theme::warn(),
-        "info" => Style::new().fg(theme::GREEN),
+        "info" => theme::success(),
         _ => theme::muted(),
     }
 }
