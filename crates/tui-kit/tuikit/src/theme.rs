@@ -89,27 +89,24 @@ impl Theme {
         THEME.get_or_init(|| {
             Self::detect(
                 std::env::var_os("NO_COLOR").as_deref(),
-                std::env::var_os("COLORTERM").as_deref(),
+                std::env::var_os("TERM").as_deref(),
                 std::env::var_os("TUI_FOOTER_PLAIN").as_deref(),
             )
         })
     }
 
-    /// `NO_COLOR` (non-empty) means Mono and ASCII; `COLORTERM` truecolor/24bit means
-    /// 24-bit, otherwise 16 colours; `TUI_FOOTER_PLAIN` (not `0`) means ASCII.
-    pub fn detect(
-        no_color: Option<&OsStr>,
-        colorterm: Option<&OsStr>,
-        plain: Option<&OsStr>,
-    ) -> Self {
+    /// `NO_COLOR` (non-empty) means Mono and ASCII; `TERM` linux/dumb means 16 colours,
+    /// otherwise 24-bit; `TUI_FOOTER_PLAIN` (not `0`) means ASCII.
+    // tmux and SSH often drop COLORTERM, and the apps always drew 24-bit, so it is the default.
+    pub fn detect(no_color: Option<&OsStr>, term: Option<&OsStr>, plain: Option<&OsStr>) -> Self {
         let set = |value: Option<&OsStr>| value.is_some_and(|v| !v.is_empty() && v != "0");
         let mono = no_color.is_some_and(|v| !v.is_empty());
         let depth = if mono {
             Depth::Mono
-        } else if colorterm.is_some_and(|v| v == "truecolor" || v == "24bit") {
-            Depth::TrueColor
-        } else {
+        } else if term.is_some_and(|v| v == "linux" || v == "dumb") {
             Depth::Ansi16
+        } else {
+            Depth::TrueColor
         };
         Self {
             depth,
@@ -176,26 +173,27 @@ impl Theme {
 mod tests {
     use super::*;
 
-    fn theme(no_color: Option<&str>, colorterm: Option<&str>, plain: Option<&str>) -> Theme {
+    fn theme(no_color: Option<&str>, term: Option<&str>, plain: Option<&str>) -> Theme {
         Theme::detect(
             no_color.map(OsStr::new),
-            colorterm.map(OsStr::new),
+            term.map(OsStr::new),
             plain.map(OsStr::new),
         )
     }
 
     #[test]
     fn environment_picks_depth_and_glyphs() {
-        let full = theme(None, Some("truecolor"), None);
+        let full = theme(None, Some("tmux-256color"), None);
         assert_eq!((full.depth, full.ascii), (Depth::TrueColor, false));
-        assert_eq!(theme(None, Some("24bit"), None).depth, Depth::TrueColor);
-        assert_eq!(theme(None, None, None).depth, Depth::Ansi16);
+        assert_eq!(theme(None, None, None).depth, Depth::TrueColor);
+        assert_eq!(theme(None, Some("linux"), None).depth, Depth::Ansi16);
+        assert_eq!(theme(None, Some("dumb"), None).depth, Depth::Ansi16);
         assert_eq!(
             theme(Some(""), None, None).depth,
-            Depth::Ansi16,
+            Depth::TrueColor,
             "empty NO_COLOR is unset"
         );
-        let mono = theme(Some("1"), Some("truecolor"), None);
+        let mono = theme(Some("1"), Some("xterm-256color"), None);
         assert_eq!((mono.depth, mono.ascii), (Depth::Mono, true));
         assert!(theme(None, None, Some("1")).ascii);
         assert!(!theme(None, None, Some("0")).ascii);
@@ -225,10 +223,10 @@ mod tests {
 
     #[test]
     fn colour_depths_use_mocha_or_ansi() {
-        let full = theme(None, Some("truecolor"), None);
+        let full = theme(None, Some("xterm-256color"), None);
         assert_eq!(full.style(Role::Accent).fg, Some(mocha::CYAN));
         assert_eq!(full.style(Role::Base).bg, Some(mocha::BASE));
-        let ansi = theme(None, None, None);
+        let ansi = theme(None, Some("linux"), None);
         assert_eq!(ansi.style(Role::Danger).fg, Some(Color::Red));
         assert!(
             ansi.style(Role::Selection)
