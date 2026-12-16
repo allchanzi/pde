@@ -68,6 +68,7 @@ pub(super) fn draw(f: &mut ratatui::Frame<'_>, view: Render<'_>) {
         let area = f.area();
         let body =
             ratatui::layout::Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
+        workflow.plain = config.ui.footer_plain;
         workflow.draw(f, body, theme);
     } else if nav.editor.map.active && !quit_confirmation {
         let process = session

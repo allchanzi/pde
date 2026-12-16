@@ -109,7 +109,7 @@ docker compose -f docker/temporal.compose.yml up -d   # dev server; UI at http:/
 The Start page of the Design workflow (`w`) lists the waiting fixes under
 **Fix inbox**. `Enter` opens a fix of this project as a prefilled New brief;
 saving the brief terminates the workflow with the reason `brief saved in …`.
-`d` dismisses a fix, `r` reloads. A fix for another checkout says where to open
+`d` dismisses a fix, `Ctrl+r` reloads. A fix for another checkout says where to open
 Factory. `PDE_TEMPORAL_HTTP` (default `http://127.0.0.1:7243`) and
 `PDE_TEMPORAL_NAMESPACE` (default `default`) point all three tools elsewhere.
 

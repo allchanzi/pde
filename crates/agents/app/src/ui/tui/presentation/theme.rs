@@ -2,7 +2,7 @@
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::Block,
+    widgets::{Block, BorderType},
 };
 use std::{
     fs,
@@ -116,7 +116,13 @@ impl Theme {
         theme
     }
     pub fn block(&self, title: impl Into<String>, focused: bool) -> Block<'static> {
+        // Rounded marks focus without color; unfocused panes stay plain.
         Block::bordered()
+            .border_type(if focused {
+                BorderType::Rounded
+            } else {
+                BorderType::Plain
+            })
             .title(title.into())
             .border_style(Style::new().fg(if focused { self.blue } else { self.subtle }))
     }

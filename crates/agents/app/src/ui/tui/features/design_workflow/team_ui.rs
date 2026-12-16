@@ -259,9 +259,6 @@ impl DesignWorkflow {
                 .block(theme.block("Team · [j/k] select  [h/l] template  [Space] on/off", true)),
             body,
         );
-        let mut chips = self.page_chips();
-        chips.push(("│".into(), None));
-        chips.extend(self.step_chips());
-        self.draw_chips(frame, bar, chips, theme);
+        self.draw_chips(frame, bar, self.bar_chips(), theme);
     }
 }

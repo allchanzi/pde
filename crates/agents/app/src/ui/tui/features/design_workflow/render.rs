@@ -3,7 +3,7 @@ use super::{
     model::*,
     ui::{DesignWorkflow, Hit, JobRow, Page, Stop, VIEWS},
 };
-use crate::presentation::theme::Theme;
+use crate::presentation::{cut_end, theme::Theme};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -112,12 +112,20 @@ fn severity_style(severity: Severity, theme: &Theme) -> Style {
         Severity::Note => Style::new().fg(theme.subtle),
     }
 }
+fn severity_glyph(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Blocker => "◆",
+        Severity::Major => "▲",
+        Severity::Minor => "△",
+        Severity::Note => "·",
+    }
+}
 fn decision_span(decision: Decision, theme: &Theme) -> Span<'static> {
     let (text, color) = match decision {
         Decision::Undecided => ("? open    ", theme.yellow),
         Decision::Accepted => ("✓ accepted", theme.green),
         Decision::Rejected => ("✗ rejected", theme.subtle),
-        Decision::Deferred => ("… deferred", theme.blue),
+        Decision::Deferred => ("⧗ deferred", theme.blue),
     };
     Span::styled(text, Style::new().fg(color))
 }
@@ -134,42 +142,72 @@ fn state_style(state: JobState, theme: &Theme) -> Style {
 /// Color of the leading `STATE:` word of a status line.
 fn status_style(status: &str, theme: &Theme) -> Style {
     let word = status.split(':').next().unwrap_or("");
-    let color =
-        if word.starts_with("RUNNING") || word.starts_with("QUEUED") || word.ends_with("RUNNING") {
-            theme.yellow
-        } else if ["REVIEW COMPLETE", "DRAFT READY", "APPROVED", "HANDED OFF"]
-            .iter()
-            .any(|w| word.starts_with(w))
-        {
-            theme.green
-        } else if [
-            "PARTIAL",
-            "INTERRUPTED",
-            "AUTHOR FAILED",
-            "AUTHOR INTERRUPTED",
-        ]
+    let color = if word.starts_with("RUNNING")
+        || word.starts_with("QUEUED")
+        || word.ends_with("RUNNING")
+        || word.starts_with("DECIDE")
+    {
+        theme.yellow
+    } else if ["REVIEW COMPLETE", "DRAFT READY", "APPROVED", "HANDED OFF"]
         .iter()
         .any(|w| word.starts_with(w))
-        {
-            theme.red
-        } else {
-            theme.blue
-        };
+    {
+        theme.green
+    } else if [
+        "PARTIAL",
+        "INTERRUPTED",
+        "AUTHOR FAILED",
+        "AUTHOR INTERRUPTED",
+    ]
+    .iter()
+    .any(|w| word.starts_with(w))
+    {
+        theme.red
+    } else {
+        theme.blue
+    };
     Style::new().fg(color).add_modifier(Modifier::BOLD)
 }
-/// `left`, then `right` flush right; `right` is dropped when both do not fit,
-/// so the left text (tabs, status) is never overdrawn.
-fn padded(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: u16) -> Line<'static> {
-    let used: usize = left.iter().chain(right.iter()).map(Span::width).sum();
-    if used + 1 > usize::from(width) {
-        return Line::from(left);
+/// `spans` within `width` cells; the cut one ends in "…".
+fn clip(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
+    let mut room = width;
+    let mut out = Vec::new();
+    for span in spans {
+        if span.width() > room {
+            out.push(Span::styled(cut_end(&span.content, room), span.style));
+            break;
+        }
+        room -= span.width();
+        out.push(span);
     }
+    out
+}
+
+/// `left`, then `right` flush right. Left text (tabs, status) is never
+/// overdrawn: `right` is shortened with "…", or dropped when too little is left.
+fn padded(left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: u16) -> Line<'static> {
+    let left = clip(left, usize::from(width));
+    let free = usize::from(width).saturating_sub(left.iter().map(Span::width).sum::<usize>() + 1);
+    let right = if free < 12 {
+        Vec::new()
+    } else {
+        clip(right, free)
+    };
+    let used: usize = left.iter().chain(right.iter()).map(Span::width).sum();
     let mut spans = left;
     spans.push(Span::raw(
         " ".repeat(usize::from(width).saturating_sub(used).max(1)),
     ));
     spans.extend(right);
     Line::from(spans)
+}
+
+/// Header line kinds: ▲ needs attention, ○ expected and muted, • information.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Info,
+    Muted,
+    Warn,
 }
 
 fn short(digest: &str) -> &str {
@@ -405,17 +443,30 @@ impl DesignWorkflow {
                 return format!("QUEUED; done {done}/{total}");
             }
             if done == total {
-                let open = workflow
+                let findings: Vec<_> = workflow
                     .findings
                     .iter()
-                    .filter(|f| f.revision == attempt.revision && f.decision == Decision::Undecided)
+                    .filter(|f| f.revision == attempt.revision)
+                    .collect();
+                let decided = findings
+                    .iter()
+                    .filter(|f| f.decision != Decision::Undecided)
                     .count();
-                return if open > 0 {
+                let all = findings.len();
+                // The next action while findings wait; "complete" only once all are decided.
+                return if decided < all {
+                    let filled = decided * 10 / all;
                     format!(
-                        "REVIEW COMPLETE: {done}/{total} — decide {open} open, then [W]rite revision or [A]pprove"
+                        "DECIDE  [{}{}] {decided}/{all} decided",
+                        "█".repeat(filled),
+                        "░".repeat(10 - filled)
                     )
                 } else {
-                    format!("REVIEW COMPLETE: {done}/{total} — [W]rite revision or [A]pprove")
+                    format!(
+                        "REVIEW COMPLETE: {done}/{total} — [{}]rite revision or [{}]pprove",
+                        self.shift('W'),
+                        self.shift('A')
+                    )
                 };
             }
             let interrupted = attempt
@@ -465,7 +516,7 @@ impl DesignWorkflow {
         "DRAFT READY: not reviewed — [R]eview starts the reviewers".into()
     }
 
-    fn warnings(&self) -> Vec<(String, bool)> {
+    fn warnings(&self) -> Vec<(String, Tone)> {
         let Ok(engine) = self.engine.as_ref() else {
             return Vec::new();
         };
@@ -481,7 +532,7 @@ impl DesignWorkflow {
                         "Document not created yet: the draft will write {}.",
                         workflow.document
                     ),
-                    false,
+                    Tone::Info,
                 ));
             } else if workflow.revisions.is_empty() {
                 lines.push((
@@ -489,10 +540,13 @@ impl DesignWorkflow {
                         "Drafting: {} is written when the draft finishes.",
                         workflow.document
                     ),
-                    false,
+                    Tone::Info,
                 ));
+            } else if *error == format!("{} does not exist.", workflow.document) {
+                // Expected until the revision is exported; not an alarm.
+                lines.push(("document not written yet — [e] in Jobs".into(), Tone::Muted));
             } else {
-                lines.push((format!("DOCUMENT: {error}"), true));
+                lines.push((format!("DOCUMENT: {error}"), Tone::Warn));
             }
         }
         if let Some(attempt) = workflow.attempts.last() {
@@ -506,7 +560,7 @@ impl DesignWorkflow {
                         attempt.revision,
                         short(&attempt.document_digest)
                     ),
-                    true,
+                    Tone::Warn,
                 ));
             }
             if !engine.live.evidence_changed.is_empty() {
@@ -516,7 +570,7 @@ impl DesignWorkflow {
                         attempt.number,
                         engine.live.evidence_changed.join(", ")
                     ),
-                    true,
+                    Tone::Warn,
                 ));
             }
         }
@@ -527,7 +581,7 @@ impl DesignWorkflow {
                     "APPROVAL NOT CURRENT: v{} was approved; the working document has changed.",
                     approval.revision
                 ),
-                true,
+                Tone::Warn,
             ));
         }
         lines
@@ -543,10 +597,9 @@ impl DesignWorkflow {
         let mut x = area.x + 2;
         for (index, (page, name)) in VIEWS.iter().enumerate() {
             let active = self.page == *page;
-            let label = if active && narrow {
+            // ▶ marks the active tab without color.
+            let label = if active {
                 format!("▶[{}] {name}", index + 1)
-            } else if active {
-                format!("[{}] {name} · ACTIVE", index + 1)
             } else {
                 format!("[{}] {name}", index + 1)
             };
@@ -605,9 +658,17 @@ impl DesignWorkflow {
             ]
         });
         let status = self.status();
+        // Shape carries the state too: ◐ waits on you, ✓ done, ● anything else.
+        let glyph = if status.starts_with("DECIDE") {
+            "◐"
+        } else if status.starts_with("REVIEW COMPLETE") {
+            "✓"
+        } else {
+            "●"
+        };
         let (word, rest) = match status.split_once(':') {
-            Some((word, rest)) => (format!("● {word}"), format!(":{rest}")),
-            None => (format!("● {status}"), String::new()),
+            Some((word, rest)) => (format!("{glyph} {word}"), format!(":{rest}")),
+            None => (format!("{glyph} {status}"), String::new()),
         };
         let mut count_spans = Vec::new();
         for (index, (text, color)) in counts.unwrap_or_default().into_iter().enumerate() {
@@ -634,17 +695,22 @@ impl DesignWorkflow {
         // Line 3 keeps warnings; messages never push them off. Line 4 is the
         // latest message, or a second warning when there is none.
         let warnings = self.warnings();
-        let mut message: Option<(String, bool)> = if !self.notice.is_empty() {
-            Some((self.notice.clone(), self.notice_error))
+        let mut message: Option<(String, Tone)> = if !self.notice.is_empty() {
+            let tone = if self.notice_error {
+                Tone::Warn
+            } else {
+                Tone::Info
+            };
+            Some((self.notice.clone(), tone))
         } else if self.new_findings > 0 && self.page == Page::Main {
             Some((
                 format!("{} new finding(s) arrived.", self.new_findings),
-                false,
+                Tone::Info,
             ))
         } else {
             None
         };
-        let mut rows: Vec<(String, bool)> = Vec::new();
+        let mut rows: Vec<(String, Tone)> = Vec::new();
         let mut rest = warnings.into_iter();
         if let Some(first) = rest.next() {
             rows.push(first);
@@ -663,17 +729,19 @@ impl DesignWorkflow {
                 }
             }
         }
-        for (text, warning) in rows {
-            lines.push(Line::from(vec![
-                Span::styled(
-                    if warning { "▲ " } else { "• " },
-                    Style::new().fg(if warning { theme.red } else { theme.green }),
-                ),
-                Span::styled(
-                    text,
-                    Style::new().fg(if warning { theme.red } else { theme.text }),
-                ),
-            ]));
+        for (text, tone) in rows {
+            let (lead, mark, color) = match tone {
+                Tone::Warn => ("▲ ", theme.red, theme.red),
+                Tone::Muted => ("○ ", theme.yellow, theme.subtle),
+                Tone::Info => ("• ", theme.green, theme.text),
+            };
+            lines.push(Line::from(clip(
+                vec![
+                    Span::styled(lead, Style::new().fg(mark)),
+                    Span::styled(text, Style::new().fg(color)),
+                ],
+                usize::from(area.width),
+            )));
         }
         frame.render_widget(Paragraph::new(lines), area);
     }
@@ -718,17 +786,31 @@ impl DesignWorkflow {
             );
             return;
         }
+        let text = |label: &str, hit: &Option<Hit>| match hit {
+            Some(_) => format!("{} ", chip(label)),
+            None => format!(" {label} "),
+        };
+        let total: usize = chips
+            .iter()
+            .map(|(label, hit)| Span::raw(text(label, hit)).width())
+            .sum();
+        let mut chips = chips;
+        // Too wide: the "Selected job:"/"Workflow:" captions go before any key.
+        if total > usize::from(area.width) {
+            chips.retain(|(label, hit)| hit.is_some() || !label.ends_with(':'));
+        }
         let mut spans = Vec::new();
+        let mut keys = 0;
         let mut x = area.x;
         for (label, hit) in chips {
-            let text = match &hit {
-                Some(_) => format!("{} ", chip(&label)),
-                None => format!(" {label} "),
-            };
+            let text = text(&label, &hit);
             let width = Span::raw(text.as_str()).width() as u16;
+            // Whole labels only: the first one that does not fit ends the line.
+            if x.saturating_add(width) > area.right() {
+                break;
+            }
             if let Some(hit) = hit.clone() {
-                let visible = width.min(area.right().saturating_sub(x));
-                self.target(Rect::new(x, area.y, visible, 1), hit);
+                self.target(Rect::new(x, area.y, width, 1), hit);
             }
             x = x.saturating_add(width);
             let style = if hit.is_none() {
@@ -741,7 +823,12 @@ impl DesignWorkflow {
                 Style::new().fg(theme.blue)
             };
             spans.push(Span::styled(text, style));
+            if hit.is_some() {
+                keys = spans.len();
+            }
         }
+        // No caption or separator dangles after the last key shown.
+        spans.truncate(keys);
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }
     /// The workflow steps, shown at the bottom of every view.
@@ -767,6 +854,15 @@ impl DesignWorkflow {
             Page::Tasks => Self::labelled("Selected task:", buttons),
             _ => buttons,
         }
+    }
+    /// The selected item's actions, a separator only when there are any, then the steps.
+    pub(super) fn bar_chips(&self) -> Vec<(String, Option<Hit>)> {
+        let mut chips = self.page_chips();
+        if !chips.is_empty() {
+            chips.push(("│".into(), None));
+        }
+        chips.extend(self.step_chips());
+        chips
     }
     fn labelled(label: &str, chips: Vec<(String, Option<Hit>)>) -> Vec<(String, Option<Hit>)> {
         if chips.is_empty() {
@@ -1191,10 +1287,9 @@ impl DesignWorkflow {
                 .count()
         });
         let title = format!(
-            "Findings · [f] {} {}/{total}{}",
+            "Findings · [f] {} {}/{total}",
             self.filter.label(),
             self.visible().len(),
-            if focused { " · ACTIVE" } else { "" },
         );
         let block = theme.block(title, focused);
         let inner = block.inner(area);
@@ -1238,20 +1333,34 @@ impl DesignWorkflow {
             } else {
                 " "
             };
-            let row = vec![
+            // The severity word goes first when the list is narrow; the glyph stays.
+            let severity = if inner.width >= 40 {
+                format!(
+                    "{} {:<7} ",
+                    severity_glyph(finding.severity),
+                    finding.severity.label().to_lowercase()
+                )
+            } else {
+                format!("{} ", severity_glyph(finding.severity))
+            };
+            let mut row = vec![
                 Span::styled(
                     if selected { "▶ " } else { "  " },
                     Style::new().fg(theme.blue),
                 ),
                 Span::styled(format!("{:<5} ", finding.id), Style::new().fg(theme.subtle)),
-                Span::styled(
-                    format!("{:<7} ", finding.severity.label()),
-                    severity_style(finding.severity, theme),
-                ),
+                Span::styled(severity, severity_style(finding.severity, theme)),
                 decision_span(finding.decision, theme),
                 Span::styled(format!("{include} "), Style::new().fg(theme.green)),
-                Span::styled(finding.title.clone(), Style::new().fg(theme.text)),
             ];
+            let used: usize = row.iter().map(Span::width).sum();
+            row.push(Span::styled(
+                cut_end(
+                    &finding.title,
+                    usize::from(inner.width).saturating_sub(used),
+                ),
+                Style::new().fg(theme.text),
+            ));
             lines.push(if selected && focused {
                 // The cursor row is inverted as a whole; the ▶ marker carries focus in text.
                 Line::from(
@@ -1277,11 +1386,10 @@ impl DesignWorkflow {
         };
         let in_detail = self.focus != Stop::List;
         let title = format!(
-            "{} · {} · {}{}",
+            "{} · {} · {}",
             finding.id,
             finding.severity.label(),
             finding.decision.label(),
-            if in_detail { " · ACTIVE" } else { "" },
         );
         let block = theme.block(title, in_detail);
         let inner = block.inner(area);
@@ -2343,9 +2451,6 @@ impl DesignWorkflow {
                 .block(theme.block("Job detail", false)),
             detail,
         );
-        let mut chips = self.page_chips();
-        chips.push(("│".into(), None));
-        chips.extend(self.step_chips());
-        self.draw_chips(frame, bar, chips, theme);
+        self.draw_chips(frame, bar, self.bar_chips(), theme);
     }
 }

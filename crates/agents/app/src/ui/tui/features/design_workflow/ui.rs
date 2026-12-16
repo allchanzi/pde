@@ -243,6 +243,8 @@ pub(crate) struct DesignWorkflow {
     pub wide: bool,
     pub too_small: bool,
     pub vim: bool,
+    /// Plain footer style: Shift+W instead of ⇧W.
+    pub plain: bool,
     /// An assistant session is running: Implement pastes into it.
     pub assistant: bool,
     seen_findings: usize,
@@ -322,6 +324,7 @@ impl DesignWorkflow {
             wide: true,
             too_small: false,
             vim: false,
+            plain: false,
             assistant: false,
             seen_findings: seen,
             new_findings: 0,
@@ -1011,7 +1014,7 @@ impl DesignWorkflow {
             }
             KeyCode::Char('g') | KeyCode::Home => self.start_cursor = 0,
             KeyCode::Char('G') | KeyCode::End => self.start_cursor = rows - 1,
-            KeyCode::Char('r') => {
+            _ if ctrl(&key, 'r') => {
                 self.load_fixes();
                 self.say(format!("Fix inbox: {} waiting.", self.fixes.len()));
             }
@@ -1584,17 +1587,26 @@ impl DesignWorkflow {
     }
     /// The workflow steps of the bottom bar, with their labels.
     pub fn bar(&self) -> Vec<(String, Command)> {
+        let w = self.shift('W');
         let write = match self.author_label() {
-            "Questions" => "[W] Answer questions",
-            "Draft" => "[W]rite draft",
-            _ => "[W]rite revision",
+            "Questions" => format!("[{w}] Answer questions"),
+            "Draft" => format!("[{w}]rite draft"),
+            _ => format!("[{w}]rite revision"),
         };
         vec![
-            (write.into(), Command::Write),
-            ("[R]eview".into(), Command::Review),
-            ("[A]pprove".into(), Command::Approve),
-            ("[I]mplement".into(), Command::Implement),
+            (write, Command::Write),
+            (format!("[{}]eview", self.shift('R')), Command::Review),
+            (format!("[{}]pprove", self.shift('A')), Command::Approve),
+            (format!("[{}]mplement", self.shift('I')), Command::Implement),
         ]
+    }
+    /// A Shift letter as shown in bars and hints.
+    pub fn shift(&self, letter: char) -> String {
+        if self.plain {
+            format!("Shift+{letter}")
+        } else {
+            format!("⇧{letter}")
+        }
     }
     pub fn command(&mut self, command: Command) {
         if self.workflow().is_none() {
@@ -1705,7 +1717,7 @@ impl DesignWorkflow {
             }
             KeyCode::Char('s') if plain => self.job_action(0),
             KeyCode::Char('t') if plain => self.job_action(1),
-            KeyCode::Char('w') if plain => self.job_action(2),
+            KeyCode::Char('e') if plain => self.job_action(2),
             KeyCode::Char('i') if plain => self.job_action(3),
             KeyCode::Char('o') if plain => self.job_action(4),
             _ => {}
@@ -1716,7 +1728,7 @@ impl DesignWorkflow {
         self.input_view = !self.input_view;
         self.doc_scroll = 0;
     }
-    /// Jobs actions: 0 stop, 1 retry, 2 write the latest revision, 3 input.
+    /// Jobs actions: 0 stop, 1 retry, 2 export the latest revision, 3 input.
     /// Continue a finished author job's conversation; reviewers keep none.
     fn job_chat(&mut self, row: Option<JobRow>) {
         let job = match (&row, self.workflow()) {
@@ -1844,7 +1856,7 @@ impl DesignWorkflow {
             Page::Jobs => vec![
                 "[s]top".into(),
                 "re[t]ry missing checks".into(),
-                "[w]rite revision to document".into(),
+                "[e]xport to file".into(),
                 if self.input_view {
                     "[i]nput: on".into()
                 } else {
@@ -1950,62 +1962,160 @@ impl DesignWorkflow {
         }
     }
 
-    /// The status-line hint for the current context; keys are in brackets.
-    pub fn hints(&self) -> String {
+    /// Status-line hints, most important first: the view's own keys, then the
+    /// workflow steps, then global ones. The footer drops from the end.
+    pub fn hints(&self) -> Vec<String> {
+        let parts = |items: &[&str]| -> Vec<String> { items.iter().map(|&i| i.into()).collect() };
         if self.text_entry() {
-            return "[Esc] Finish editing (text is kept)  [Ctrl+s] Save on forms".into();
+            return parts(&[
+                "[Esc] Finish editing (text is kept)",
+                "[Ctrl+s] Save on forms",
+            ]);
         }
         if self.confirm.is_some() {
-            return "[y/Enter] Confirm  [n/Esc] Cancel".into();
+            return parts(&["[y/Enter] Confirm", "[n/Esc] Cancel"]);
         }
-        match self.page {
-            Page::Start if self.start_cursor >= self.start_options().len() => {
-                "[j/k] Select  [Enter] Brief from fix  [d] Dismiss fix  [r] Reload inbox  [Esc] Close".into()
-            }
-            Page::Start => "[j/k] Select  [Enter] Choose  [r] Reload inbox  [?] Help  [Esc] Close".into(),
+        let mut hints = match self.page {
+            Page::Start if self.start_cursor >= self.start_options().len() => parts(&[
+                "[j/k] Select",
+                "[Enter] Brief from fix",
+                "[d] Dismiss fix",
+                "[Ctrl+r] Reload inbox",
+            ]),
+            Page::Start => parts(&["[j/k] Select", "[Enter] Choose", "[Ctrl+r] Reload inbox"]),
             Page::Brief | Page::Import | Page::Questions | Page::Feedback | Page::Stack => {
                 let primary = self.form.buttons.first().copied().unwrap_or("Save");
                 if self.form.button().is_some() {
-                    format!("[Enter] Activate  [h/l] Button  [Ctrl+s] {primary}  [Esc] Back")
+                    vec![
+                        "[Enter] Activate".into(),
+                        "[h/l] Button".into(),
+                        format!("[Ctrl+s] {primary}"),
+                    ]
                 } else {
-                    format!("[Enter/i] Edit  [j/k] Field  [Ctrl+s] {primary}  [Esc] Back (input kept)")
+                    vec![
+                        "[Enter/i] Edit".into(),
+                        "[j/k] Field".into(),
+                        format!("[Ctrl+s] {primary}"),
+                    ]
                 }
             }
-            Page::Main => match self.focus {
-                Stop::List => {
-                    "[j/k] Move  [Enter] Open  [a/r/d/u] Decide  [c] Comment  [f] Filter  [1-6] View  [?] Help  [Esc] Close".into()
-                }
-                _ => "[j/k] Scroll  [h/Esc] List  [a/r/d/u] Decide  [c] Comment  [x] Include  [e] Resolution".into(),
-            },
-            Page::Jobs => "[j/k] Job  [s]top  re[t]ry  [w]rite  [1-6] View  [Esc] Findings".into(),
-            Page::Tasks => {
-                "[j/k] Task  [p]lan  [r]un  [s]top  [m]erge  [d]iscard  [1-6] View  [Esc] Findings".into()
-            }
-            Page::Document => "[j/k] Scroll  [</>] Revision  [1-6] View  [Esc] Findings".into(),
-            Page::BriefView => "[j/k] Scroll  [1-6] View  [Esc] Findings".into(),
-            Page::Team => "[j/k] Role  [h/l] Template  [Space] Job on/off  [1-6] View  [Esc] Findings".into(),
-            Page::Approve => "[Enter] Approve  [r] Accept risks  [u] Undecided  [Esc] Cancel".into(),
-            Page::ReviewConfirm | Page::Implement => {
-                "[Enter] Confirm  [j/k] Scroll  [Esc] Cancel".into()
-            }
+            Page::Main if self.focus == Stop::List => parts(&[
+                "[j/k] Move",
+                "[a/r/d/u] Decide",
+                "[c] Comment",
+                "[f] Filter",
+                "[Enter] Open",
+            ]),
+            Page::Main => parts(&[
+                "[j/k] Scroll",
+                "[a/r/d/u] Decide",
+                "[c] Comment",
+                "[x] Include",
+                "[e] Resolution",
+            ]),
+            Page::Jobs => parts(&["[j/k] Job", "[s]top", "re[t]ry", "[e]xport to file"]),
+            Page::Tasks => vec![
+                "[j/k] Task".into(),
+                "[p]lan".into(),
+                "e[x]ecute".into(),
+                "[s]top".into(),
+                "[m]erge".into(),
+                format!("[{}]iscard", self.shift('D')),
+            ],
+            Page::Document => parts(&["[j/k] Scroll", "[</>] Revision"]),
+            Page::BriefView => parts(&["[j/k] Scroll"]),
+            Page::Team => parts(&["[j/k] Role", "[h/l] Template", "[Space] Job on/off"]),
+            Page::Approve => parts(&["[Enter] Approve", "[r] Accept risks", "[u] Undecided"]),
+            Page::ReviewConfirm | Page::Implement => parts(&["[Enter] Confirm", "[j/k] Scroll"]),
+        };
+        let view = Self::is_view(self.page);
+        if view {
+            let steps: Vec<_> = ['W', 'R', 'A', 'I'].map(|l| self.shift(l)).into();
+            hints.push(format!("[{}] Steps", steps.join(" ")));
         }
+        hints.push(
+            match self.page {
+                Page::Main if self.focus != Stop::List => "[h/Esc] List",
+                Page::Start | Page::Main => "[Esc] Close",
+                _ if view => "[Esc] Findings",
+                Page::Brief | Page::Import | Page::Questions | Page::Feedback | Page::Stack => {
+                    "[Esc] Back"
+                }
+                _ => "[Esc] Cancel",
+            }
+            .into(),
+        );
+        hints.push("[?] Help".into());
+        if view {
+            hints.push("[1-6] View".into());
+        }
+        hints
     }
+    /// The current view's keys as a table, then the full reference by topic.
     pub fn help(&self) -> Vec<String> {
-        vec![
-            "Design workflow: brief or existing document → draft → three independent reviews → decisions → revision → explicit approval → implementation handoff.".into(),
-            "Views (tabs): 1 Findings, 2 Document, 3 Brief, 4 Jobs, 5 Tasks; [ and ] cycle them. Digits only switch views, they never start a job.".into(),
-            "Workflow steps, in every view: W write (draft, answer the author's questions, or revise with your feedback), R review, A approve, I implement. Steps that use your provider allowance or change files ask first.".into(),
-            "Findings: j/k move, g/G first/last, Enter or l opens the detail, h or Esc returns to the list, Tab switches list and detail. a accept, r reject (type the reason, Esc saves it), d defer, u undecide; after a first decision the cursor moves to the next undecided finding. c comments, x includes or excludes the finding from the next author feedback, e cycles the resolution of an accepted finding, f filters, < and > switch the reviewed revision, b shows the brief.".into(),
-            "Text fields: Enter or i starts editing on forms, c and r start it on findings; every letter, ? and / is text; Esc finishes editing and keeps the text; Ctrl+s runs a form's main button. Esc on a form returns and keeps an unsaved brief; its Cancel button discards it.".into(),
-            "Decisions are saved immediately and are reversible (u). They never edit the document. Resolution is separate.".into(),
-            "Review and author jobs use your Codex allowance. They only start after an explicit confirmation or Submit/Continue. Jobs (4): s stops the selected job, t retries the checks that did not succeed, w writes the latest revision to the working document; each asks first where it matters.".into(),
-            "Approval is blocked until every major/blocker finding on that revision is decided, and accepted ones are Resolved or recorded as accepted risks. Approve records the exact revision and content digest; changing the document afterwards shows that the approval no longer applies.".into(),
-            "Implement (I) starts the realization of the approved plan: it shows the exact prompt, then pastes it into the running assistant session without sending it, so you read it and press Enter there. Without an assistant it copies the prompt to the clipboard. The handoff is recorded with the approved revision.".into(),
-            "Test stack (T) is the QA step: it saves the compose file and service=branch|tag|commit versions, then Start stack builds the services this branch touched (Pants dependents) from the checkout, pulls the others, and runs docker compose up -d with an override kept in the workflow store; lazydocker shows the containers.".into(),
-            "Ship to tasks (in W) goes from a review straight to implementation: it appends the included accepted findings to the document as \"## Review notes\", saves that as a new revision, approves it and starts the task planner.".into(),
-            "Tasks (5) splits the approved plan instead: p plans the tasks, r runs the selected one (or tries again), s stops it, m merges it, d deletes its worktree. Each task's agent works in its own git worktree and branch, started from your current commit; uncommitted changes are not included. Factory then runs the task's checks shown in its detail, unsandboxed, gives a failure back to the agent once, and commits what passed. Your checkout changes only when you merge, and only to a commit that was verified on top of your current branch.".into(),
-            "Esc goes back: editing → detail → list → close. q closes from any view; ? shows this help. Closing the workflow leaves jobs running.".into(),
-        ]
+        let mut lines = vec!["◆ KEYS IN THIS VIEW".to_owned()];
+        lines.extend(
+            self.hints()
+                .into_iter()
+                .map(|hint| match hint.split_once("] ") {
+                    Some((keys, label)) => format!("  {:<16} {label}", format!("{keys}]")),
+                    None => format!("  {hint}"),
+                }),
+        );
+        let sections = [
+            (
+                "◆ OVERVIEW",
+                "Design workflow: brief or existing document → draft → three independent reviews → decisions → revision → explicit approval → implementation handoff. Views (tabs): 1 Findings, 2 Document, 3 Brief, 4 Jobs, 5 Tasks, 6 Team; [ and ] cycle them. Digits only switch views, they never start a job.",
+            ),
+            (
+                "◆ WORKFLOW STEPS",
+                "Shift letters, in every view: ⇧W write (draft, answer the author's questions, or revise with your feedback), ⇧R review, ⇧A approve, ⇧I implement. Steps that use your provider allowance or change files ask first.",
+            ),
+            (
+                "◆ FINDINGS",
+                "j/k move, g/G first/last, Enter or l opens the detail, h or Esc returns to the list, Tab switches list and detail. a accept, r reject (type the reason, Esc saves it), d defer, u undecide; after a first decision the cursor moves to the next undecided finding. c comments, x includes or excludes the finding from the next author feedback, e cycles the resolution of an accepted finding, f filters, < and > switch the reviewed revision, b shows the brief. Severity: ◆ blocker, ▲ major, △ minor, · note. Decision: ? open, ✓ accepted, ✗ rejected, ⧗ deferred.",
+            ),
+            (
+                "◆ TEXT FIELDS",
+                "Enter or i starts editing on forms, c and r start it on findings; every letter, ? and / is text; Esc finishes editing and keeps the text; Ctrl+s runs a form's main button. Esc on a form returns and keeps an unsaved brief; its Cancel button discards it.",
+            ),
+            (
+                "◆ DECISIONS",
+                "Decisions are saved immediately and are reversible (u). They never edit the document. Resolution is separate.",
+            ),
+            (
+                "◆ JOBS",
+                "Review and author jobs use your Codex allowance. They only start after an explicit confirmation or Submit/Continue. Jobs (4): s stops the selected job, t retries the checks that did not succeed, e exports the latest revision to the working document file; each asks first where it matters.",
+            ),
+            (
+                "◆ APPROVE",
+                "Approval is blocked until every major/blocker finding on that revision is decided, and accepted ones are Resolved or recorded as accepted risks. Approve records the exact revision and content digest; changing the document afterwards shows that the approval no longer applies.",
+            ),
+            (
+                "◆ IMPLEMENT",
+                "Implement (⇧I) starts the realization of the approved plan: it shows the exact prompt, then pastes it into the running assistant session without sending it, so you read it and press Enter there. Without an assistant it copies the prompt to the clipboard. The handoff is recorded with the approved revision.",
+            ),
+            (
+                "◆ TEST STACK",
+                "Test stack (⇧T) is the QA step: it saves the compose file and service=branch|tag|commit versions, then Start stack builds the services this branch touched (Pants dependents) from the checkout, pulls the others, and runs docker compose up -d with an override kept in the workflow store; lazydocker shows the containers.",
+            ),
+            (
+                "◆ SHIP",
+                "Ship to tasks (in ⇧W) goes from a review straight to implementation: it appends the included accepted findings to the document as \"## Review notes\", saves that as a new revision, approves it and starts the task planner.",
+            ),
+            (
+                "◆ TASKS",
+                "Tasks (5) splits the approved plan instead: p plans the tasks, x executes the selected one (or tries again), s stops it, m merges it, ⇧D discards its worktree and branch after a confirmation that names the task. Each task's agent works in its own git worktree and branch, started from your current commit; uncommitted changes are not included. Factory then runs the task's checks shown in its detail, unsandboxed, gives a failure back to the agent once, and commits what passed. Your checkout changes only when you merge, and only to a commit that was verified on top of your current branch.",
+            ),
+            (
+                "◆ NAVIGATION",
+                "Esc goes back: editing → detail → list → close. q closes from any view; ? shows this help. Closing the workflow leaves jobs running. Start screen: Ctrl+r reloads the fix inbox.",
+            ),
+        ];
+        for (heading, text) in sections {
+            lines.extend([String::new(), heading.into(), text.into()]);
+        }
+        lines
     }
 }
 
