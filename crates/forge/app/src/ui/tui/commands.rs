@@ -1,6 +1,7 @@
 //! The single declaration of actions. Dispatch, help, which-key, the palette
 //! and the footer are all generated from `DEFS`, so a hint never names a key
 //! that does something else.
+use tuikit::Binding;
 use whichkey::{Entry, Keymap, WhichKey};
 
 use forge_core::shared::doc::WorkView;
@@ -52,8 +53,15 @@ pub struct Def {
     pub synonyms: &'static str,
     /// Direct key in NORMAL, for help and footer.
     pub key: Option<&'static str>,
-    /// Footer hint, e.g. `[r]efresh`.
+    /// Footer label, lowercase; `tuikit` brackets the key: `[r]efresh`.
     pub hint: Option<&'static str>,
+}
+
+impl Def {
+    /// The footer hint of a direct key.
+    pub fn binding(&self, priority: u8) -> Option<Binding> {
+        Some(Binding::new(self.key?, self.hint?).priority(priority))
+    }
 }
 
 const fn def(
@@ -82,91 +90,86 @@ pub const DEFS: &[Def] = &[
         "Mark/unmark issue",
         "select toggle checkbox task AI agent",
         Some("x"),
-        Some("[x] Mark"),
+        Some("mark"),
     ),
     def(
         Command::CopyIssues,
         "Copy marked issues for AI agent",
         "yank clipboard selected tasks prompt",
         Some("Y"),
-        Some("[Y] Copy marked"),
+        Some("copy marked"),
     ),
     def(
         Command::SendIssues,
         "Send marked issues to factory",
         "fix bug queue temporal inbox agent",
         Some("S"),
-        Some("[S] Send to factory"),
+        Some("send to factory"),
     ),
     def(
         Command::ClearIssueMarks,
         "Clear issue marks",
         "unselect reset selection",
         Some("X"),
-        Some("[X] Clear"),
+        Some("clear marks"),
     ),
     def(
         Command::Diff,
         "Diff",
         "PR MR changes files",
         Some("d"),
-        Some("[d]iff"),
+        Some("diff"),
     ),
     def(
         Command::Named("Comment"),
         "Comment",
         "note reply discussion",
         Some("c"),
-        Some("[c]omment"),
+        Some("comment"),
     ),
     def(
         Command::Named("Merge"),
         "Merge",
         "PR MR land",
-        Some("m"),
-        Some("[m]erge"),
+        // Shifted: a slip next to `n` (next match) must not open a merge.
+        Some("M"),
+        Some("merge"),
     ),
     def(
         Command::Named("Pull image"),
         "Pull image",
         "docker podman container registry image",
         Some("p"),
-        Some("[p]ull image"),
+        Some("pull image"),
     ),
-    def(
-        Command::Create,
-        "Add",
-        "new create",
-        Some("a"),
-        Some("[a]dd"),
-    ),
+    def(Command::Create, "Add", "new create", Some("a"), Some("add")),
     def(
         Command::Edit,
         "Edit",
         "update change settings",
         Some("e"),
-        Some("[e]dit"),
+        Some("edit"),
     ),
     def(
         Command::Refresh,
         "Refresh",
         "reload update",
         Some("r"),
-        Some("[r]efresh"),
+        Some("refresh"),
     ),
     def(
         Command::OpenWeb,
         "Open web",
         "browser url link",
         Some("o"),
-        Some("[o]pen web"),
+        Some("open web"),
     ),
     def(
         Command::YankUrl,
         "Yank URL",
         "copy url link clipboard",
         Some("y"),
-        Some("[y]ank URL"),
+        Some("yank URL"),
     ),
     def(Command::Find, "Find", "search", Some("/"), None),
     def(
@@ -188,7 +191,7 @@ pub const DEFS: &[Def] = &[
         "Edit filters",
         "filter state author scope dataset",
         Some("F"),
-        Some("[F] Filters"),
+        Some("filters"),
     ),
     def(
         Command::ClearFilters,
@@ -340,7 +343,7 @@ pub const DEFS: &[Def] = &[
         "Help",
         "keys shortcuts",
         Some("?"),
-        Some("[?] Help"),
+        Some("help"),
     ),
     def(Command::Quit, "Close / quit", "exit", Some("q"), None),
 ];
@@ -373,7 +376,8 @@ pub fn which_key() -> WhichKey<Command> {
                 Entry::action('i', "Issue", Command::NewIssue),
             ],
         ),
-        Entry::action('a', "Activity", Command::Activity),
+        // `a` alone is Add; Activity keeps its letter on Shift.
+        Entry::action('A', "Activity", Command::Activity),
         Entry::action(',', "Settings", Command::Settings),
         Entry::action('y', "Yank URL", Command::YankUrl),
         Entry::action('?', "Help", Command::Help).also('h'),
@@ -417,7 +421,8 @@ mod tests {
         assert_eq!(for_key('r'), Some(Command::Refresh));
         assert_eq!(for_key('n'), None);
         assert_eq!(for_key('d'), Some(Command::Diff));
-        assert_eq!(for_key('m'), Some(Command::Named("Merge")));
+        assert_eq!(for_key('m'), None, "merge is never on bare m");
+        assert_eq!(for_key('M'), Some(Command::Named("Merge")));
         assert_eq!(for_key('q'), Some(Command::Quit));
     }
 
@@ -432,6 +437,16 @@ mod tests {
         assert_eq!(WorkView::Registry.cycle(true), WorkView::Requests);
         assert_eq!(WorkView::Requests.cycle(false), WorkView::Registry);
         assert_eq!(WorkView::Overview.cycle(true), WorkView::Requests);
+    }
+
+    #[test]
+    fn a_is_add_and_activity_is_space_shift_a() {
+        assert_eq!(for_key('a'), Some(Command::Create));
+        let mut wk = which_key();
+        wk.open();
+        assert_eq!(wk.press('A'), whichkey::Outcome::Action(Command::Activity));
+        wk.open();
+        assert_ne!(wk.press('a'), whichkey::Outcome::Action(Command::Activity));
     }
 
     #[test]

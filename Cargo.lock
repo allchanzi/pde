@@ -827,6 +827,7 @@ dependencies = [
  "crossterm",
  "fixes",
  "forge-core",
+ "panels",
  "ratatui",
  "rustline",
  "serde",

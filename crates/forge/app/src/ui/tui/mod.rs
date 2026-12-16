@@ -172,7 +172,7 @@ impl Workspace {
     }
 }
 
-/// One local operation for `Space a`.
+/// One local operation for `Space A`.
 pub struct ActivityEntry {
     /// Non-zero for operations started from a form.
     pub id: u64,
@@ -233,7 +233,8 @@ pub struct App {
     pub overlays: Vec<Overlay>,
     pub which_key: whichkey::WhichKey<commands::Command>,
     nav: tuikit::NavKeys,
-    pub message: Option<(String, Tone)>,
+    /// Status-line message; errors stay until a key acknowledges them.
+    pub message: Option<tuikit::Message>,
     pub activity: Vec<ActivityEntry>,
     jobs: Jobs,
     /// Escape sequences (OSC 52) to write before the next frame.
@@ -362,7 +363,13 @@ impl App {
     }
 
     pub fn say(&mut self, text: impl Into<String>, tone: Tone) {
-        self.message = Some((text.into(), tone));
+        let status = match tone {
+            Tone::Good | Tone::Added => tuikit::Status::Done,
+            Tone::Bad | Tone::Removed => tuikit::Status::Error,
+            Tone::Warn => tuikit::Status::Warning,
+            _ => tuikit::Status::Idle,
+        };
+        self.message = Some(tuikit::Message::new(status, text));
     }
 
     fn save_store(&mut self) {
@@ -769,6 +776,7 @@ impl App {
             return;
         }
         let summary = state.filters.summary();
+        let mut gone_text = None;
         match result {
             Ok(page) if append => state.list.append(page),
             Ok(page) => {
@@ -778,13 +786,17 @@ impl App {
                     } else {
                         summary
                     };
-                    self.message = Some((format!("{gone} no longer matches {why}"), Tone::Muted));
+                    gone_text = Some(format!("{gone} no longer matches {why}"));
                 }
             }
             Err(error) if append => state.list.more = More::Failed(error),
             Err(error) => state.list.load = Load::Failed(error),
         }
-        if ws.view == view {
+        let current = ws.view == view;
+        if let Some(text) = gone_text {
+            self.say(text, Tone::Muted);
+        }
+        if current {
             self.schedule_preview();
         }
     }
@@ -1063,7 +1075,7 @@ impl App {
                 }
                 frame.replace(detail);
             }
-            Err(error) => self.message = Some((format!("Refresh failed: {error}"), Tone::Bad)),
+            Err(error) => self.say(format!("Refresh failed: {error}"), Tone::Bad),
         }
     }
 
@@ -1133,6 +1145,7 @@ impl App {
 
     /// Called every loop iteration: background results, preview and live refresh.
     pub fn tick(&mut self) {
+        self.message.take_if(|m| m.expired(Instant::now()));
         while let Some(done) = self.jobs.try_recv() {
             self.finish(done);
         }

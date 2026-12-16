@@ -5,12 +5,12 @@ use tuikit::ScrollPopup;
 use super::commands::Command;
 use crate::ui::tui::filter_form::FilterForm;
 use crate::ui::tui::input::LineInput;
-use forge_core::shared::doc::{TextLine, WorkView};
+use forge_core::shared::doc::WorkView;
 
 pub enum Overlay {
     Text {
         title: String,
-        lines: Vec<TextLine>,
+        lines: Vec<ratatui::text::Line<'static>>,
         popup: ScrollPopup,
     },
     Palette(Palette),
@@ -21,10 +21,8 @@ pub enum Overlay {
     Activity(ActivityView),
     /// A write action's form or confirmation.
     Action(Box<ActionView>),
-    /// Quit while operations still run: `[Keep open]` is the default.
-    Quit {
-        focus: usize,
-    },
+    /// Quit while operations still run: Cancel (keep open) is the default.
+    Quit(tuikit::Confirm),
 }
 
 pub struct ActionView {

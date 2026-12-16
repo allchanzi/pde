@@ -145,7 +145,7 @@ fn workflow_runs(repo: &RepoRef, id: &str, name: &str) -> Result<Detail, CliErro
     let rows: Vec<Row> = items.iter().map(|item| run_row(repo, item)).collect();
     let header = vec![TextLine::tone(
         format!(
-            "Last {} runs of {name} · manual dispatch is planned for M1",
+            "Last {} runs of {name} · Space Space → Run pipeline dispatches it",
             rows.len()
         ),
         Tone::Muted,
@@ -204,7 +204,7 @@ pub fn run_detail(repo: &RepoRef, id: &str) -> Result<Detail, CliError> {
     let mut footer = Vec::new();
     if !artifacts.is_empty() {
         footer.push(TextLine::tone(
-            "Artifacts (download is planned for M1):",
+            "Artifacts (Space Space → Download artifact):",
             Tone::Heading,
         ));
         for a in &artifacts {
@@ -244,7 +244,7 @@ fn job_row(repo: &RepoRef, job: &Value) -> Row {
         time::parse(cli::s(job, "startedAt")),
         time::parse(cli::s(job, "completedAt")),
     ) {
-        (Some(a), Some(b)) if b >= a => format!("{}s", b - a),
+        (Some(a), Some(b)) if b >= a => time::duration(b - a),
         _ => String::new(),
     };
     let steps: Vec<(String, String)> = job

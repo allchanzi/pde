@@ -4,7 +4,7 @@ use ratatui::Frame as TermFrame;
 use ratatui::layout::{Constraint, Layout as Split, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use rustline::{Rustline, Segment, Separators};
 
 use super::detail::Frame;
@@ -13,15 +13,13 @@ use super::overlay::Overlay;
 use super::{App, Layout, Panel, Workspace};
 use crate::ui::tui::list::{ListState, Load, More};
 use crate::ui::tui::search::Search;
-use crate::ui::tui::text::{fit, middle, pad, skip_cells, width};
-use crate::ui::tui::theme::{
-    self, BASE, BLUE, CYAN, GREEN, LAVENDER, MAUVE, OVERLAY0, PEACH, RED, SURFACE0, SURFACE1, TEXT,
-    YELLOW,
-};
+use crate::ui::tui::text::{fit, pad, shorten_path, skip_cells, width};
+use crate::ui::tui::theme;
 use forge_core::shared::doc::{Cell, Row, RowData, TextLine, Tone, Width, WorkView};
 use forge_core::shared::form::FieldKind;
 use forge_core::shared::identity::RepoRef;
 use forge_core::shared::time;
+use tuikit::{Role, Status};
 
 pub fn draw(frame: &mut TermFrame<'_>, app: &mut App) {
     app.text_area.set(Rect::default());
@@ -53,9 +51,12 @@ pub fn draw(frame: &mut TermFrame<'_>, app: &mut App) {
         _ => single(frame, body, app),
     }
     draw_status(frame, status, app);
-    let line = app.hints().join("  ");
     frame.render_widget(
-        Paragraph::new(fit(&line, hints.width as usize)).style(theme::text()),
+        Paragraph::new(tuikit::hint_line(
+            &app.hints(),
+            hints.width as usize,
+            theme::get(),
+        )),
         hints,
     );
 
@@ -69,15 +70,7 @@ pub fn draw(frame: &mut TermFrame<'_>, app: &mut App) {
             area,
             2,
             "Space",
-            whichkey::Colors {
-                base: BASE,
-                border: BLUE,
-                title: LAVENDER,
-                key: PEACH,
-                group: MAUVE,
-                text: TEXT,
-                subtle: OVERLAY0,
-            },
+            whichkey::Colors::themed(theme::get()),
         );
     }
 }
@@ -153,7 +146,7 @@ fn single(frame: &mut TermFrame<'_>, body: Rect, app: &mut App) {
     let mut spans: Vec<Span> = Vec::new();
     for p in Panel::ALL {
         let style = if p == app.focus {
-            Style::new().fg(CYAN).add_modifier(Modifier::BOLD)
+            theme::heading()
         } else {
             theme::muted()
         };
@@ -218,10 +211,7 @@ fn draw_header(frame: &mut TermFrame<'_>, area: Rect, app: &App) {
         }
         None => "Choose a repository in [2] and press Enter".into(),
     };
-    let mut lines = vec![Line::styled(
-        fit(&first, w),
-        Style::new().fg(LAVENDER).add_modifier(Modifier::BOLD),
-    )];
+    let mut lines = vec![Line::styled(fit(&first, w), theme::heading())];
     if area.height > 1 {
         lines.push(Line::styled(fit(&second, w), theme::muted()));
     }
@@ -257,7 +247,7 @@ fn mode(app: &App) -> &'static str {
         Some(Overlay::Filter { form, .. }) => form.mode(),
         Some(Overlay::Activity(_)) => "ACTIVITY",
         Some(Overlay::Action(view)) => view.form.mode(),
-        Some(Overlay::Quit { .. }) => "CONFIRM",
+        Some(Overlay::Quit(_)) => "CONFIRM",
         None => {
             let editing = match app.focus {
                 Panel::Context => app.context.search.is_editing(),
@@ -336,27 +326,40 @@ fn search_text(app: &App) -> String {
 fn draw_status(frame: &mut TermFrame<'_>, area: Rect, app: &App) {
     let mode = mode(app);
     let mode_bg = match mode {
-        "NORMAL" => BLUE,
-        "SEARCH" | "BROWSE" => YELLOW,
-        "INSERT" => GREEN,
-        "FILTER" => PEACH,
-        _ => MAUVE,
+        "NORMAL" => Role::Primary,
+        "SEARCH" | "BROWSE" | "FILTER" => Role::Warning,
+        "INSERT" => Role::Success,
+        _ => Role::Accent,
     };
+    let (base, surface, text) = (
+        theme::color(Role::Base),
+        theme::color(Role::Surface),
+        theme::color(Role::Text),
+    );
     let mut bar = Rustline::new(
         rustline::Palette {
-            base: SURFACE0,
-            text: TEXT,
+            base: surface,
+            text,
         },
         Separators::from_env(),
     )
-    .left(Segment::new(mode, BASE, mode_bg).required().max_width(10));
+    .left(
+        Segment::new(mode, base, theme::color(mode_bg))
+            .required()
+            .max_width(10),
+    );
     bar = bar.left(
-        Segment::new(format!("focus {}", app.focus.number()), TEXT, SURFACE1).min_bar_width(50),
+        Segment::new(
+            format!("focus {}", app.focus.number()),
+            text,
+            theme::color(Role::Selection),
+        )
+        .min_bar_width(50),
     );
     let label = cursor_label(app);
     if !label.is_empty() {
         bar = bar.left(
-            Segment::new(label, TEXT, SURFACE0)
+            Segment::new(label, text, surface)
                 .max_width(36)
                 .min_width(6),
         );
@@ -369,35 +372,36 @@ fn draw_status(frame: &mut TermFrame<'_>, area: Rect, app: &App) {
         String::new()
     };
     let search = search_text(app);
+    let message = app.message.as_ref().map(|m| m.span(theme::get()));
     let center = if !prefix.is_empty() {
         prefix
-    } else if let Some((message, _)) = &app.message {
+    } else if let Some(message) = &message {
         if search.is_empty() {
-            message.clone()
+            message.content.to_string()
         } else {
-            format!("{search} · {message}")
+            format!("{search} · {}", message.content)
         }
     } else {
         search
     };
-    let message_tone = app.message.as_ref().map_or(Tone::Normal, |(_, t)| *t);
-    let center_color = match message_tone {
-        Tone::Bad => RED,
-        Tone::Warn => YELLOW,
-        Tone::Good => GREEN,
-        Tone::Muted => OVERLAY0,
-        _ => TEXT,
-    };
-    let (state, color) = state_word(app);
+    let center_color = message.and_then(|m| m.style.fg).unwrap_or(text);
+    let state = state_word(app);
     bar = bar
-        .right(Segment::new(state, BASE, color).required())
+        .right(
+            Segment::new(
+                format!("{} {}", state.glyph(theme::get().ascii), state.word()),
+                base,
+                theme::color(state.role()),
+            )
+            .required(),
+        )
         .center(center, center_color);
     bar.draw(frame, area);
 }
 
-fn state_word(app: &App) -> (String, ratatui::style::Color) {
+fn state_word(app: &App) -> Status {
     if app.detail.opening.is_some() || app.busy() > 0 {
-        return ("LOADING".into(), YELLOW);
+        return Status::Loading;
     }
     let failed = match app.focus {
         Panel::Repos => matches!(app.repos.load, Load::Failed(_)),
@@ -407,11 +411,7 @@ fn state_word(app: &App) -> (String, ratatui::style::Color) {
         Panel::Detail => app.detail.preview.error.is_some() && app.detail.stack.is_empty(),
         Panel::Context => false,
     };
-    if failed {
-        ("ERROR".into(), RED)
-    } else {
-        ("READY".into(), GREEN)
-    }
+    if failed { Status::Error } else { Status::Ready }
 }
 
 // ---- panels -------------------------------------------------------------------------
@@ -433,24 +433,20 @@ fn panel_title(app: &App, panel: Panel) -> String {
     }
 }
 
-fn block(app: &App, panel: Panel) -> Block<'static> {
+/// Focused panels are rounded and accented, idle ones plain and muted
+/// (`panels::frame`), so focus survives without colour.
+fn block(app: &App, panel: Panel, width: u16) -> Block<'static> {
     let focused = app.focus == panel;
-    let marker = if focused { "> " } else { "" };
-    let block = Block::new()
-        .borders(Borders::ALL)
-        .border_style(theme::border(focused));
     // `[3]` on one of its tabs names all of them; `[`/`]` cycle.
     if panel == Panel::Work
         && let Some(ws) = app.active.as_ref()
         && WorkView::TABS.contains(&ws.view)
     {
-        let mut spans = vec![Span::styled(
-            format!("{marker}[3] "),
-            theme::border(focused),
-        )];
+        let theme = theme::get();
+        let mut spans = Vec::new();
         for (i, tab) in WorkView::TABS.iter().enumerate() {
             if i > 0 {
-                spans.push(Span::styled(" | ", theme::muted()));
+                spans.push(Span::styled(" · ", theme::muted()));
             }
             let name = match tab {
                 WorkView::Requests => ws.repo.provider.requests_title(),
@@ -458,11 +454,10 @@ fn block(app: &App, panel: Panel) -> Block<'static> {
                 other => other.name(),
             };
             spans.push(if *tab == ws.view {
+                // The marker keeps the active tab visible without colour or underline.
                 Span::styled(
-                    name,
-                    Style::new()
-                        .fg(CYAN)
-                        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+                    format!("{}{name}", theme.glyph("▸", ">")),
+                    theme::role(Role::Accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
                 )
             } else {
                 Span::styled(name, theme::muted())
@@ -470,14 +465,16 @@ fn block(app: &App, panel: Panel) -> Block<'static> {
         }
         spans.push(Span::styled(
             format!(" - {} ", ws.repo.path),
-            theme::border(focused),
+            theme::muted(),
         ));
-        return block.title(Line::from(spans));
+        return panels::frame("[3]", focused, width, theme).title(Line::from(spans));
     }
-    block.title(Span::styled(
-        format!("{marker}[{}] {}", panel.number(), panel_title(app, panel)),
-        theme::border(focused),
-    ))
+    panels::frame(
+        &format!("[{}] {}", panel.number(), panel_title(app, panel)),
+        focused,
+        width,
+        theme::get(),
+    )
 }
 
 fn draw_title_line(frame: &mut TermFrame<'_>, area: Rect, app: &App, panel: Panel) {
@@ -518,7 +515,7 @@ fn draw_panel(frame: &mut TermFrame<'_>, area: Rect, app: &mut App, panel: Panel
     if area.height < 2 {
         return draw_title_line(frame, area, app, panel);
     }
-    let block = block(app, panel);
+    let block = block(app, panel, area.width);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let focused = app.focus == panel;
@@ -698,7 +695,7 @@ fn empty_text(
     match view {
         WorkView::Overview => "Nothing here".into(),
         WorkView::Requests => format!(
-            "No {state}{} · Space n p creates one in M1 · Space v o for Overview",
+            "No {state}{} · Space n p new · Space v o overview",
             provider.requests_title().to_lowercase()
         ),
         WorkView::Issues => format!("No {state}issues"),
@@ -715,7 +712,7 @@ fn error_lines(error: &forge_core::shared::cli::CliError) -> Vec<Line<'static>> 
     vec![
         Line::styled(
             error.title().to_owned(),
-            Style::new().fg(RED).add_modifier(Modifier::BOLD),
+            theme::role(Role::Danger).add_modifier(Modifier::BOLD),
         ),
         Line::from(error.detail().to_owned()),
         Line::from(""),
@@ -723,7 +720,7 @@ fn error_lines(error: &forge_core::shared::cli::CliError) -> Vec<Line<'static>> 
     ]
 }
 
-fn to_line(line: &TextLine) -> Line<'static> {
+pub(super) fn to_line(line: &TextLine) -> Line<'static> {
     Line::from(
         line.spans
             .iter()
@@ -796,7 +793,7 @@ fn draw_list(
                 };
                 Line::from(vec![
                     Span::raw(marker),
-                    Span::styled(text, Style::new().fg(BLUE)),
+                    Span::styled(text, theme::role(Role::Primary)),
                 ])
             }
         };
@@ -903,7 +900,7 @@ fn row_line(
             cell.text.clone()
         };
         let shown = match cell.width {
-            Width::FlexMiddle => middle(&text, *w),
+            Width::FlexMiddle => shorten_path(&text, *w),
             _ => fit(&text, *w),
         };
         let mut style = theme::tone(cell.tone);
@@ -1132,9 +1129,9 @@ fn draw_frame(frame: &mut TermFrame<'_>, area: Rect, f: &mut Frame, focused: boo
             "FOLLOW off · G follows".to_owned()
         };
         let style = if f.follow {
-            Style::new().fg(GREEN)
+            theme::role(Role::Success)
         } else {
-            Style::new().fg(YELLOW)
+            theme::role(Role::Warning)
         };
         frame.render_widget(
             Paragraph::new(fit(&text, status.width as usize)).style(style),
@@ -1158,13 +1155,10 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 }
 
 fn overlay_block(title: &str) -> Block<'static> {
-    Block::new()
-        .borders(Borders::ALL)
-        .border_style(Style::new().fg(CYAN))
-        .title(Span::styled(
-            title.to_owned(),
-            Style::new().fg(LAVENDER).add_modifier(Modifier::BOLD),
-        ))
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme::role(Role::Accent))
+        .title(Span::styled(title.to_owned(), theme::heading()))
 }
 
 fn draw_overlays(frame: &mut TermFrame<'_>, area: Rect, app: &App) {
@@ -1177,13 +1171,12 @@ fn draw_overlays(frame: &mut TermFrame<'_>, area: Rect, app: &App) {
                 lines,
                 popup,
             } => {
-                let lines: Vec<Line> = lines.iter().map(to_line).collect();
-                popup.render(frame, area, title, lines, Style::new().fg(CYAN));
+                popup.render(frame, area, title, lines.clone(), theme::role(Role::Accent));
                 app.text_area.set(popup.text_area.get());
             }
             Overlay::Palette(palette) => app.text_area.set(draw_palette(frame, area, palette)),
             Overlay::Action(view) => app.text_area.set(draw_action(frame, area, &view.form)),
-            Overlay::Quit { focus } => app.text_area.set(draw_quit(frame, area, app, *focus)),
+            Overlay::Quit(confirm) => confirm.render(frame, area, theme::get()),
             Overlay::Filter { form, .. } => app.text_area.set(draw_form(frame, area, form)),
             Overlay::Activity(view) => app.text_area.set(draw_activity(frame, area, app, view)),
         }
@@ -1201,7 +1194,7 @@ fn draw_palette(frame: &mut TermFrame<'_>, area: Rect, palette: &super::overlay:
     let mut lines = vec![
         Line::styled(fit(&palette.target, w), theme::muted()),
         Line::from(vec![
-            Span::styled("> ", Style::new().fg(PEACH)),
+            Span::styled("> ", theme::role(Role::Warning)),
             Span::raw(shown),
         ]),
     ];
@@ -1222,10 +1215,7 @@ fn draw_palette(frame: &mut TermFrame<'_>, area: Rect, palette: &super::overlay:
             None => spans.push(Span::styled(entry.label.clone(), theme::text())),
             Some(reason) => {
                 spans.push(Span::styled(entry.label.clone(), theme::muted()));
-                spans.push(Span::styled(
-                    format!(" — {reason}"),
-                    Style::new().fg(SURFACE1),
-                ));
+                spans.push(Span::styled(format!(" — {reason}"), theme::muted()));
             }
         }
         let line = Line::from(spans);
@@ -1273,7 +1263,7 @@ fn draw_form(frame: &mut TermFrame<'_>, area: Rect, form: &FilterForm) -> Rect {
         let value_w = w.saturating_sub(label_w + 4);
         let mut spans = vec![
             Span::raw(marker),
-            Span::styled(label, Style::new().fg(BLUE)),
+            Span::styled(label, theme::role(Role::Primary)),
             Span::raw("  "),
         ];
         match (&field.kind, &field.unsupported) {
@@ -1314,9 +1304,9 @@ fn draw_form(frame: &mut TermFrame<'_>, area: Rect, form: &FilterForm) -> Rect {
     for (n, name) in form.buttons().iter().enumerate() {
         let focused = form.focus == form.draft.fields.len() + n;
         let style = if focused {
-            Style::new().fg(BASE).bg(CYAN).add_modifier(Modifier::BOLD)
+            theme::filled(Role::Accent)
         } else {
-            Style::new().fg(BLUE)
+            theme::role(Role::Primary)
         };
         buttons.push(Span::styled(format!("[{name}]"), style));
         buttons.push(Span::raw("   "));
@@ -1330,17 +1320,17 @@ fn draw_form(frame: &mut TermFrame<'_>, area: Rect, form: &FilterForm) -> Rect {
             inner.y + lines.len() as u16,
         ));
         lines.push(Line::from(vec![
-            Span::styled("Save as   ", Style::new().fg(BLUE)),
+            Span::styled("Save as   ", theme::role(Role::Primary)),
             Span::styled(shown, theme::selected()),
         ]));
     }
     if let Some(note) = &form.note {
-        lines.push(Line::styled(fit(note, w), Style::new().fg(YELLOW)));
+        lines.push(Line::styled(fit(note, w), theme::role(Role::Warning)));
     }
     if form.is_dirty() {
         lines.push(Line::styled(
             "Changed · applies only with [Apply]",
-            Style::new().fg(YELLOW),
+            theme::role(Role::Warning),
         ));
     }
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1393,7 +1383,7 @@ fn draw_activity(
         let mut lines = vec![
             Line::styled(
                 format!("{} · {}", entry.action, entry.target),
-                Style::new().fg(LAVENDER),
+                theme::role(Role::Accent),
             ),
             Line::from(format!(
                 "{} · started {} · finished {}",
@@ -1411,7 +1401,7 @@ fn draw_activity(
                 } else {
                     "Running · a remote request cannot be cancelled from here"
                 };
-                lines.push(Line::styled(hint, Style::new().fg(YELLOW)));
+                lines.push(Line::styled(hint, theme::role(Role::Warning)));
             }
         }
         lines.extend(entry.output.lines().map(|l| Line::from(l.to_owned())));
@@ -1420,7 +1410,7 @@ fn draw_activity(
             area,
             " Activity output ",
             lines,
-            Style::new().fg(CYAN),
+            theme::role(Role::Accent),
         );
         return popup.text_area.get();
     }
@@ -1471,14 +1461,15 @@ fn button_spans(buttons: &[String], focused: Option<usize>, commit: &str) -> Vec
     for (i, name) in buttons.iter().enumerate() {
         let is_commit = name == commit && name != "Cancel" && name != "Back";
         let style = if focused == Some(i) {
-            Style::new()
-                .fg(BASE)
-                .bg(if is_commit { PEACH } else { CYAN })
-                .add_modifier(Modifier::BOLD)
+            theme::filled(if is_commit {
+                Role::Warning
+            } else {
+                Role::Accent
+            })
         } else if is_commit {
-            Style::new().fg(PEACH)
+            theme::role(Role::Warning)
         } else {
-            Style::new().fg(BLUE)
+            theme::role(Role::Primary)
         };
         let marker = if focused == Some(i) { "> " } else { "" };
         spans.push(Span::styled(format!("{marker}[{name}]"), style));
@@ -1508,14 +1499,14 @@ fn draw_action(frame: &mut TermFrame<'_>, area: Rect, form: &crate::ui::tui::for
         .spec
         .target
         .iter()
-        .map(|t| Line::styled(fit(t, w), Style::new().fg(LAVENDER)))
+        .map(|t| Line::styled(fit(t, w), theme::role(Role::Accent)))
         .collect();
     if !form.spec.summary.is_empty() {
         lines.push(Line::from(""));
         lines.extend(wrapped(&form.spec.summary, w));
     }
     if let Some(notice) = &form.notice {
-        lines.push(Line::styled(fit(notice, w), Style::new().fg(YELLOW)));
+        lines.push(Line::styled(fit(notice, w), theme::role(Role::Warning)));
     }
     if let Some(error) = &form.error {
         lines.extend(wrapped(&[TextLine::tone(error.clone(), Tone::Bad)], w));
@@ -1527,7 +1518,7 @@ fn draw_action(frame: &mut TermFrame<'_>, area: Rect, form: &crate::ui::tui::for
         Stage::Review(review) => {
             lines.push(Line::styled(
                 "Review — nothing has been sent yet",
-                Style::new().fg(PEACH).add_modifier(Modifier::BOLD),
+                theme::role(Role::Warning).add_modifier(Modifier::BOLD),
             ));
             let room = (inner.height as usize).saturating_sub(lines.len() + 3);
             let body = wrapped(review, w);
@@ -1555,7 +1546,7 @@ fn draw_action(frame: &mut TermFrame<'_>, area: Rect, form: &crate::ui::tui::for
                 let marker = if focused { "> " } else { "  " };
                 let mut spans = vec![
                     Span::raw(marker),
-                    Span::styled(pad(field.label, label_w), Style::new().fg(BLUE)),
+                    Span::styled(pad(field.label, label_w), theme::role(Role::Primary)),
                     Span::raw("  "),
                 ];
                 if let Some(reason) = &field.unsupported {
@@ -1639,7 +1630,11 @@ fn draw_action(frame: &mut TermFrame<'_>, area: Rect, form: &crate::ui::tui::for
                     (Kind::Toggle(on), _) => {
                         spans.push(Span::styled(
                             if *on { "[x] ON" } else { "[ ] OFF" },
-                            Style::new().fg(if *on { YELLOW } else { TEXT }),
+                            if *on {
+                                theme::role(Role::Warning)
+                            } else {
+                                theme::text()
+                            },
                         ));
                         let line = Line::from(spans);
                         lines.push(if focused {
@@ -1773,38 +1768,6 @@ fn draw_list_popup(
         ),
         inner,
     );
-}
-
-fn draw_quit(frame: &mut TermFrame<'_>, area: Rect, app: &App, focus: usize) -> Rect {
-    let running = app.running_writes();
-    let rect = centered(area, 72, running.len().min(6) as u16 + 7);
-    frame.render_widget(Clear, rect);
-    let block = overlay_block(" Operations are still running ");
-    let inner = block.inner(rect);
-    frame.render_widget(block, rect);
-    let mut lines = vec![Line::from("Quitting now leaves these unverified:")];
-    for entry in running.iter().take(6) {
-        lines.push(Line::styled(
-            fit(
-                &format!("  RUNNING  {} · {}", entry.action, entry.target),
-                inner.width as usize,
-            ),
-            Style::new().fg(YELLOW),
-        ));
-    }
-    lines.push(Line::styled(
-        "Local processes (pull, clone) stop; remote writes may still finish.",
-        theme::muted(),
-    ));
-    lines.push(Line::from(""));
-    let buttons = vec!["Keep open".to_owned(), "Cancel and quit".to_owned()];
-    lines.push(Line::from(button_spans(
-        &buttons,
-        Some(focus),
-        "Cancel and quit",
-    )));
-    frame.render_widget(Paragraph::new(lines), inner);
-    inner
 }
 
 #[cfg(test)]

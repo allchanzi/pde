@@ -86,7 +86,7 @@ pub enum Width {
     Fixed(u16),
     /// Takes the space left over; long text is cut at the end.
     Flex,
-    /// Takes the space left over; long text is shortened in the middle.
+    /// Takes the space left over; a long path loses its owner part first.
     FlexMiddle,
 }
 

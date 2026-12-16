@@ -59,7 +59,7 @@ impl App {
         let _ = self.store.save();
         self.say(
             format!(
-                "{} operation(s) from the last session were not verified · Space a",
+                "{} operation(s) from the last session were not verified · Space A",
                 pending.len()
             ),
             Tone::Warn,
@@ -334,7 +334,7 @@ impl App {
         };
         if spec.background {
             self.overlays.pop();
-            self.say(format!("{activity} · progress in Space a"), Tone::Muted);
+            self.say(format!("{activity} · progress in Space A"), Tone::Muted);
         } else {
             view.op = Some(id);
             view.form.stage = Stage::Submitting;
@@ -479,34 +479,30 @@ impl App {
 
     /// `q` at the root: quit, unless something is still running.
     pub fn request_quit(&mut self) {
-        if self.running_writes().is_empty() {
+        let running = self.running_writes();
+        if running.is_empty() {
             self.quit = true;
-        } else {
-            self.overlays.push(Overlay::Quit { focus: 0 });
-            self.flush_input = true;
+            return;
         }
+        let names: Vec<String> = running
+            .iter()
+            .map(|e| format!("{} · {}", e.action, e.target))
+            .collect();
+        let confirm = tuikit::Confirm::new(
+            "Quit with operations running?",
+            names.join("; "),
+            "local processes (pull, clone) stop; remote writes may still finish, unverified",
+        );
+        self.overlays.push(Overlay::Quit(confirm));
+        self.flush_input = true;
     }
 
     pub(super) fn quit_key(&mut self, key: KeyEvent) {
-        let Some(Overlay::Quit { focus }) = self.overlays.last_mut() else {
+        let Some(Overlay::Quit(confirm)) = self.overlays.last_mut() else {
             return;
         };
-        match key.code {
-            KeyCode::Tab
-            | KeyCode::BackTab
-            | KeyCode::Left
-            | KeyCode::Right
-            | KeyCode::Char('h')
-            | KeyCode::Char('l') => {
-                *focus = 1 - *focus;
-            }
-            KeyCode::Esc | KeyCode::Char('q') => {
-                self.overlays.pop();
-            }
-            KeyCode::Enter if *focus == 0 => {
-                self.overlays.pop();
-            }
-            KeyCode::Enter => {
+        match confirm.key(key) {
+            Some(true) => {
                 // Local processes stop; remote writes stay listed as unverified.
                 for entry in self.running_writes() {
                     if let Some(handle) = &entry.handle {
@@ -515,7 +511,10 @@ impl App {
                 }
                 self.quit = true;
             }
-            _ => {}
+            Some(false) => {
+                self.overlays.pop();
+            }
+            None => {}
         }
     }
 
@@ -628,7 +627,7 @@ impl App {
         ];
         self.overlays.push(Overlay::Text {
             title: " Help ".into(),
-            lines,
+            lines: lines.iter().map(super::render::to_line).collect(),
             popup: ScrollPopup::default(),
         });
     }

@@ -134,7 +134,7 @@ pub fn pipeline_detail(repo: &RepoRef, id: &str) -> Result<Detail, CliError> {
             Tone::Warn,
         ));
         footer.push(TextLine::tone(
-            "Run manual job is planned for M1; it will review project, pipeline, job and ref first.",
+            "Open the manual job: Space Space → Run manual job reviews it first.",
             Tone::Muted,
         ));
     }

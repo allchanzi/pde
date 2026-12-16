@@ -82,14 +82,14 @@ Requests | branch feature/retry | last updated 14:32 | no operations running
 |                                ||                                                                                    |
 |                                ||Retry transient failures with exponential backoff.                                  |
 |                                ||                                                                                    |
-|                                ||[Enter] Details (from list)     [d]iff    [c]omment    [m]erge                      |
+|                                ||[Enter] Details (from list)     [d]iff    [c]omment    [M] merge                    |
 |                                ||                                                                                    |
 |                                ||                                                                                    |
 |                                ||                                                                                    |
 |                                ||                                                                                    |
 +--------------------------------++------------------------------------------------------------------------------------+
 NORMAL | focus 3 | cursor PR #42 | /retry [1/7] loaded only | READY
-[Enter] Details  [d]iff  [c]omment  [m]erge  [r]efresh  [F] Filters  [Space] menu  [?] Help
+[Enter] details  [[ ]] tabs  [d]iff  [c]omment  [M] merge  [r]efresh  [F] filters  …  [Space] menu  [?] help
 ```
 
 Príklad: fokus `[3]`, kurzor PR #42, aktívny repozitár `github.com/team/payments`; `[4]` je zatiaľ iba náhľad. `PASS/FAIL/WAIT` sú textové stavy, nie iba farebné bodky.
@@ -167,7 +167,8 @@ Poradie spracovania: odovzdaný terminál → najvyšší dialóg/pomoc → text
 | `Tab` / `Shift+Tab` | Ďalší/predchádzajúci panel | Cyklus 1 → 2 → 3 → 4. Nie história ani zmena typu dát. |
 | `1–4` | Priamy fokus panelu | Platí iba v NORMAL pracoviska; v modale sa neprepína pozadie. |
 | `h/l` | Predchádzajúci/nasledujúci panel | Rovnaké poradie ako Tab, bez wrap. Žiadne zmeny typu dát ani checkout. |
-| `Ctrl+h/j/k/l` | Fokus podľa geometrie | Voliteľné aliasy vo viacpanelovom zobrazení; pri jednom paneli bez efektu. |
+| `Ctrl+h/j/k/l` | Fokus podľa geometrie | Voliteľné aliasy iba v širokom rozložení; inde správa „needs the wide layout; use Tab or 1-4“. tmux ich môže zachytiť. |
+| `[` / `]` | Predchádzajúca/ďalšia záložka `[3]` | Footer ukazuje `[[ ]] tabs`, keď je aktívny repozitár; aktívna záložka má značku `▸`. |
 | `Enter` | Otvoriť/aktivovať | Podľa tabuľky panelov; nikdy implicitne merge, delete ani rerun. |
 | `Ctrl+o` | Naspäť v otvorených detailoch | Obnoví aj pôvodný fokus a scroll. Jednoduchý alias je `Esc`. |
 | `/`, `n/N` | Hľadať, ďalší/predchádzajúci výsledok | Lokálne načítané dáta; nemení množinu riadkov. |
@@ -193,7 +194,7 @@ Left/Right v textovom diffe a logu posúvajú obsah horizontálne; inde sú alia
 | `[y]ank URL` | Repo alebo objekt | Skopírovať URL; pri nedostupnom clipboarde zobrazí text na natívne kopírovanie. V Registry kopíruje URL stránky objektu, nie pull príkaz; ten má samostatnú pomenovanú akciu. |
 | `[d]iff` | PR/MR | Read-only diff v detaile. `d` nikdy nemaže. |
 | `[c]omment` | PR/MR alebo issue | Otvoriť komentárový draft, Enter v texte nič nepublikuje. |
-| `[m]erge` | PR/MR | Otvoriť kontrolu a potvrdenie; samotný kláves neslučuje. |
+| `[M] merge` | PR/MR | Otvoriť kontrolu a potvrdenie s cieľom (PR/MR číslo); samotný kláves neslučuje. Shift, aby preklep vedľa `n` neotvoril merge. |
 | `[p]ull image` | Registry image/verzia/tag | Otvoriť Pull image formulár; pri image bez vybranej verzie najprv vybrať verziu/tag. Nikdy implicitne nepoužiť latest. |
 
 Checkout, review, close/reopen, Run pipeline, CI rerun/cancel, Run manual job, clone, Copy pull command, Delete tag/version a neskôr archive sú pomenované akcie v palete. Nevytvárajú ďalšie konflikty jednopísmenových skratiek. Nepodporovaná akcia má v palete viditeľný dôvod; footer ponúka iba relevantné akcie. `n` sa nikdy nepoužíva na New, `r` na rerun ani `q` na zavretie issue.
@@ -247,7 +248,7 @@ Refresh drží stabilné ID položky, nie jej index. Po odstránení alebo zmizn
 
 ## 7. Formuláre, návrat a potvrdenia
 
-Formulár začína s fokusom na prvom poli. Textové pole ihneď používa INSERT; `i` nie je potrebné. Tab/Shift+Tab prechádzajú polia a tlačidlá, v multiline poli Enter pridá riadok. V jednoriadkovom poli Enter prejde na ďalšie pole; v selecte otvorí/potvrdí výber. Až Enter na pomenovanom tlačidle Review/Save/Publish vykoná jeho akciu. Medzery, `?`, `q`, čísla a lomky v INSERT sú text.
+Formulár začína s fokusom na prvom poli. Textové pole ihneď používa INSERT; `i` nie je potrebné. Tab/Shift+Tab prechádzajú polia a tlačidlá, v multiline poli Enter pridá riadok. V jednoriadkovom poli Enter prejde na ďalšie pole; v selecte otvorí/potvrdí výber. Až Enter na pomenovanom tlačidle Review/Save/Publish vykoná jeho akciu. V Review späť vedie tlačidlo Back (predvolené); `q` tam nemá význam, Esc zavrie formulár s draftom. Medzery, `?`, `q`, čísla a lomky v INSERT sú text.
 
 Esc z textového poľa prejde do FORM bez straty draftu. Enter na poli alebo `i` obnoví jeho editáciu. `?` vo FORM otvorí pomoc; návrat obnoví presný kurzor, validáciu aj scroll. Esc/q vo FORM zatvorí čistý formulár. Pri rozpracovanom obsahu ponúkne `[Keep editing] [Save draft] [Discard]`, predvolene Keep editing. Save draft umožní formulár zavrieť. Drafty sú lokálne, viazané na host/účet/repo/objekt; po úspešnom odoslaní sa odstránia.
 
@@ -298,7 +299,7 @@ Existujúci repozitár: `2 → Space Space → clone`. Formulár ukáže URL a c
 
 `c` otvorí komentár. Vyplnenie → Tab na Review → Enter → kontrola obsahu → Publish. Publikovanie pridá záznam do diskusie a operácií; nepresunie scroll na koniec, ak používateľ číta starší obsah. Review sa spúšťa paletou: GitHub ponúka podporované review výsledky, GitLab approval a diskusiu ako odlišné akcie. Rozpracované komentáre na konkrétnych riadkoch a batch review sú po MVP.
 
-`m` otvorí Merge review: plný host/repo a číslo, source → target, aktuálny head SHA, stav checks a approvals, metóda a prípadné odstránenie branch. Predvolený režim je Merge now bez odstránenia branch. Auto-merge/queue sú samostatne označené výsledky, ak ich provider/politika podporuje. Neznámy stav nie je PASS. Chýbajúce oprávnenie alebo nesplnená policy vysvetlia blokovanie; žiadne automatické admin obídenie.
+`M` otvorí Merge review: plný host/repo a číslo, source → target, aktuálny head SHA, stav checks a approvals, metóda a prípadné odstránenie branch. Predvolený režim je Merge now bez odstránenia branch. Auto-merge/queue sú samostatne označené výsledky, ak ich provider/politika podporuje. Neznámy stav nie je PASS. Chýbajúce oprávnenie alebo nesplnená policy vysvetlia blokovanie; žiadne automatické admin obídenie.
 
 Pred commitom sa znovu načíta head a kritické podmienky, potom sa vykoná merge viazaný na skontrolovaný SHA. Zmena SHA vráti používateľa na nový diff. Úspech rozlišuje `Merged`, `Auto-merge enabled` a `Queued`; posledné dva sa neoznačia ako hotové zlúčenie. Source branch removal je samostatne pomenovaná voľba s rozsahom konkrétneho CLI, predvolene off. Na GitHube môže CLI flag zasiahnuť aj lokálnu branch; formulár to musí zohľadniť alebo túto voľbu nepovoliť bez bezpečného spôsobu vykonania.
 
@@ -494,7 +495,7 @@ NORMAL | focus 4 | version 8672 | READY
 
 ### Aktivita a prerušené operácie
 
-`Space a` otvorí lokálnu históriu: cieľ, akcia, started/finished, `RUNNING/SUCCEEDED/FAILED/UNKNOWN`, a dostupný výstup. Enter otvorí výstup; Esc sa vráti do histórie, ďalšie Esc na pôvodný panel. Parametre príkazu sa ukážu iba v technickom detaile, bez tokenov; bežný používateľ vidí napríklad `Posting comment on PR #42`.
+`Space A` otvorí lokálnu históriu (`a` samotné je vždy Add): cieľ, akcia, started/finished, `RUNNING/SUCCEEDED/FAILED/UNKNOWN`, a dostupný výstup. Enter otvorí výstup; Esc sa vráti do histórie, ďalšie Esc na pôvodný panel. Parametre príkazu sa ukážu iba v technickom detaile, bez tokenov; bežný používateľ vidí napríklad `Posting comment on PR #42`.
 
 Čítanie beží asynchrónne a dá sa prerušiť cez Ctrl+c. Pri odoslanom zápise Ctrl+c ukáže stav operácie; nesľubuje undo a automaticky neukončí proces s neznámym remote výsledkom. Po timeoute sa zobrazí `Outcome unknown — check remote state` s Refresh/Open web. Opakovanie zápisu vyžaduje najprv kontrolu, či už vznikol výsledok, aby nevznikli duplicitné komentáre/issue.
 
@@ -582,8 +583,8 @@ Návrh bol prešiel statickým klávesovým walkthrough voči tejto špecifikác
 | Paleta bez výsledku | `Space Space`, napísať neexistujúcu akciu, Enter nič nespustí; Esc → BROWSE, `/` → SEARCH, opraviť query, Esc → BROWSE, Esc → pôvodný panel. |
 | Presný repo cieľ | V `[2]` presunúť kurzor na iné repo bez Enter, stlačiť `e`. Formulár uvádza repo pod kurzorom, nie stále aktívne repo z hlavičky `[3]`. Esc z poľa a formulára všetko obnovia. |
 | Neznámy výsledok zápisu | Publish komentára → timeout: draft zachovaný, UNKNOWN v Activity, žiadny automatický druhý komentár. Refresh overí remote výsledok pred retry. |
-| Bezpečný merge | V detaile `m`: CONFIRM s Cancel. Enter na Cancel nezlúči. Po explicitnej voľbe Merge sa overí SHA. Nový commit vráti na review, queued/auto sa neoznačí Merged. |
-| Držaný kláves | Držanie Enter pri otváraní detailu ani `m` pri otvorení potvrdenia nesmie dosiahnuť commit. Overiť release aj terminály bez release udalostí. |
+| Bezpečný merge | V detaile `M`: CONFIRM s Cancel. Enter na Cancel nezlúči. Po explicitnej voľbe Merge sa overí SHA. Nový commit vráti na review, queued/auto sa neoznačí Merged. |
+| Držaný kláves | Držanie Enter pri otváraní detailu ani `M` pri otvorení potvrdenia nesmie dosiahnuť commit. Overiť release aj terminály bez release udalostí. |
 | Návrat po refresh | Po close issue sa odstráni iba jeho riadok; kurzor ide na nasledujúci stabilný objekt a detail nepreskočí na iné issue. |
 | Resize a úzky terminál | Z `[4]` prejsť 120 × 32 → 80 × 24 → 40 × 10 → 39 × 9 a späť. Fokus/scroll/draft zachované, skryté mutácie nefungujú. `3` na použiteľnom rozmere obnoví list. |
 | Clone po create | Create uspeje, clone zlyhá. Výsledok uvádza dve odlišné fázy a Retry clone nevytvorí druhý remote projekt. |
